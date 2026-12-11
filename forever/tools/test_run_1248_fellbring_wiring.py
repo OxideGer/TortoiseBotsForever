@@ -23,7 +23,7 @@ good), and keeps it while the member or its read is temporarily unreadable (`Fel
 
 `tools/test_dungeon_run_policy.cpp` proves the pure half: `TestMemberWayReadProofTable` (every core answer kind times every
 probe answer), `TestFellProvenTable` (every NavWay kind times copy, height and age), `TestFellThroughOnlyAProofIsBrought`
-(every kind through the real handoff and dispatch), `TestCombineNavPairsTable` (every pair result x dropped endpoint polygon x pair count), `TestFellThroughTruncatedWayBackIsNoFall`,
+(every kind through the real handoff and dispatch), `TestFloodClassifyTable` (a piece reaching an unloaded tile), `TestWayCacheTable` (a transport drops the cached read), `TestCombineNavPairsTable` (every pair result x dropped endpoint polygon x pair count), `TestFellThroughTruncatedWayBackIsNoFall`,
 `TestFellThroughMemberIsBroughtOutsideARegroup`, `TestFellThroughHandoffRevalidatedBeforeTheBring`,
 `TestFellThroughUnknownReadAtExpiryStaysPending` (the bounded pending route check: unknown at expiry, then a proof or a
 walk, and the grace's end) and `TestFellThroughUnreadWayBackIsBounded`.
@@ -56,15 +56,20 @@ class FellThroughReadsAWayBack(unittest.TestCase):
         read = block(facts, "void ReadMemberWayBack(", "// ---- creature -> plain observation ----")
         # One read a member, cached: the same cadence the other per-bot reads use ...
         self.assertIn("MemberWayRead& read = c.state->memberWay[bot->GetGUID()];", read)
-        self.assertIn("c.nowMs - read.atMs >= DungeonRun::kFellWayReadMs", read)
+        self.assertIn("cache.ageMs = c.nowMs >= read.atMs ? c.nowMs - read.atMs : 0;", read)
         # ... and again at once when either end moved enough or the member changed map or copy, so the answer is of where
         # the member stands now.
         self.assertIn("ai::PlanDistance(read.botX, read.botY, read.botZ, botX, botY, botZ) > DungeonRun::kFellWayMoveYd", read)
         self.assertIn("ai::PlanDistance(read.leadX, read.leadY, read.leadZ, leadX, leadY, leadZ) > DungeonRun::kFellWayMoveYd", read)
-        self.assertIn("read.mapId != bot->GetMapId() || read.instanceId != bot->GetInstanceId()", read)
-        # A member on a transport stands on no mesh by design: no read says anything.
-        self.assertIn("bot->GetTransport() || lead->GetTransport()", read)
-        self.assertIn("read.kind = DungeonRun::NavWay::NoQuery;", read)
+        self.assertIn("cache.mapChanged = read.mapId != bot->GetMapId();", read)
+        self.assertIn("cache.copyChanged = read.instanceId != bot->GetInstanceId();", read)
+        # A member or lead bot aboard a transport stands on no mesh and moves: checked before the cache is reused, it holds
+        # no read and drops the stored one.
+        self.assertIn("cache.botAboard = bot->GetTransport() != nullptr;", read)
+        self.assertIn("cache.leadAboard = lead->GetTransport() != nullptr;", read)
+        self.assertIn("switch (fx::DecideWayCache(cache))", read)
+        self.assertIn("case fx::WayCache::Aboard:", read)
+        self.assertIn("read = MemberWayRead();", read)
         # The core's path decides only whether a route reaches; the rest goes to the host's own probe, and the pure
         # classifier names the answer. No read of the core's bits or text decides a fall.
         self.assertIn("QueryPath(c, bot, leadX, leadY, leadZ)", read)
@@ -100,8 +105,14 @@ class FellThroughReadsAWayBack(unittest.TestCase):
         self.assertIn("MMAP::NavMeshReadLock lock;", probe)
         self.assertIn("query.init(mesh, kProbeMaxNodes)", probe)
         self.assertIn("filter.setIncludeFlags(kAllFlags);", probe)
-        self.assertIn("DT_OUT_OF_NODES | DT_BUFFER_TOO_SMALL", probe)
-        self.assertIn("DT_PARTIAL_RESULT", probe)
+        # The flood: every link followed, a border edge into a tile that is not loaded and an unlinked off-mesh end are
+        # named, and a piece over the cap is a limit.
+        self.assertIn("poly->neis[j] & DT_EXT_LINK", probe)
+        self.assertIn("mesh.getTileAt(tile->header->x + dx, tile->header->y + dy, 0)", probe)
+        self.assertIn("obs.unloadedEdge = true;", probe)
+        self.assertIn("obs.capHit = true;", probe)
+        self.assertIn("facts::ClassifyFlood(per)", probe)
+        self.assertNotIn("findPath", probe)
         # The probe never decides "no route" itself: the pure combiner does, and it refuses it whenever an endpoint polygon
         # was dropped (buffer overflow, the candidate cap, an unreadable polygon) or a pair never ran.
         self.assertNotIn("NavProbe::Exhausted", probe)

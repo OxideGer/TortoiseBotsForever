@@ -15706,6 +15706,96 @@ static void TestMemberWayReadProofTable()
     }
 }
 
+// Issue #1248 r10: what one flood of the polygon graph proves. A route is a route; "no route" is Exhausted only when the whole
+// connected piece was visited with every border edge covered by a loaded tile. A piece that runs into a tile that is not
+// loaded (a ramp or switchback through a missing tile, an off-mesh connection with an unlinked end), is over the flood's cap,
+// or could not be read is a limit or a failure, never a ruled-out route.
+static void TestFloodClassifyTable()
+{
+    namespace facts = TortoiseBots::run::facts;
+    using facts::NavPair;
+    int cases = 0;
+    for (bool reached : {false, true})
+    {
+        for (bool failed : {false, true})
+        {
+            for (bool capHit : {false, true})
+            {
+                for (bool unloadedEdge : {false, true})
+                {
+                    facts::FloodObs o;
+                    o.reached = reached;
+                    o.failed = failed;
+                    o.capHit = capHit;
+                    o.unloadedEdge = unloadedEdge;
+                    NavPair want = NavPair::Exhausted;
+                    if (reached)
+                        want = NavPair::Reached;
+                    else if (failed)
+                        want = NavPair::Failed;
+                    else if (capHit || unloadedEdge)
+                        want = NavPair::Limit;
+                    CHECK(facts::ClassifyFlood(o) == want);
+                    ++cases;
+                }
+            }
+        }
+    }
+    CHECK(cases == 16);
+    // The named regressions: loaded endpoints joined through an unloaded intermediate tile exhaust the loaded graph; that
+    // is a limit, and through the combiner never a proof of a fall.
+    facts::FloodObs unloaded;
+    unloaded.unloadedEdge = true;
+    CHECK(facts::ClassifyFlood(unloaded) == NavPair::Limit);
+    CHECK(facts::CombineNavPairs(true, true, 1, 1, {facts::ClassifyFlood(unloaded)}) == facts::NavProbe::Limit);
+    facts::FloodObs sealed; // a piece with no border edge into an unloaded tile and no route
+    CHECK(facts::CombineNavPairs(true, true, 1, 1, {facts::ClassifyFlood(sealed)}) == facts::NavProbe::Exhausted);
+}
+
+// Issue #1248 r10: the way-back read's cache. A member or lead bot aboard a transport (an elevator, a boat, a platform) holds
+// no read and drops the stored one, whatever the cache otherwise says; the first call after disembarking samples again. A
+// change of map or copy, a move of either end, no stored read or a read of kFellWayReadMs resamples; only an untouched young
+// read is reused.
+static void TestWayCacheTable()
+{
+    namespace facts = TortoiseBots::run::facts;
+    using facts::WayCache;
+    int cases = 0;
+    for (bool have : {false, true})
+        for (bool botAboard : {false, true})
+            for (bool leadAboard : {false, true})
+                for (bool mapChanged : {false, true})
+                    for (bool copyChanged : {false, true})
+                        for (bool moved : {false, true})
+                            for (std::uint32_t age : {std::uint32_t(0), kFellWayReadMs - 1, kFellWayReadMs, kFellWayReadMs + 1})
+                            {
+                                facts::WayCacheFacts f;
+                                f.haveRead = have;
+                                f.botAboard = botAboard;
+                                f.leadAboard = leadAboard;
+                                f.mapChanged = mapChanged;
+                                f.copyChanged = copyChanged;
+                                f.moved = moved;
+                                f.ageMs = age;
+                                WayCache want = WayCache::Reuse;
+                                if (botAboard || leadAboard)
+                                    want = WayCache::Aboard;
+                                else if (!have || mapChanged || copyChanged || moved || age >= kFellWayReadMs)
+                                    want = WayCache::Resample;
+                                CHECK(facts::DecideWayCache(f) == want);
+                                ++cases;
+                            }
+    CHECK(cases == 2 * 2 * 2 * 2 * 2 * 2 * 4);
+    // Boarding five seconds into a young read, within the move distance: aboard, not reuse.
+    facts::WayCacheFacts boarded;
+    boarded.haveRead = true;
+    boarded.botAboard = true;
+    boarded.ageMs = 1000;
+    CHECK(facts::DecideWayCache(boarded) == WayCache::Aboard);
+    boarded.botAboard = false;
+    CHECK(facts::DecideWayCache(boarded) == WayCache::Reuse);
+}
+
 // Issue #1248 r9: what a set of pair searches proves. A route found by any pair is a route; "no route" is a proof only when
 // the searches ran from EVERY member candidate to EVERY lead candidate, every one ran dry without a limit, and both endpoint
 // sets hold every polygon of their box. A polygon dropped from either set (the query's buffer overflowed, the candidate cap
@@ -67750,6 +67840,8 @@ int main()
     TestMemberWayReadProofTable();
     TestFellProvenTable();
     TestCombineNavPairsTable();
+    TestFloodClassifyTable();
+    TestWayCacheTable();
     TestFellThroughTruncatedWayBackIsNoFall();
     TestFellThroughMemberIsBroughtOutsideARegroup();
     TestFellThroughHandoffRevalidatedBeforeTheBring();

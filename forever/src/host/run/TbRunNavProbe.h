@@ -23,11 +23,13 @@ namespace navprobe
 //    up and down, the core's own first picking box), while the lead bot stands on one;
 //  * LeadOffMesh: the lead bot stands on no polygon (nothing to route to);
 //  * RouteExists: some polygon under the member is connected to some polygon under the lead bot;
-//  * Limit: a search ran out of nodes or of output buffer, or ended partial for another reason, with no route found;
+//  * Limit: no route was found, but the answer is not a proof: an endpoint polygon was dropped (query overflow, the candidate
+//    cap), a connected piece of the mesh is over the flood's cap, or the piece reaches a tile-border edge whose neighbour tile
+//    is not loaded (or an off-mesh connection with an unlinked end), so the loaded mesh may simply be missing the route;
 //  * Failed: a Detour call failed or took invalid input;
-//  * Exhausted: every search from every candidate polygon under the member to every candidate under the lead bot ran to the
-//    end of its open list without reaching it and without hitting a limit: no route connects them. Every polygon flag is
-//    allowed, so the answer is stronger than the core's own (no door, water or slope filter can be what blocks it).
+//  * Exhausted: the whole connected piece of the mesh under every member candidate was visited (flags ignored), every border
+//    edge of it was covered by a loaded tile, every polygon under both ends was a candidate, and none of it holds a polygon
+//    under the lead bot: no route connects them.
 facts::NavProbe ProbeRoute(std::uint32_t mapId, std::uint32_t instanceId, float ax, float ay, float az, float bx, float by,
     float bz);
 } // namespace navprobe

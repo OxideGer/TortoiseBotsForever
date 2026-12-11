@@ -678,14 +678,15 @@ fx::PathObs QueryPath(Ctx& c, Player* who, float x, float y, float z)
 
 // ---- a member's own way back to the lead bot (MemberFact::pathToLead/pathLenYd/pathLeadKind) ----
 // One read a member, at most once per kFellWayReadMs (MemberWayRead), and again at once when either end moved kFellWayMoveYd
-// or the member changed map or copy: the answer is always for where the member stands now. Read only for a member more
+// or the member changed map or copy (fx::DecideWayCache; a member or lead bot aboard a transport holds no read at all): the answer is always for where the member stands now. Read only for a member more
 // than DungeonRun::kFellThroughDzYd below the lead bot, the shape a fall through the floor has. The sight line stays
 // unread there (the fall rule reads the way alone).
 //
 // The core's PathGenerator decides only whether a route REACHES the lead bot (a ramp or stairs the member can walk: a
 // detour, no fall). It cannot tell an exhausted search from one that stopped at a limit, so everything it does not reach
-// is put to the host's own navmesh probe (ProbeRoute: findPath with every flag allowed, a large node pool, and each
-// limit hit named), and fx::ClassifyMemberWay names the answer. A query that could not be made, a failed calculation, a
+// is put to the host's own navmesh probe (ProbeRoute: a flood of the connected piece of the mesh, flags ignored, that
+// names every way it can fall short: a dropped endpoint polygon, a piece over its cap, an unloaded border tile), and
+// fx::ClassifyMemberWay names the answer. A query that could not be made, a failed calculation, a
 // fallback, an unavailable or truncated probe and every missing datum are kinds of their own and never a fall.
 void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
 {
@@ -696,30 +697,41 @@ void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
     float const leadX = lead->GetPositionX();
     float const leadY = lead->GetPositionY();
     float const leadZ = lead->GetPositionZ();
-    bool const moved = !read.atMs ||
-        ai::PlanDistance(read.botX, read.botY, read.botZ, botX, botY, botZ) > DungeonRun::kFellWayMoveYd ||
-        ai::PlanDistance(read.leadX, read.leadY, read.leadZ, leadX, leadY, leadZ) > DungeonRun::kFellWayMoveYd ||
-        read.mapId != bot->GetMapId() || read.instanceId != bot->GetInstanceId();
-    if (moved || c.nowMs - read.atMs >= DungeonRun::kFellWayReadMs)
+    fx::WayCacheFacts cache;
+    cache.haveRead = read.atMs != 0;
+    // Checked on every call, before the cache is reused: a member or lead bot aboard a transport (an elevator, a boat, a
+    // platform) stands on no mesh and moves, and a sample taken just before boarding must not be served as fresh.
+    cache.botAboard = bot->GetTransport() != nullptr;
+    cache.leadAboard = lead->GetTransport() != nullptr;
+    cache.mapChanged = read.mapId != bot->GetMapId();
+    cache.copyChanged = read.instanceId != bot->GetInstanceId();
+    cache.moved = ai::PlanDistance(read.botX, read.botY, read.botZ, botX, botY, botZ) > DungeonRun::kFellWayMoveYd ||
+        ai::PlanDistance(read.leadX, read.leadY, read.leadZ, leadX, leadY, leadZ) > DungeonRun::kFellWayMoveYd;
+    cache.ageMs = c.nowMs >= read.atMs ? c.nowMs - read.atMs : 0;
+    switch (fx::DecideWayCache(cache))
     {
-        read.atMs = c.nowMs ? c.nowMs : 1;
-        read.kind = DungeonRun::NavWay::Unread;
-        read.pathLenYd = 0.0f;
-        read.botX = botX;
-        read.botY = botY;
-        read.botZ = botZ;
-        read.leadX = leadX;
-        read.leadY = leadY;
-        read.leadZ = leadZ;
-        read.mapId = bot->GetMapId();
-        read.instanceId = bot->GetInstanceId();
-        // A member on a transport (an elevator, a boat) stands on no mesh by design: no read can say anything.
-        if (bot->GetTransport() || lead->GetTransport())
-        {
+        case fx::WayCache::Aboard:
+            // No read at all while aboard, and none kept: the first call after disembarking samples again.
+            read = MemberWayRead();
             read.kind = DungeonRun::NavWay::NoQuery;
-        }
-        else
+            m.pathToLead = false;
+            m.pathLenYd = 0.0f;
+            m.pathLeadKind = DungeonRun::NavWay::NoQuery;
+            m.pathLeadAgeMs = 0;
+            return;
+        case fx::WayCache::Resample:
         {
+            read.atMs = c.nowMs ? c.nowMs : 1;
+            read.kind = DungeonRun::NavWay::Unread;
+            read.pathLenYd = 0.0f;
+            read.botX = botX;
+            read.botY = botY;
+            read.botZ = botZ;
+            read.leadX = leadX;
+            read.leadY = leadY;
+            read.leadZ = leadZ;
+            read.mapId = bot->GetMapId();
+            read.instanceId = bot->GetInstanceId();
             fx::PathObs const p = QueryPath(c, bot, leadX, leadY, leadZ);
             fx::NavProbe probe = fx::NavProbe::NotRun;
             // The probe is the second question, asked only when the core's route does not already reach the lead bot.
@@ -727,7 +739,10 @@ void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
             if (fx::ClassifyMemberWay(p, fx::NavProbe::NotRun, leadX, leadY, leadZ, reachLen) != DungeonRun::NavWay::Reaches)
                 probe = navprobe::ProbeRoute(bot->GetMapId(), bot->GetInstanceId(), botX, botY, botZ, leadX, leadY, leadZ);
             read.kind = fx::ClassifyMemberWay(p, probe, leadX, leadY, leadZ, read.pathLenYd);
+            break;
         }
+        case fx::WayCache::Reuse:
+            break;
     }
     m.pathToLead = read.kind == DungeonRun::NavWay::Reaches;
     m.pathLenYd = read.pathLenYd;

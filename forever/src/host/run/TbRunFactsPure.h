@@ -1152,6 +1152,57 @@ enum class NavPair : std::uint8_t
     Failed     // the Detour call failed or took invalid input
 };
 
+// What one flood of the polygon graph (TbRunNavProbe.cpp) saw. The flood walks every link from a member polygon until it
+// has visited the whole connected piece of the mesh or hit something it cannot see past.
+struct FloodObs
+{
+    bool reached = false;       // the target lead polygon was visited: a route
+    bool failed = false;        // a polygon reference or tile could not be read
+    bool capHit = false;        // the piece is larger than the flood's polygon cap: not fully visited
+    bool unloadedEdge = false;  // a visited polygon has a tile-border edge whose neighbour tile is not loaded, or an
+                                // off-mesh connection with an end that is not linked: the piece continues where the mesh
+                                // has no data, so a "no route" over it only says the LOADED mesh has none
+};
+
+// The flood's answer for one target: a route is a route; no route is Exhausted only when the whole connected piece was
+// visited with every border edge covered by a loaded tile.
+inline NavPair ClassifyFlood(FloodObs const& o)
+{
+    if (o.reached)
+        return NavPair::Reached;
+    if (o.failed)
+        return NavPair::Failed;
+    if (o.capHit || o.unloadedEdge)
+        return NavPair::Limit;
+    return NavPair::Exhausted;
+}
+
+// The way-back read's cache (the glue's ReadMemberWayBack): reuse it, take a new sample, or hold no read at all because
+// the member or the lead bot is aboard a transport (an elevator, a boat, a platform stands on no mesh and moves). Aboard
+// always wins and drops the stored read, so the sample taken before boarding can never be served as fresh, and the first
+// call after disembarking samples again.
+enum class WayCache : std::uint8_t { Reuse, Resample, Aboard };
+
+struct WayCacheFacts
+{
+    bool haveRead = false;
+    bool botAboard = false;
+    bool leadAboard = false;
+    bool mapChanged = false;
+    bool copyChanged = false;
+    bool moved = false;         // either end moved more than kFellWayMoveYd since the sample
+    std::uint32_t ageMs = 0;
+};
+
+inline WayCache DecideWayCache(WayCacheFacts const& f)
+{
+    if (f.botAboard || f.leadAboard)
+        return WayCache::Aboard;
+    if (!f.haveRead || f.mapChanged || f.copyChanged || f.moved || f.ageMs >= DungeonRun::kFellWayReadMs)
+        return WayCache::Resample;
+    return WayCache::Reuse;
+}
+
 // What a set of pair searches proves (the probe's last step, kept pure so the table test covers it). A route found by any
 // pair is a route. No route is a ruled-out route ONLY when the searches really ran from every member candidate to every
 // lead candidate, each one ran dry without a limit, and each endpoint set holds every polygon of its box: a polygon that
