@@ -449,25 +449,55 @@ namespace ai
 
         bool isUseful() override
         {
+            if (!RefreshHowl())
+                return false;
             return CastMeleeDebuffSpellAction::isUseful() && Gate() != HowlGate::Skip;
         }
 
         bool isPossible() override
         {
-            if (!ai->HasSpell("piercing howl"))
+            if (!RefreshHowl())
                 return false;
-            // Actions are cached singletons: the id resolved at construction
-            // stays 0 for a bot that had not learned the talent then, and a
-            // live `.bot talents reset` learns it without rebuilding the
-            // action. Refresh before the base check (the pet casts do the
-            // same), then put back the 8-yd reach this row casts from.
-            float const reach = range;
-            SetSpellName("piercing howl", "spell id", true);
-            range = reach;
             return CastMeleeDebuffSpellAction::isPossible() && Gate() == HowlGate::Cast;
         }
 
     private:
+        // Actions are cached singletons: the id resolved at construction
+        // stays 0 for a bot that had not learned the talent then, and a live
+        // `.bot talents reset` teaches it without rebuilding the action. The
+        // "spell id" value caches its lookup for 10 s too, so the first
+        // evaluation after the teach must not read that cache either. Resolve
+        // the id before the base checks, then put back the 8-yd reach this
+        // row casts from. Both overrides need it: base isUseful's area guard
+        // reads the action's id, and the engine asks usefulness before
+        // possibility, so the first cast after a reset would otherwise skip
+        // the guard the spell's enemy area goes through.
+        bool RefreshHowl()
+        {
+            if (!KnowsHowl())
+                return false;
+            if (!GetSpellID())
+                ai->GetAiObjectContext()->GetValue<uint32>("spell id", "piercing howl")->Reset();
+            float const reach = range;
+            SetSpellName("piercing howl", "spell id", true);
+            range = reach;
+            return true;
+        }
+
+        // The spellbook, never the cached "spell id" value: the knowledge
+        // check must see a talent learned on this tick. The name→ids list is
+        // fixed for the session, so it is resolved once; a bot that never
+        // learns the talent costs one spellbook lookup per rank per tick.
+        bool KnowsHowl()
+        {
+            if (howlIds.empty())
+                howlIds = ChatHelper::SpellIds("piercing howl");
+            for (uint32 const id : howlIds)
+                if (bot->HasSpell(id))
+                    return true;
+            return false;
+        }
+
         HowlGate Gate()
         {
             Unit* snare = AI_VALUE2(Unit*, "snare target", "hamstring");
@@ -475,8 +505,10 @@ namespace ai
             bool fleeing = snare && (snare->GetMotionMaster()->GetCurrentMovementGeneratorType() == FLEEING_MOTION_TYPE ||
                 snare->GetMotionMaster()->GetCurrentMovementGeneratorType() == TIMED_FLEEING_MOTION_TYPE);
             return PiercingHowlGate(snare != nullptr, snare ? sServerFacade.GetDistance2d(bot, snare) : 0.0f,
-                                    group && group->isRaidGroup(), fleeing, ai->HasSpell("piercing howl"));
+                                    group && group->isRaidGroup(), fleeing, KnowsHowl());
         }
+
+        std::vector<uint32> howlIds;
     };
 
     // protection

@@ -78,16 +78,29 @@ class PiercingHowlWiringTest(unittest.TestCase):
 
     def test_a_warrior_without_the_talent_never_casts_it(self):
         body = class_body(self.actions, "class CastPiercingHowlAction")
+        useful = body.index("bool isUseful() override")
         possible = body.index("bool isPossible() override")
+        refresh = body.index("bool RefreshHowl()")
+        knows = body.index("bool KnowsHowl()")
         gate = body.index("HowlGate Gate()")
         # The Howl is a talent: a bot provisioned on an older managed build
-        # already spent all its points and never learned it. isPossible
-        # refuses before the base core check, so no doomed NOT_KNOWN cast is
+        # already spent all its points and never learned it. Both overrides
+        # refuse before the base core check, so no doomed NOT_KNOWN cast is
         # logged every tick; the node's Hamstring alternative still runs.
-        self.assertIn('if (!ai->HasSpell("piercing howl"))', body[possible:gate])
+        self.assertIn("if (!RefreshHowl())", body[useful:possible])
+        self.assertIn("if (!RefreshHowl())", body[possible:refresh])
+        # The knowledge check reads the spellbook, never the cached
+        # "spell id" value, so a talent taught by a live reset is seen on the
+        # tick it lands.
+        self.assertIn("ChatHelper::SpellIds(", body[knows:gate])
+        self.assertIn("bot->HasSpell(id)", body[knows:gate])
+        # A cached zero is dropped before the id is resolved, and the base
+        # usefulness check (whose area guard reads the action's id and runs
+        # before isPossible) already sees the real spell.
+        self.assertIn('GetValue<uint32>("spell id", "piercing howl")->Reset()', body[refresh:knows])
         # The gate gets the same knowledge, so a raid refusal stays useless
         # (no Hamstring walk) while a dungeon refusal falls back to Hamstring.
-        self.assertIn('ai->HasSpell("piercing howl")', body[gate:])
+        self.assertIn("KnowsHowl()", body[gate:])
 
     def test_action_is_registered(self):
         ctx = (WARRIOR / "WarriorAiObjectContext.cpp").read_text()

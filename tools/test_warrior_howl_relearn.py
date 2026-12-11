@@ -1,15 +1,18 @@
-"""Piercing Howl: a live talent reset must not leave the cached action unable to cast it.
+"""Piercing Howl: a live talent reset must arm a cached action on the same tick, area guard included.
 
 The action is a cached singleton and resolves its spell id at construction.
 An existing Fury bot on the older managed build evaluated it before it had
-the talent, so the cached id is 0. `.bot talents <bot> reset` teaches the
-spell without rebuilding the action: the knowledge gate then passes while
-the base cast check still refuses on the stale 0. The production
-isPossible() refreshes the resolved id (keeping the row's 8-yd reach, not
-the spell's own combat-reach range) before the base check.
+the talent, so the cached id is 0, and the "spell id" value caches its
+lookup for 10 s too. `.bot talents reset` teaches the spell without
+rebuilding the action or dropping that cache: the knowledge check must read
+the spellbook, and the id must be resolved before the base usefulness check,
+whose shared area guard (ignore orders, assigned/pending CC, breakable CC)
+reads the action's id. The engine asks isUseful() before isPossible(), so a
+refresh done only in isPossible() lets the first cast after the reset skip
+the guard.
 
-This extracts the production isPossible() body from WarriorActions.h and
-runs it against explicit doubles, like the tank threat slice test.
+This extracts the production bodies from WarriorActions.h and runs them
+against doubles, like the tank threat slice test.
 
 Run: python3 -m unittest tools/test_warrior_howl_relearn.py
 """
@@ -32,72 +35,171 @@ def body(text, marker):
 HOWL_CPP = r'''
 #include <cassert>
 #include <iostream>
+#include <vector>
 using uint32 = unsigned;
 
 enum class HowlGate { Cast, FallBack, Skip };
 
-struct AI {
-    bool learned = false;
-    uint32 SpellId(const char*) { return learned ? 12323u : 0u; }
-    bool HasSpell(const char*) { return learned; }
+// The "spell id" value: CalculatedValue caches its lookup for 10 s.
+struct SpellIdValue {
+    bool* learned = nullptr;
+    uint32 cached = 0;
+    bool resolved = false;
+
+    uint32 Get()
+    {
+        if (!resolved)
+        {
+            resolved = true;
+            cached = *learned ? 12323u : 0u;
+        }
+        return cached;
+    }
+    void Reset() { resolved = false; cached = 0; }
 };
 
-// The cached action: the spell id from construction, and a base check that
-// refuses a 0 id exactly as CastSpellAction's range branch does.
+struct Value {
+    SpellIdValue* impl = nullptr;
+    void Reset() { impl->Reset(); }
+};
+
+struct Context {
+    SpellIdValue spellId;
+    Value value;
+    Context() { value.impl = &spellId; }
+    template <class T> Value* GetValue(const char*, const char*) { return &value; }
+};
+
+struct Bot {
+    bool* learned = nullptr;
+    bool HasSpell(uint32) { return *learned; }
+};
+
+struct AI {
+    bool learned = false;
+    Bot bot;
+    Context ctx;
+    AI() { bot.learned = &learned; ctx.spellId.learned = &learned; }
+    Context* GetAiObjectContext() { return &ctx; }
+    uint32 SpellId(const char*) { return ctx.spellId.Get(); }
+};
+
+struct ChatHelper { static std::vector<uint32> SpellIds(const char*) { return { 12323u }; } };
+
+// The cached action: the spell id from construction, and a base usefulness
+// check whose shared area guard reads that id (BreaksCcInArea in
+// GenericSpellActions.cpp), vetoing an enemy area beside an ignored or
+// protected mob.
 struct CastMeleeDebuffSpellAction {
     AI* ai = nullptr;
+    Bot* bot = nullptr;
     uint32 spellId = 0;
     float range = 8.0f;
+    bool ignoredInArea = false;
+    uint32 guardId = 0;
 
-    // Production resolves the id by name and refreshes the range from the
-    // spell's own RangeEntry; the check here is that isPossible() puts its
-    // configured 8-yd reach back afterwards.
     void SetSpellName(const char*, const char*, bool)
     {
         spellId = ai->SpellId("piercing howl");
         range = 1.5f;
     }
+    uint32 GetSpellID() const { return spellId; }
     virtual bool isPossible() { return spellId != 0; }
+    virtual bool isUseful()
+    {
+        guardId = spellId;
+        return !(spellId && ignoredInArea);
+    }
 };
 
 struct HowlAction : CastMeleeDebuffSpellAction {
     HowlGate gate = HowlGate::Cast;
+    std::vector<uint32> howlIds;
+    bool isUseful() override HOWL_USEFUL
     bool isPossible() override HOWL_POSSIBLE
     HowlGate Gate() { return gate; }
+    bool RefreshHowl() HOWL_REFRESH
+    bool KnowsHowl() HOWL_KNOWS
 };
 
 int main()
 {
-    AI ai;
-    HowlAction action;
-    action.ai = &ai;
+    // The engine asks isUseful() before isPossible(): the first evaluation
+    // after the reset must already carry the resolved id into the base area
+    // guard, or the cast it then allows snares an ignored enemy.
+    {
+        AI ai;
+        HowlAction action;
+        action.ai = &ai;
+        action.bot = &ai.bot;
 
-    // An older Fury bot: the action was evaluated before the talent, so the
-    // cached id is 0 and the row never fires.
-    assert(!action.isPossible());
-    assert(action.spellId == 0);
+        // Before the reset: the talent is unknown and the row stands down.
+        assert(!action.isUseful());
+        assert(!action.isPossible());
+        assert(action.spellId == 0);
 
-    // `.bot talents reset` teaches the talent on the live bot; the cached
-    // action must pick the id up without a relog.
-    ai.learned = true;
-    assert(action.isPossible());
-    assert(action.spellId == 12323);
-    assert(action.range == 8.0f);
+        // The bot looked the spell up just before the reset, so the value
+        // caches a 0 for its 10 s window.
+        assert(ai.SpellId("piercing howl") == 0);
+        ai.learned = true;
+        assert(ai.SpellId("piercing howl") == 0);   // still inside the window
+
+        action.ignoredInArea = true;                // an ignored mob inside the blast
+        assert(!action.isUseful());                 // the shared guard vetoes
+        assert(action.guardId == 12323);            // it read the real spell, not the cached 0
+    }
+
+    // A cached zero must not delay the row after the reset taught the spell:
+    // the very first usefulness and possibility checks pass, without waiting
+    // for the 10 s lookup window.
+    {
+        AI ai;
+        HowlAction action;
+        action.ai = &ai;
+        action.bot = &ai.bot;
+
+        assert(ai.SpellId("piercing howl") == 0);   // lookup cached before the reset
+        ai.learned = true;
+        assert(action.isUseful());
+        assert(action.isPossible());
+        assert(action.spellId == 12323);
+        assert(action.range == 8.0f);
+    }
 
     // The snare gate still decides where the refreshed row may fire.
-    action.gate = HowlGate::FallBack;
-    assert(!action.isPossible());
-    action.gate = HowlGate::Skip;
-    assert(!action.isPossible());
-    action.gate = HowlGate::Cast;
-    assert(action.isPossible());
+    {
+        AI ai;
+        HowlAction action;
+        action.ai = &ai;
+        action.bot = &ai.bot;
+        ai.learned = true;
+
+        action.gate = HowlGate::FallBack;
+        assert(!action.isPossible());
+        action.gate = HowlGate::Skip;
+        assert(!action.isPossible());
+        action.gate = HowlGate::Cast;
+        assert(action.isPossible());
+
+        // A later reset that spends the points elsewhere stands the row down
+        // on that tick although the action still holds the spell id.
+        ai.learned = false;
+        assert(!action.isUseful());
+        assert(!action.isPossible());
+    }
 
     // A bot that never learns the talent refuses the row and resolves nothing.
-    ai.learned = false;
-    action.spellId = 0;
-    assert(!action.isPossible());
-    assert(action.spellId == 0);
-    assert(action.range == 8.0f);
+    {
+        AI ai;
+        HowlAction action;
+        action.ai = &ai;
+        action.bot = &ai.bot;
+
+        assert(!action.isUseful());
+        assert(!action.isPossible());
+        assert(action.spellId == 0);
+        assert(action.range == 8.0f);
+    }
 
     std::cout << "howl relearn PASS\n";
     return 0;
@@ -112,7 +214,13 @@ class HowlRelearnTest(unittest.TestCase):
         root = Path(os.environ.get('TANK_SOURCE_ROOT', Path(__file__).resolve().parents[1]))
         actions = (root / 'ai/playerbot/strategy/warrior/WarriorActions.h').read_text()
         howl = actions.split('class CastPiercingHowlAction', 1)[1]
-        cpp = HOWL_CPP.replace('HOWL_POSSIBLE', body(howl, 'bool isPossible() override'))
+        cpp = HOWL_CPP
+        for marker, name in (
+                ('bool isUseful() override', 'HOWL_USEFUL'),
+                ('bool isPossible() override', 'HOWL_POSSIBLE'),
+                ('bool RefreshHowl()', 'HOWL_REFRESH'),
+                ('bool KnowsHowl()', 'HOWL_KNOWS')):
+            cpp = cpp.replace(name, body(howl, marker))
         with tempfile.TemporaryDirectory() as temp:
             source, exe = Path(temp) / 'test.cpp', Path(temp) / 'test'
             source.write_text(cpp)
