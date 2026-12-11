@@ -51,6 +51,12 @@ def area_guard_body(tval_cpp):
                  "bool CcGuard::BreakableCcNear(WorldObject* center, float radius)")
 
 
+def protected_enemy_body(tval_cpp):
+    return block(tval_cpp,
+                 "bool CcGuard::ProtectedEnemyNear(WorldObject* center, float radius, bool includeMarks, Unit* skip)",
+                 "bool CcGuard::ReadyCcMarkNear(WorldObject* center, float radius)")
+
+
 def check_area_guard(tval_h, tval_cpp):
     if "bool AreaSpellBlocked(WorldObject* center, float radius);" not in tval_h:
         raise AssertionError("TargetValue.h must declare CcGuard::AreaSpellBlocked(center, radius)")
@@ -63,6 +69,26 @@ def check_area_guard(tval_h, tval_cpp):
         raise AssertionError("AreaSpellBlocked must read the breakable-CC sight list")
     if "ProtectedEnemyNear(center, radius, true)" not in body:
         raise AssertionError("AreaSpellBlocked must spare a protected CC mark")
+
+
+def check_assigned_mark_guard(tval_cpp):
+    # The reported opening pull: the mage's assigned Moon mark stands inside the
+    # burst waiting for Polymorph, but it is not fighting yet, so "attackers"
+    # never lists it. The guard must resolve the assigned mark on its own and
+    # apply the same held / own-mark verdict as for a mark in the list.
+    body = protected_enemy_body(tval_cpp)
+    loop = body.index("for (ObjectGuid const& guid : attackers)")
+    mark = body.find('GetValue<Unit*>("rti cc target")->Get()')
+    if mark == -1:
+        raise AssertionError("ProtectedEnemyNear must resolve the bot's assigned CC mark (\"rti cc target\")")
+    if mark < loop:
+        raise AssertionError("the assigned CC mark must be checked outside the attackers list")
+    if "IsHeldCcMark(assignedMark)" not in body:
+        raise AssertionError("a not-yet-pulled assigned mark must stay held inside the burst")
+    if "IsOwnReadyCcMark(assignedMark)" not in body:
+        raise AssertionError("the assigned mark the bot will CC must be spared inside the burst")
+    if "CcAreaSpellBlocked(false, held, ownMark, ownMark && OnlyMarksLeftCached())" not in body:
+        raise AssertionError("the assigned-mark verdict must keep the shared area policy")
 
 
 def check_callers(cast_cpp, mage):
@@ -109,6 +135,7 @@ class BlastWaveGuardTest(unittest.TestCase):
 
     def test_wiring_intact(self):
         check_area_guard(TVAL_H, TVAL_CPP)
+        check_assigned_mark_guard(TVAL_CPP)
         check_callers(CAST_CPP, MAGE)
         check_known_spell_gate(MAGE, SPELLS_CPP, TALENTS_H, BUILDS_CSV)
         check_docs(MAGE_DOC, TALENTS_DOC)
@@ -122,6 +149,9 @@ class BlastWaveGuardTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             check_area_guard(TVAL_H, TVAL_CPP.replace("return ProtectedEnemyNear(center, radius, true);",
                                                       "return false;"))
+        with self.assertRaises(AssertionError):
+            check_assigned_mark_guard(TVAL_CPP.replace('GetValue<Unit*>("rti cc target")->Get()',
+                                                       'GetValue<Unit*>("rti target")->Get()'))
         with self.assertRaises(AssertionError):
             check_callers(CAST_CPP, MAGE.replace("ccGuard.AreaSpellBlocked(bot, radius)",
                                                  "ccGuard.BreakableCcNear(bot, radius)"))

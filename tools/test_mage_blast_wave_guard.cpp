@@ -75,6 +75,16 @@ int main()
     Unit const stunned{ 3.0f, true, false };
     CHECK(!BreakableCcInBurst(&stunned, kBlastWaveRadiusYd));
 
+    // The opening pull (reported): the mage's assigned Moon mark stands inside
+    // the burst awaiting Polymorph while another enemy fights. The mark is not
+    // fighting yet, so it is in no attackers list; the guard must still hold
+    // the burst - the unpulled mark is held, and it is also the mage's own
+    // mark it will CC while other enemies are left.
+    ai::CcMarkHoldState prePull;
+    prePull.inCombat = false;
+    CHECK(ai::CcMarkHeld(prePull));
+    CHECK(ai::CcAreaSpellBlocked(false, ai::CcMarkHeld(prePull), true, false));
+
     if (g_failed)
     {
         std::fprintf(stderr, "%d check(s) failed\n", g_failed);

@@ -227,7 +227,19 @@ bool CcGuard::ProtectedEnemyNear(WorldObject* center, float radius, bool include
         if (CcAreaSpellBlocked(breakable, held, ownMark, ownMark && OnlyMarksLeftCached()))
             return true;
     }
-    return false;
+    // The mark the party means to crowd-control need not be fighting yet: before
+    // its pack is pulled it carries no threat on this bot, so "attackers" never
+    // lists it, and a burst over it starts the fight the party opens with a
+    // sheep (Blast Wave's opening burst on the pack next to the Moon mob). The
+    // same two verdicts as for an in-list mark, resolved from the bot's own
+    // assigned mark instead of the list.
+    Unit* const assignedMark = ai->GetAiObjectContext()->GetValue<Unit*>("rti cc target")->Get();
+    if (!assignedMark || !CcGuardCountsUnit(assignedMark == skip) || !sServerFacade.IsAlive(assignedMark) ||
+        !center->IsWithinDistInMap(assignedMark, radius, false))
+        return false;
+    bool const held = includeMarks && IsHeldCcMark(assignedMark);
+    bool const ownMark = IsOwnReadyCcMark(assignedMark);
+    return CcAreaSpellBlocked(false, held, ownMark, ownMark && OnlyMarksLeftCached());
 }
 
 bool CcGuard::ReadyCcMarkNear(WorldObject* center, float radius)
