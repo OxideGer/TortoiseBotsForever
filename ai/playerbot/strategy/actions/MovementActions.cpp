@@ -3809,7 +3809,7 @@ bool MovementAction::HoldOutsideKeepout(float gx, float gy, float gz, float ax, 
             // #1116: the bands are 2D, so a mine is judged by the height of the
             // bot and of the goal it is heading for: a bot above a mine whose
             // goal stands at the mine's level is still held.
-            if (!ProximityMineKeepoutRowAt(*mine,
+            if (!ProximityMineKeepoutRowAt(*mine, unit->GetCombatReach(), bot->GetCombatReach(),
                     ProximityMineHoldDz(unit->GetPositionZ(), bot->GetPositionZ(), gz), mineRow))
                 continue;
             row = &mineRow;

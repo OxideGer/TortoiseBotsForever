@@ -406,9 +406,10 @@ namespace ai
         return false;
     }
 
-    // The ring a caller that knows no combat reaches keeps out of (#1116's
-    // keep-out row and its path guard): the trigger range plus the margin,
-    // never past the sensors' own reach.
+    // The ring without the combat reaches: the trigger range plus the margin,
+    // capped at the sensors' own radius. The step-out, the leash walk and the
+    // follow/chase hold use the reach-aware ring below; this one is for a
+    // caller with no reaches to give.
     inline float ProximityMineRingYd(ProximityMine const& mine)
     {
         float const ring = mine.triggerYd + kProximityMineMarginYd;
@@ -658,8 +659,8 @@ namespace ai
         return exitYd >= 0.0f && exitYd <= ring.radius + 0.5f;
     }
 
-    // The mine's ring as a damaging circle for a caller that knows no reaches
-    // (#1116's keep-out row and its path guard).
+    // The mine's ring as a damaging circle for a caller with no reaches to
+    // give (the pure policy tests' hand-drawn walks).
     inline AoeHazardCircle ProximityMineCircle(ProximityMine const& mine, float mx, float my, float mz)
     {
         return AoeHazardCircle{ mx, my, mz, ProximityMineRingYd(mine) };

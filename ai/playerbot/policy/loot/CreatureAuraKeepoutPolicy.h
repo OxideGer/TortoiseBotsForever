@@ -89,23 +89,28 @@ namespace ai
         return nullptr;
     }
 
-    // #1116: the mine's ring as a keep-out row, so follow and chase hold at it
-    // exactly as at a listed creature aura. No marking aura (the creature is
-    // the hazard while alive), the pulse is the ring and the keep-out is the
-    // same ring, and no tank pass: a tank in combat is already exempt through
+    // #1116/#1133: the mine's ring as a keep-out row, so follow and chase hold
+    // at it exactly as at a listed creature aura. The ring is the reach-aware
+    // one the step-out and the leash walk check use (the trigger range plus
+    // both combat reaches plus the margin), so a hold can never stop inside
+    // the core's real detonation range. No marking aura (the creature is the
+    // hazard while alive), the pulse is the ring and the keep-out is the same
+    // ring, and no tank pass: a tank in combat is already exempt through
     // ProximityMineAvoidedBy before this row is built.
-    inline CreatureAuraKeepout ProximityMineKeepoutRow(ProximityMine const& mine)
+    inline CreatureAuraKeepout ProximityMineKeepoutRow(ProximityMine const& mine, float mineReach, float botReach)
     {
-        return { mine.mapId, mine.entry, 0u, ProximityMineRingYd(mine), ProximityMineRingYd(mine), false };
+        float const ring = ProximityMineRingYd(mine, mineReach, botReach);
+        return { mine.mapId, mine.entry, 0u, ring, ring, false };
     }
 
     // #1116: the mine row for a bot `dz` yards above or below the mine. The
     // follow and chase bands are 2D while the ring is a 3D distance, so a mine
     // within the scan but outside the ring vertically must not hold the bot;
     // the row's radii are the ring's slice at the bot's height. False: no row.
-    inline bool ProximityMineKeepoutRowAt(ProximityMine const& mine, float dz, CreatureAuraKeepout& out)
+    inline bool ProximityMineKeepoutRowAt(ProximityMine const& mine, float mineReach, float botReach, float dz,
+        CreatureAuraKeepout& out)
     {
-        float const ring = ProximityMineRingYd(mine);
+        float const ring = ProximityMineRingYd(mine, mineReach, botReach);
         float const off = std::fabs(dz);
         if (off >= ring)
             return false;

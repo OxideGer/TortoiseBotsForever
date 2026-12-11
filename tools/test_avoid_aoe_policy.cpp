@@ -474,16 +474,23 @@ int main()
     // are the mine's ring, never tank-exempt (the tank pass is ProximityMineAvoidedBy's), and a follow goal inside the ring is not a
     // follow: a bot 15 yd out whose goal stands 3 yd from the mine plans an approach to the hold ring (or a hold), while a goal 30 yd
     // away leaves the native follow alone.
-    ai::CreatureAuraKeepout const mineKeepout = ai::ProximityMineKeepoutRow(*mine);
+    ai::CreatureAuraKeepout const mineKeepout = ai::ProximityMineKeepoutRow(*mine, mineReach, botReach);
     CHECK(mineKeepout.mapId == 90u && mineKeepout.creatureEntry == 8035u);
-    CHECK(mineKeepout.keepoutRadius == ai::ProximityMineRingYd(*mine)); // the trigger range plus the margin
-    CHECK(mineKeepout.pulseRadius == ai::ProximityMineRingYd(*mine));
+    CHECK(mineKeepout.keepoutRadius == ai::ProximityMineRingYd(*mine, mineReach, botReach)); // trigger range plus both reaches plus the margin
+    CHECK(mineKeepout.pulseRadius == mineKeepout.keepoutRadius);
+    CHECK(mineKeepout.keepoutRadius > ai::ProximityMineRingYd(*mine)); // never the reach-free ring: the core fires at 14.5 yd
     CHECK(!mineKeepout.tankExempt);
     float hx = 0.0f, hy = 0.0f;
     CHECK(ai::PlanCreatureAuraFollow(mineKeepout, false, 15.0f, 0.0f, 3.0f, 0.0f, 0.0f, 0.0f, hx, hy) !=
         ai::CreatureAuraFollowStep::Follow); // the goal is inside the ring: no follow
     CHECK(ai::PlanCreatureAuraFollow(mineKeepout, false, 15.0f, 0.0f, 30.0f, 0.0f, 0.0f, 0.0f, hx, hy) ==
         ai::CreatureAuraFollowStep::Follow); // the goal is well past the ring: follow
+    // A goal between the reach-free ring (11.5 yd) and the core's detonation range (14.5 yd): the follow and the chase
+    // still stop outside it.
+    CHECK(ai::PlanCreatureAuraFollow(mineKeepout, false, 20.0f, 0.0f, 14.0f, 0.0f, 0.0f, 0.0f, hx, hy) !=
+        ai::CreatureAuraFollowStep::Follow);
+    CHECK(ai::PlanCreatureAuraFollow(mineKeepout, false, 20.0f, 0.0f, 13.0f, 0.0f, 0.0f, 0.0f, hx, hy) !=
+        ai::CreatureAuraFollowStep::Follow);
     std::cout << "  [PASS] a live mine's ring is a keep-out row for follow and chase\n";
 
     // #1116: the stand-pull walk is judged by the path the navmesh takes, not only its straight line A->B. A two-leg path around the
@@ -523,20 +530,21 @@ int main()
     // height (the bands are 2D, the ring is 3D).
     ai::CreatureAuraKeepout onFloor{};
     ai::CreatureAuraKeepout offFloor{};
-    CHECK(ai::ProximityMineKeepoutRowAt(*mine, 0.0f, onFloor));
-    CHECK(onFloor.keepoutRadius == ai::ProximityMineRingYd(*mine) && onFloor.pulseRadius == onFloor.keepoutRadius);
-    CHECK(ai::ProximityMineKeepoutRowAt(*mine, 5.0f, offFloor));
-    float const ringOnFloor = ai::ProximityMineRingYd(*mine);
+    CHECK(ai::ProximityMineKeepoutRowAt(*mine, mineReach, botReach, 0.0f, onFloor));
+    CHECK(onFloor.keepoutRadius == ai::ProximityMineRingYd(*mine, mineReach, botReach) && onFloor.pulseRadius == onFloor.keepoutRadius);
+    CHECK(ai::ProximityMineKeepoutRowAt(*mine, mineReach, botReach, 5.0f, offFloor));
+    float const ringOnFloor = ai::ProximityMineRingYd(*mine, mineReach, botReach);
     CHECK(std::fabs(offFloor.keepoutRadius - std::sqrt(ringOnFloor * ringOnFloor - 25.0f)) < 0.001f); // the ring's slice at 5 yd up
-    CHECK(!ai::ProximityMineKeepoutRowAt(*mine, 13.0f, offFloor));               // 13 yd up is outside the ring
+    CHECK(ai::ProximityMineKeepoutRowAt(*mine, mineReach, botReach, 13.0f, offFloor)); // 13 yd up is still inside the 14.5 yd ring
+    CHECK(!ai::ProximityMineKeepoutRowAt(*mine, mineReach, botReach, 15.0f, offFloor)); // 15 yd up is outside it
     std::cout << "  [PASS] a mine holds a bot only on its own floor\n";
 
     // #1116 r3: the hold's height is the closer of the bot's spot and the goal: a bot 15 yd above a mine whose goal stands at the
-    // mine's level is held (dz 0), a goal 15 yd up over a bot on the mine's floor too; both above (14 yd) is no row at the ring
+    // mine's level is held (dz 0), a goal 15 yd up over a bot on the mine's floor too; both above (15 yd) is no row at the ring
     CHECK(ai::ProximityMineHoldDz(0.0f, 15.0f, 0.0f) == 0.0f);  // the goal is at the mine's level
     CHECK(ai::ProximityMineHoldDz(0.0f, 0.0f, 15.0f) == 0.0f);  // the bot stands at the mine's level
-    CHECK(ai::ProximityMineHoldDz(0.0f, 15.0f, 14.0f) == 14.0f); // both above: the closer one
-    CHECK(!ai::ProximityMineKeepoutRowAt(*mine, ai::ProximityMineHoldDz(0.0f, 15.0f, 14.0f), offFloor));
+    CHECK(ai::ProximityMineHoldDz(0.0f, 15.0f, 16.0f) == 15.0f); // both above: the closer one
+    CHECK(!ai::ProximityMineKeepoutRowAt(*mine, mineReach, botReach, ai::ProximityMineHoldDz(0.0f, 15.0f, 16.0f), offFloor));
     std::cout << "  [PASS] the hold reads the bot's and the goal's height\n";
 
     std::cout << "All avoid-aoe policy tests passed.\n";

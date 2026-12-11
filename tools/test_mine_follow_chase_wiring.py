@@ -20,7 +20,7 @@ class MineFollowChaseWiringTest(unittest.TestCase):
     def test_hold_outside_keepout_uses_the_mine_row(self):
         fn = body(MOVEMENT, "bool MovementAction::HoldOutsideKeepout(")
         self.assertIn("FindProximityMine(unit->GetMapId(), unit->GetEntry())", fn)
-        self.assertIn("ProximityMineKeepoutRowAt(*mine,", fn)
+        self.assertIn("ProximityMineKeepoutRowAt(*mine, unit->GetCombatReach(), bot->GetCombatReach(),", fn)
         self.assertIn("ProximityMineHoldDz(unit->GetPositionZ(), bot->GetPositionZ(), gz)", fn)
         # The goal's height reaches the hold from both callers: follow and chase pass the target's z.
         self.assertIn("HoldOutsideKeepout(slotX, slotY, target->GetPositionZ(), target->GetPositionX(), target->GetPositionY(),", MOVEMENT)
@@ -41,7 +41,9 @@ class MineFollowChaseWiringTest(unittest.TestCase):
 
     def test_the_mine_row_is_the_ring_and_never_tank_exempt(self):
         fn = body(KEEPOUT, "inline CreatureAuraKeepout ProximityMineKeepoutRow(", "\n    }\n")
-        self.assertIn("ProximityMineRingYd(mine), false }", fn)
+        # #1133: the hold's ring is the reach-aware one the step-out uses, never the reach-free trigger plus margin.
+        self.assertIn("float const ring = ProximityMineRingYd(mine, mineReach, botReach);", fn)
+        self.assertNotIn("ProximityMineRingYd(mine),", fn)
 
     def test_stand_pull_walk_is_judged_by_its_path(self):
         fn = body(REACH, "bool ai::StandPullWalkEntersMineRing(")
