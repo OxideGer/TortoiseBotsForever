@@ -1,5 +1,6 @@
 #pragma once
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 // Pure policy for the party around a stand-pull row's stand (issue #945).
@@ -115,6 +116,44 @@ namespace ai
     inline bool StandPullHealerPassesWait(StandPullLeash const& l, bool tankFighting, bool isHealer, StandPullHealerAct act)
     {
         return isHealer && act == StandPullHealerAct::Support && StandPullLeashHoldsPullWindow(l, tankFighting);
+    }
+
+    // One idle unit's aggro circle as the support walk reads it: alive, hostile, and nobody has pulled it (no victim).
+    struct StandPullIdlePack
+    {
+        float x = 0.0f;
+        float y = 0.0f;
+        float radius = 0.0f; // the unit's aggro radius against the member
+    };
+
+    // 2D distance from the segment (ax, ay)-(bx, by) to (px, py): the walk's whole line, not only its end point.
+    inline float StandPullSegmentDistanceYd(float ax, float ay, float bx, float by, float px, float py)
+    {
+        float const dx = bx - ax, dy = by - ay;
+        float const lengthSq = dx * dx + dy * dy;
+        float t = lengthSq > 0.0f ? ((px - ax) * dx + (py - ay) * dy) / lengthSq : 0.0f;
+        t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+        float const ex = px - (ax + t * dx), ey = py - (ay + t * dy);
+        return std::sqrt(ex * ex + ey * ey);
+    }
+
+    // The pull window's exemption lets a healer's support walk through; its walk reaches the chosen point
+    // when that point lies inside an idle pack's aggro range (the path walk's safer-point step-back has none to offer around a
+    // corner). Walking there aggroed the pack next to the stand while the rest of the party still waited. Such a walk is not
+    // dispatched: the healer stays at the stand and heals what is in reach. A member already inside a radius may step away, not
+    // in (the walk's own ApproachPointClearOfPack rule).
+    inline bool StandPullSupportWalkEntersIdlePack(float fromX, float fromY, float toX, float toY,
+        StandPullIdlePack const* packs, std::size_t count)
+    {
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            float const dx = fromX - packs[i].x, dy = fromY - packs[i].y;
+            float const here = std::sqrt(dx * dx + dy * dy);
+            float const radius = packs[i].radius < here ? packs[i].radius : here;
+            if (StandPullSegmentDistanceYd(fromX, fromY, toX, toY, packs[i].x, packs[i].y) < radius)
+                return true;
+        }
+        return false;
     }
 
     // How far from the stand the member may stand: kStandPullHoldYd, or kStandPullChaseYd for melee once the fight has

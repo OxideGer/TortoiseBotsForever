@@ -306,6 +306,36 @@ bool ai::StandPullHealerPassesWaitFor(PlayerbotAI* ai, Player* bot)
         StandPullHealerAct::Support);
 }
 
+// dmn-r9c r2: the idle units around a support walk the pull window's exemption lets through: every live hostile
+// nobody has pulled (no victim), with its aggro radius against the member. Same read as the path walk's own idle-pack step-back
+// (possible targets no los: around a corner the next pack has no sight line to the member yet).
+bool ai::StandPullSupportWalkVetoed(PlayerbotAI* ai, Player* bot, float x, float y)
+{
+    if (!StandPullHealerPassesWaitFor(ai, bot))
+        return false;
+    StandPullIdlePack packs[16];
+    std::size_t count = 0;
+    for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible targets no los")->Get())
+    {
+        Unit* const unit = ai->GetUnit(guid);
+        if (!unit || !unit->IsInWorld() || !sServerFacade.IsAlive(unit) || sServerFacade.IsFriendlyTo(bot, unit) ||
+            unit->GetVictim())
+            continue;
+        Creature* const creature = unit->ToCreature();
+        if (!creature)
+            continue;
+        float const radius = creature->GetAttackDistance(bot);
+        if (radius <= 0.0f)
+            continue;
+        packs[count].x = unit->GetPositionX();
+        packs[count].y = unit->GetPositionY();
+        packs[count].radius = radius;
+        if (++count == 16)
+            break;
+    }
+    return count > 0 && StandPullSupportWalkEntersIdlePack(bot->GetPositionX(), bot->GetPositionY(), x, y, packs, count);
+}
+
 // ---- #1049: the fight tether (FightTetherPolicy.h) -------------------------------------------------------------------------------
 
 namespace

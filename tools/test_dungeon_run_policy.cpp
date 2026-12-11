@@ -45400,6 +45400,33 @@ static void TestStandPullLeashHoldsThePullWindow()
     CHECK(ai::StandPullSafeDistanceWalkOff(l, true, false));
 }
 
+// dmn-r9c: the support walk the pull window's exemption lets through kept its chosen point inside an idle
+// pack's aggro range when the path walk found no safer in-range point (a corner pull, the tank out of sight), and the healer
+// walked off the stand into the next pack while the rest of the party still waited. Such a walk is refused: it stays at the
+// stand and heals only what is in reach.
+static void TestStandPullSupportWalkStaysClearOfIdlePacks()
+{
+    // One idle pack between the stand and the only in-range, in-sight casting point: the walk's end is 5 yd inside its 10 yd
+    // aggro radius (the corner pull: every reachable point the healer could cast from lies in the pack's range).
+    ai::StandPullIdlePack const pack{0.0f, 5.0f, 10.0f};
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(-20.0f, 0.0f, 0.0f, 0.0f, &pack, 1));
+    // The whole line is the walk, not only its end: both ends 20.6 yd off the pack, the line crosses 5 yd from it.
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(-20.0f, 0.0f, 20.0f, 0.0f, &pack, 1));
+    // A walk that ends outside the radius and never comes closer is dispatched as before.
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(-20.0f, 0.0f, -30.0f, 0.0f, &pack, 1));
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(-20.0f, 0.0f, 0.0f, -20.0f, &pack, 1)); // 25 yd from the pack's line
+    // The walk's own rule (ApproachPointClearOfPack): a member already inside the radius may step away, never closer.
+    ai::StandPullIdlePack const own{0.0f, 0.0f, 10.0f};
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(0.0f, 12.0f, 0.0f, 8.0f, &own, 1));   // 12 yd -> 8 yd: in and closer
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(0.0f, 12.0f, 0.0f, 16.0f, &own, 1));  // stepping away
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(0.0f, 12.0f, 0.0f, 11.0f, &own, 1));  // closer, still outside the radius
+    // No pack read (an empty list) vetoes nothing.
+    CHECK(!ai::StandPullSupportWalkEntersIdlePack(-20.0f, 0.0f, 0.0f, 0.0f, nullptr, 0));
+    // Any one pack of the read is enough.
+    ai::StandPullIdlePack const packs[2] = {{40.0f, 40.0f, 10.0f}, {0.0f, 5.0f, 10.0f}};
+    CHECK(ai::StandPullSupportWalkEntersIdlePack(-20.0f, 0.0f, 0.0f, 0.0f, packs, 2));
+}
+
 // #949 dme-9 (12-06, DME seq 10 and 25): the tank walked 13.5 yd (seq 10: stand -176 -337, fight at -165 -328, the pulled treant 19.2 yd
 // from it) and 12 yd (seq 25: stand -132 -201, fight at -120 -204) off the stand and fought there. The leash held no
 // tank. dme-10b (12-06): the hold ended kStandPullTankComeMs (10 s) into the fight and the tank walked 22.6 yd out of the stand (seq 8,
@@ -67389,6 +67416,7 @@ int main()
     TestStandPullLeashGivesWayToKeepoutRings();
     TestStandPullLeashWalksMembersBack();
     TestStandPullLeashHoldsThePullWindow();
+    TestStandPullSupportWalkStaysClearOfIdlePacks();
     TestStandPullTankReachHoldsTheStand();
     TestHoldTankReachHoldsPastTheEdge();
     TestStandPullTankHoldIsReleasedWhenNothingComes();

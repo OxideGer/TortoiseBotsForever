@@ -47,6 +47,9 @@ namespace ai
     // false with no running run, no leash, or the leash not holding.
     bool StandPullSafeDistanceWalkOffFor(PlayerbotAI* ai, Player* bot);
     bool StandPullHealerPassesWaitFor(PlayerbotAI* ai, Player* bot);
+    // dmn-r9c: whether the support walk toward (x, y) the pull window lets through would pass an idle pack's aggro range. True:
+    // the walk is not dispatched (the healer stays at the stand and heals only what is in reach).
+    bool StandPullSupportWalkVetoed(PlayerbotAI* ai, Player* bot, float x, float y);
     // #1080/#1088 r4: whether the walk the party's leash or the fight tether is about to make goes into the ring of a live
     // hostile proximity mine (AvoidAoePolicy.h's table). The host's one walk-allowed point (TbOrders.cpp PartyWalkAllowed)
     // asks it for both party walks, so a leash point re-picked by its own sight fallback is checked before the move too.
@@ -478,6 +481,9 @@ namespace ai
 
                 if (inLos && isFriend && (range <= ai->GetRange("follow")))
                 {
+                    // dmn-r9c: the same idle-pack veto on the walk-near a support action would make.
+                    if (StandPullSupportWalkVetoed(ai, bot, target->GetPositionX(), target->GetPositionY()))
+                        return false;
                     return MoveNear(target, chaseDist);
                 }
                 else
@@ -526,6 +532,12 @@ namespace ai
                         return false;
                 }
             }
+
+            // dmn-r9c: the support walk the pull window allows is not dispatched into an idle pack's aggro range (the chase
+            // ends at the target's own spot).
+            if (sServerFacade.IsFriendlyTo(bot, target) &&
+                StandPullSupportWalkVetoed(ai, bot, target->GetPositionX(), target->GetPositionY()))
+                return false;
 
             return ChaseTo(target, distance, target ? bot->GetAbsoluteAngle(target) : 0.0f);
         }
@@ -684,6 +696,13 @@ namespace ai
                 if (inside.valid)
                     choice.point = inside.point;
             }
+
+            // dmn-r9c: the support walk the pull window's exemption lets through is never dispatched into an idle pack's
+            // aggro range. With no point that both heals and stands clear (a corner pull) the healer keeps the stand and heals
+            // only what is in reach; handled, so no chase takes its place either.
+            if (sServerFacade.IsFriendlyTo(bot, target) &&
+                StandPullSupportWalkVetoed(ai, bot, choice.point.x, choice.point.y))
+                return true;
 
             WorldPosition const destination(bot->GetMapId(), choice.point.x, choice.point.y, choice.point.z);
             if (IsHazardNearPosition(destination))

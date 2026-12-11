@@ -234,6 +234,28 @@ class PullWindowWiringTest(unittest.TestCase):
         self.assertLess(guard, fn.index("MoveTo("))
         self.assertIn("return false;", fn[guard:guard + 70])
 
+    def test_support_walk_is_not_dispatched_into_an_idle_pack(self):
+        # The support walk the exemption lets through kept its chosen point inside an idle pack's aggro range
+        # (a corner pull with no safer in-range point); the walk is dropped instead of aggroing the next pack mid-wait.
+        fn = body(REACH, "bool ai::StandPullSupportWalkVetoed(")
+        self.assertIn("if (!StandPullHealerPassesWaitFor(ai, bot))", fn)  # only the window's own exemption, never a plain reach
+        self.assertIn('"possible targets no los"', fn)                    # around a corner the pack has no sight line yet
+        self.assertIn("unit->GetVictim()", fn)                            # idle: nobody has pulled it
+        self.assertIn("creature->GetAttackDistance(bot)", fn)
+        self.assertIn("StandPullSupportWalkEntersIdlePack(bot->GetPositionX(), bot->GetPositionY(), x, y, packs, count)", fn)
+        path = REACH_H[REACH_H.index("bool MoveIntoRangeAlongPath(Unit* target, float distance)"):
+                       REACH_H.index("bool MoveIntoRangeUnderHover(")]
+        veto = path.index("StandPullSupportWalkVetoed(ai, bot, choice.point.x, choice.point.y)")
+        self.assertGreater(veto, path.index("StepBackToPackSafePoint("))     # only when no safer point exists
+        self.assertLess(veto, path.index("MoveTo(destination.getMapId()"))    # before the walk is dispatched
+        chase = REACH_H[REACH_H.index("virtual bool MoveIntoRange(Unit* target, float distance)"):
+                        REACH_H.index("// Inside a dungeon the core's chase generator refuses")]
+        self.assertLess(chase.index("StandPullSupportWalkVetoed(ai, bot, target->GetPositionX(), target->GetPositionY())"),
+                        chase.index("return ChaseTo(target, distance,"))
+        near = REACH_H.index("return MoveNear(target, chaseDist);")
+        self.assertLess(REACH_H.rindex("StandPullSupportWalkVetoed(ai, bot, target->GetPositionX(), target->GetPositionY())",
+                                       0, near), near)
+
     def test_glue_reads_the_leash_and_the_roles(self):
         helper = body(REACH, "static bool StandPullPullWindowLeash(", "\n}\n")
         self.assertIn("TortoiseBots::run::StandLeashOfMember(bot, leash, tankFighting, tankTarget)", helper)
