@@ -563,11 +563,6 @@ inline float PathLengthCompat(PathGenerator const& path)
     return path.GetPath().empty() ? 0.0f : path.GetPathLength();
 }
 
-// Why the core's last path came back incomplete (F IncompleteReason, PathGenerator.h:96): "the polygon route (N polygons) stops on
-// polygon ..." for a search that could not reach the destination's polygon, the point budget, a partial smoother, a far-from-navmesh
-// fallback. The module reads it to tell the search's own exhausted corridor from a truncation. Empty when the path was not incomplete.
-inline std::string const& PathIncompleteReasonCompat(PathGenerator const& path) { return path.IncompleteReason(); }
-
 // At 25fc7ca CalculatePath wraps CalculateLiquidAwarePath (PathGenerator.cpp:169): with no LiquidRouteCheck and no ClosedDoorCheck set
 // (the module sets neither) it is the old CalculatePathImpl. One answer changed: a swimmer whose destination is under the water gets a
 // dive leg or a straight swim appended (BuildPointPath), so such a path can now be PATHFIND_NORMAL where it was INCOMPLETE.

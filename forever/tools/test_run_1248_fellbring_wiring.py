@@ -1,16 +1,18 @@
 """Wiring pins for TBF #1248 item 2: a member fallen through the floor is brought by the far bring.
 
 The run leader hands a summon-turned walk that made no way to the far bring (`bring`) outside a regroup only for a
-member more than `kFellThroughDzYd` below the lead bot whose own way back was read fresh and PROVED route-less. Height
-alone is no fall, and neither is a long path: the glue reads the member's own navmesh path to the lead bot at most once
-per `kFellWayReadMs` (again at once when either end moved `kFellWayMoveYd` or the copy changed). `fx::NoteMemberWay`
-decides what the read proves: a query that could not be made, a failed calculation, a fallback (a straight line or a
-shortcut), a far-from-mesh end, a corridor cut at the core's point or polygon budget, and every bare no-path are no
-evidence. The pinned core's own failure result is a bare `PATHFIND_NOPATH` (a failed Detour findPath builds a shortcut
-and overwrites the type): only the search's own exhausted corridor (its incomplete reason says the polygon route stopped
-on another polygon) is the positive proof a teleport may stand on.
+member more than `kFellThroughDzYd` below the lead bot whose own way back was read fresh and PROVED a fall. Height alone
+is no fall, and neither is a long path: the glue reads the member's own way back at most once per `kFellWayReadMs` (again
+at once when either end moved `kFellWayMoveYd`, or the map or copy changed) and stores WHICH KIND of answer it was
+(`DungeonRun::NavWay`): the core's PathGenerator decides only whether a route reaches the lead bot (`reaches`), and
+everything it does not reach is put to the host's own Detour probe (`navprobe::ProbeRoute`, TbRunNavProbe.cpp), which
+names every way its answer can fall short (no mesh, a missing tile, a lead bot off the mesh, a failed call, a node or
+buffer limit). `fx::ClassifyMemberWay` maps the two to a NavWay and reads no NOPATH/INCOMPLETE bit and no reason text.
+Exactly two kinds are a proof, `CompleteNoPath` (the search ran to the end of its open list) and `MemberOffMesh` (its
+tile loaded, no polygon within the walkable box), and `DungeonRun::FellTeleportAuthorized` is the one pure decision
+that says so.
 
-A stalled walk whose way back has no answer yet is kept as a bounded pending route check (`Run::summonFallPendingMs`,
+A stalled walk whose way back has no proof yet is kept as a bounded pending route check (`Run::summonFallPendingMs`,
 `kFellWayGraceMs`), so the next read can prove the fall or find the ramp instead of the recovery being dropped.
 
 The queue entry remembers its source (`Run::farBringFell`): the dispatch can be held (an unread member slot, a lead bot
@@ -19,12 +21,12 @@ dispatches only on a fresh proof, clears the entry only on positive evidence (re
 good), and keeps it while the member or its read is temporarily unreadable (`FellRecovered`, `MemberInRoster`);
 `FarBringPending` waits for it too.
 
-`tools/test_dungeon_run_policy.cpp` proves the pure half: `TestMemberWayReadProofTable` (every answer kind: no query, a
-failed calculation, a fallback, a bare no-path, no-path plus incomplete, a truncated corridor, a far-from-mesh end, the
-exhausted corridor, a complete route), `TestFellProvenTable` (the single authorization over its member facts),
-`TestFellThroughTruncatedWayBackIsNoFall`, `TestFellThroughMemberIsBroughtOutsideARegroup`,
-`TestFellThroughHandoffRevalidatedBeforeTheBring`, `TestFellThroughUnknownReadAtExpiryStaysPending` (the bounded pending
-route check: unknown at expiry, then a proof or a walk, and the grace's end) and `TestFellThroughUnreadWayBackIsBounded`.
+`tools/test_dungeon_run_policy.cpp` proves the pure half: `TestMemberWayReadProofTable` (every core answer kind times every
+probe answer), `TestFellProvenTable` (every NavWay kind times copy, height and age), `TestFellThroughOnlyAProofIsBrought`
+(every kind through the real handoff and dispatch), `TestFellThroughTruncatedWayBackIsNoFall`,
+`TestFellThroughMemberIsBroughtOutsideARegroup`, `TestFellThroughHandoffRevalidatedBeforeTheBring`,
+`TestFellThroughUnknownReadAtExpiryStaysPending` (the bounded pending route check: unknown at expiry, then a proof or a
+walk, and the grace's end) and `TestFellThroughUnreadWayBackIsBounded`.
 
 Run: python3 -m unittest forever/tools/test_run_1248_fellbring_wiring.py
 """
@@ -52,50 +54,72 @@ class FellThroughReadsAWayBack(unittest.TestCase):
         self.assertIn("sameMap && !e.isLead && m.dz < -DungeonRun::kFellThroughDzYd", call)
         self.assertIn("ReadMemberWayBack(c, bot, lead, m);", call)
         read = block(facts, "void ReadMemberWayBack(", "// ---- creature -> plain observation ----")
-        # One path read a member, cached: the same cadence the other per-bot reads use ...
+        # One read a member, cached: the same cadence the other per-bot reads use ...
         self.assertIn("MemberWayRead& read = c.state->memberWay[bot->GetGUID()];", read)
         self.assertIn("c.nowMs - read.atMs >= DungeonRun::kFellWayReadMs", read)
-        # ... and again at once when either end moved enough or the member changed copy, so the answer is of where
+        # ... and again at once when either end moved enough or the member changed map or copy, so the answer is of where
         # the member stands now.
         self.assertIn("ai::PlanDistance(read.botX, read.botY, read.botZ, botX, botY, botZ) > DungeonRun::kFellWayMoveYd", read)
         self.assertIn("ai::PlanDistance(read.leadX, read.leadY, read.leadZ, leadX, leadY, leadZ) > DungeonRun::kFellWayMoveYd", read)
-        self.assertIn("read.instanceId != bot->GetInstanceId()", read)
+        self.assertIn("read.mapId != bot->GetMapId() || read.instanceId != bot->GetInstanceId()", read)
+        # A member on a transport stands on no mesh by design: no read says anything.
+        self.assertIn("bot->GetTransport() || lead->GetTransport()", read)
+        self.assertIn("read.kind = DungeonRun::NavWay::NoQuery;", read)
+        # The core's path decides only whether a route reaches; the rest goes to the host's own probe, and the pure
+        # classifier names the answer. No read of the core's bits or text decides a fall.
         self.assertIn("QueryPath(c, bot, leadX, leadY, leadZ)", read)
-        # Both published facts come from the pure half: conclusive, and the positive proof of no route.
-        self.assertIn("fx::NoteMemberWay(p, leadX, leadY, leadZ, read.known, read.pathToLead, read.pathLenYd, read.noWalk);", read)
-        self.assertIn("m.pathToLead = read.pathToLead;", read)
-        self.assertIn("m.pathLenYd = read.pathLenYd;", read)
-        self.assertIn("m.pathLeadRead = read.known;", read)
-        self.assertIn("m.pathLeadNoWalk = read.noWalk;", read)
+        self.assertIn("navprobe::ProbeRoute(bot->GetMapId(), bot->GetInstanceId(), botX, botY, botZ, leadX, leadY, leadZ)", read)
+        self.assertIn("read.kind = fx::ClassifyMemberWay(p, probe, leadX, leadY, leadZ, read.pathLenYd);", read)
+        self.assertIn("m.pathToLead = read.kind == DungeonRun::NavWay::Reaches;", read)
+        self.assertIn("m.pathLeadKind = read.kind;", read)
         self.assertIn("m.pathLeadAgeMs = c.nowMs >= read.atMs ? c.nowMs - read.atMs : 0;", read)
-        # The path query honors CalculatePath's own answer, the far-from-mesh bits and the core's incomplete reason.
+        self.assertNotIn("PathIncompleteReason", facts)
+        self.assertNotIn("routeExhausted", facts)
         query = block(facts, "fx::PathObs QueryPath(", "// ---- a member's own way back")
         self.assertIn("out.calculated = PathCalculateCompat(path, x, y, z, false);", query)
-        self.assertIn("out.farFromPoly = (type & (PATHFIND_FARFROMPOLY_START | PATHFIND_FARFROMPOLY_END)) != 0;", query)
-        self.assertIn("PathIncompleteReasonCompat(path).rfind(\"the polygon route (\", 0) == 0", query)
 
-    def test_an_unavailable_answer_is_no_fall_evidence(self):
+    def test_the_classifier_reads_no_core_bit_as_a_fall(self):
         pure = text("forever/src/host/run/TbRunFactsPure.h")
-        way = block(pure, "inline void NoteMemberWay(", "// The next approach hop along a path")
-        self.assertIn("!p.valid || !p.calculated || DungeonRun::NavPathIsFallback(p.shortcut, p.notUsingPath)", way)
-        self.assertIn("known = true;", way)
+        way = block(pure, "inline DungeonRun::NavWay ClassifyMemberWay(", "// The next approach hop along a path")
+        self.assertIn("!p.valid", way)
+        self.assertIn("!p.calculated", way)
+        self.assertIn("DungeonRun::NavPathIsFallback(p.shortcut, p.notUsingPath)", way)
         self.assertIn("DungeonRun::NavPathReaches(p.noPath, p.incomplete, p.shortcut, p.notUsingPath, p.endX, p.endY, p.endZ, x, y, z)", way)
-        # Only the search's own exhausted corridor (a real corridor, no no-path bit, no far-from-mesh end) proves no route.
-        self.assertIn("noWalk = p.routeExhausted && !p.noPath && !p.farFromPoly && p.lengthYd > 0.0f;", way)
-        self.assertIn("bool& noWalk)", pure)
-        self.assertIn("struct PathObs", pure)
-        self.assertIn("bool calculated = false;", pure)
-        self.assertIn("bool farFromPoly = false;", pure)
-        self.assertIn("bool routeExhausted = false;", pure)
+        # A proof comes only from the probe's two positive answers; the core's NOPATH/INCOMPLETE are never read for it.
+        self.assertIn("case NavProbe::Exhausted:\n            return DungeonRun::NavWay::CompleteNoPath;", way)
+        self.assertIn("case NavProbe::MemberOffMesh:\n            return DungeonRun::NavWay::MemberOffMesh;", way)
+        self.assertEqual(way.count("DungeonRun::NavWay::CompleteNoPath"), 1)
+        self.assertEqual(way.count("DungeonRun::NavWay::MemberOffMesh"), 1)
+        self.assertNotIn("p.noPath ?", way)
+        self.assertNotIn("routeExhausted", pure)
+        self.assertNotIn("farFromPoly", pure)
+
+    def test_the_probe_names_every_limit_it_can_hit(self):
+        probe = text("forever/src/host/run/TbRunNavProbe.cpp")
+        self.assertIn("MMAP::ScopedThreadNavMeshQuery threadQuery;", probe)
+        self.assertIn("MMAP::NavMeshReadLock lock;", probe)
+        self.assertIn("query.init(mesh, kProbeMaxNodes)", probe)
+        self.assertIn("filter.setIncludeFlags(kAllFlags);", probe)
+        self.assertIn("DT_OUT_OF_NODES | DT_BUFFER_TOO_SMALL", probe)
+        self.assertIn("DT_PARTIAL_RESULT", probe)
+        # Exhausted is the last line: reached only when no pair failed, hit a limit or found a route.
+        tail = probe[probe.index("    if (failed)\n"):]
+        self.assertIn("return facts::NavProbe::Failed;", tail)
+        self.assertIn("return facts::NavProbe::Limit;", tail)
+        self.assertIn("return facts::NavProbe::Exhausted;", tail)
+        self.assertLess(tail.index("NavProbe::Failed"), tail.index("NavProbe::Limit"))
+        self.assertLess(tail.index("NavProbe::Limit"), tail.index("NavProbe::Exhausted"))
+        self.assertEqual(probe.count("NavProbe::Exhausted"), 1)
 
     def test_the_fall_needs_height_and_a_fresh_proven_read(self):
         policy = text("runtime/DungeonRunPolicy.h")
-        fall = block(policy, "inline bool FellProven(", "inline bool FellRecovered(")
-        self.assertIn("m.dz < -kFellThroughDzYd", fall)
-        self.assertIn("m.pathLeadNoWalk", fall)
-        self.assertIn("!m.pathToLead", fall)
-        self.assertIn("m.pathLeadAgeMs <= kFellWayFreshMs", fall)
-        self.assertIn("FellOnLeadCopy(m)", fall)
+        fall = block(policy, "inline bool FellProven(", "// Positive evidence that a member queued")
+        self.assertIn("FellTeleportAuthorized(FellFactsOf(m))", fall)
+        pure = block(policy, "inline bool FellTeleportAuthorized(", "inline bool FellProven(")
+        self.assertIn("!(s.dz < -kFellThroughDzYd)", pure)
+        self.assertIn("s.wayAgeMs > kFellWayFreshMs", pure)
+        self.assertIn("case NavWay::CompleteNoPath:\n        case NavWay::MemberOffMesh:\n            return true;", pure)
+        self.assertEqual(pure.count("return true;"), 1)
         # A complete path is a walk, however long: no length ratio decides a fall.
         self.assertNotIn("pathLenYd > 2.5f", fall)
         walk = block(policy, "// The run's own planned walk back owns the member",

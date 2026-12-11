@@ -175,10 +175,10 @@ constexpr float kStragglerDzYd = 8.0f;            // ... or this far up or down 
 constexpr float kStragglerGainYd = 5.0f;          // ... came less than this closer since the last sample is summoned
 // A member this far BELOW the lead bot may have fallen through the floor (live strat-fall-2209 step 97: the rogue's z
 // 128 -> 62.9 under the road): no walk climbs back from there, so a summon-turned walk that makes no way is the far
-// bring's. Height alone is no fall: the member's own way back is read too, and only a positive, complete proof that
-// the search found no route authorizes the teleport (FellProven).
+// bring's. Height alone is no fall: the member's own way back is read too, and only a positive, complete proof (a search that ran to
+// the end with no route, or a member off the mesh) authorizes the teleport (FellTeleportAuthorized).
 constexpr float kFellThroughDzYd = 20.0f;
-// The glue's read of that member's own way back (MemberFact::pathToLead/pathLeadNoWalk) is reused at most this long, and
+// The glue's read of that member's own way back (MemberFact::pathToLead/pathLeadKind) is reused at most this long, and
 // only while neither end moved more than kFellWayMoveYd since it: a fresh proven no-route read is what a fall handoff
 // needs, never one taken before a route (or a ramp) reached the member where it stands now (FellProven). One query a
 // member a few seconds, so a member walking a long ramp does not pay one every tick.
@@ -1786,6 +1786,25 @@ constexpr std::uint32_t kCcLandMs = 8000;
 constexpr std::uint32_t kMaxJoinerRests = 3;
 
 // A living bot of the party other than the lead bot.
+// What the glue's read of a member's way back to the lead bot came out as (MemberFact::pathLeadKind). The kind says WHY
+// the read is conclusive or not, so no failure, truncation or missing datum can ever pass for "no route": the floor-fall
+// teleport is authorized by exactly two kinds (FellTeleportAuthorized) and by nothing else.
+enum class NavWay : std::uint8_t
+{
+    Unread,           // no read taken (the member is not deep below the lead bot, or no read yet)
+    NoQuery,          // the query could not be made (the member or lead bot not in the world, on a transport, another map)
+    CalcFailed,       // the core's path calculation gave no result
+    Fallback,         // the core answered with a straight line or a shortcut, not the mesh's route
+    ProbeUnavailable, // no navmesh or query for the map to ask the exhaustive question
+    TileMissing,      // a navmesh tile at the member or the lead bot is not loaded: the mesh says nothing
+    LeadOffMesh,      // the lead bot stands on no polygon: nothing to route to
+    ProbeFailed,      // the Detour query failed or took invalid input
+    Truncated,        // the search or the route stopped at a limit (nodes, polygons, buffer), or the core cut the corridor
+    Reaches,          // a route reaches the lead bot (a walk: a ramp or stairs, however long)
+    CompleteNoPath,   // PROOF: the search ran to the end of its open list and no route connects the two polygons
+    MemberOffMesh     // PROOF: the member's tile is loaded and no polygon lies within the walkable box around it
+};
+
 struct MemberFact
 {
     std::string name;
@@ -1876,16 +1895,13 @@ struct MemberFact
     bool losLead = false;
     bool pathToLead = false;
     float pathLenYd = 0.0f;
-    // pathLeadRead: the glue's read is conclusive (the query was made, its calculation ran and it is no fallback): the
-    // path above or below is the navmesh's own answer, not a guess. pathLeadNoWalk: that conclusive answer is the
-    // navmesh search's own exhausted corridor, ended short of the lead bot's polygon: a ruled-out route and the only
-    // evidence a teleport may stand on. Ever a bare no-path (the core's own failure result: a failed Detour search, a
-    // hole in the mesh, a closed door), an unavailable query, a fallback, a far-from-mesh end or a corridor the core cut
-    // at its own limit is NO evidence, so it leaves both false. pathLeadAgeMs: how long ago it read it (the glue's
-    // clock). A fall handoff asks for a fresh proof (kFellWayFreshMs), so a cached answer from before the member moved
-    // somewhere a route reaches it never queues a teleport. Unread: false, false, 0.
-    bool pathLeadRead = false;
-    bool pathLeadNoWalk = false;
+    // pathLeadKind: what that read was (NavWay): only CompleteNoPath (the search's open list ran dry between the two
+    // polygons) and MemberOffMesh (no polygon at the member with its tile loaded) are evidence of a fall; every failure,
+    // truncation, fallback and missing datum has a kind of its own and is none. pathToLead is true only for Reaches.
+    // pathLeadAgeMs: how long ago it read it (the glue's clock). A fall handoff asks for a fresh proof (kFellWayFreshMs),
+    // so a cached answer from before the member moved somewhere a route reaches it never queues a teleport. Unread:
+    // Unread, 0.
+    NavWay pathLeadKind = NavWay::Unread;
     std::uint32_t pathLeadAgeMs = 0;
     // A healer's line of sight to the lead bot, read fresh each tick by a host that asks for Facts::healerPullGate (the pull's
     // healer gate, HealerOutOfReach). Unread: false.
@@ -7275,34 +7291,76 @@ inline bool FellOnLeadCopy(const MemberFact& m)
     return !m.offPlanMap && !m.otherCopy;
 }
 
-// THE floor-fall teleport authorization, and the only one (the summon walk's handoff and the far bring's dispatch both
-// call it). True only for a positive, complete proof of a fall: the member is still on the lead bot's map and copy, more
-// than kFellThroughDzYd below it, and a FRESH read of its own way back is the navmesh search's own exhausted corridor
-// (pathLeadNoWalk: the search ran, it is no fallback and no far-from-mesh snap, and its route stopped on another polygon
-// short of the lead bot's). Every unknown is a refusal: a bare no-path (the pinned core's failure result — a failed
-// Detour findPath, a hole in the mesh, a closed door — is never an exhausted search), a query that could not be made, a
-// failed calculation, a fallback, a corridor cut at the core's point or polygon budget, a read taken before either end
-// moved, an unread or stale member slot, and any answer for another map or copy (FellOnLeadCopy). A complete path is a
-// walk — a ramp or stairs, even one that switchbacks and first takes the member away — so it is never a fall, however
-// long it is (a path length ratio misreads exactly those switchbacks as falls). Nothing here looks at teleport gates or
-// the run state: the caller's own gates still decide those.
+// The facts the floor-fall teleport decision reads, nothing else: where the member is (the lead bot's map and copy), how far
+// below the lead bot, what its way back read as (NavWay) and how old that read is.
+struct FellFacts
+{
+    bool onLeadCopy = false;
+    float dz = 0.0f;
+    NavWay way = NavWay::Unread;
+    std::uint32_t wayAgeMs = 0;
+};
+
+inline FellFacts FellFactsOf(const MemberFact& m)
+{
+    FellFacts s;
+    s.onLeadCopy = FellOnLeadCopy(m);
+    s.dz = m.dz;
+    s.way = m.pathLeadKind;
+    s.wayAgeMs = m.pathLeadAgeMs;
+    return s;
+}
+
+// THE floor-fall teleport authorization, the ONE pure decision: the summon walk's handoff and the far bring's dispatch both
+// go through it (FellProven). True only for a positive, complete proof of a fall: the member is on the lead bot's map and
+// copy, more than kFellThroughDzYd below it, and a FRESH read of its way back proved it (NavWay::CompleteNoPath: the
+// navmesh search ran to the end of its open list with no route between the two polygons; NavWay::MemberOffMesh: its tile is
+// loaded and no polygon lies within the walkable box around it). Every other kind refuses, and the switch names each one so
+// a new kind cannot authorize by default: no query, a failed calculation, a fallback, an unavailable navmesh, a missing tile,
+// a lead bot off the mesh, a failed probe, a truncated search or route (nodes, polygons, buffer, point budget), a route that
+// reaches (a ramp or stairs, however long: a path length ratio misreads exactly the switchbacks), an unread slot, a stale
+// read and any answer for another map or copy. Nothing here looks at teleport gates or the run state: the caller's own
+// gates still decide those.
+inline bool FellTeleportAuthorized(const FellFacts& s)
+{
+    if (!s.onLeadCopy || !(s.dz < -kFellThroughDzYd) || s.wayAgeMs > kFellWayFreshMs)
+        return false;
+    switch (s.way)
+    {
+        case NavWay::CompleteNoPath:
+        case NavWay::MemberOffMesh:
+            return true;
+        case NavWay::Unread:
+        case NavWay::NoQuery:
+        case NavWay::CalcFailed:
+        case NavWay::Fallback:
+        case NavWay::ProbeUnavailable:
+        case NavWay::TileMissing:
+        case NavWay::LeadOffMesh:
+        case NavWay::ProbeFailed:
+        case NavWay::Truncated:
+        case NavWay::Reaches:
+            return false;
+    }
+    return false;
+}
+
 inline bool FellProven(const MemberFact& m)
 {
-    return FellOnLeadCopy(m) && m.dz < -kFellThroughDzYd && m.pathLeadNoWalk && !m.pathToLead &&
-        m.pathLeadAgeMs <= kFellWayFreshMs;
+    return FellTeleportAuthorized(FellFactsOf(m));
 }
 
 // Positive evidence that a member queued for the floor fall is no longer fallen: it climbed back to the lead bot's floor
-// (the height itself, kFellThroughDzYd), or a fresh conclusive read found a complete walk back (a ramp). A member on
+// (the height itself, kFellThroughDzYd), or a fresh read found a route to the lead bot (NavWay::Reaches: a ramp). A member on
 // another map or copy is NO recovery — its zero height there says nothing — and so is one, or a read, temporarily
-// unreadable: the queued bring stays, and the next conclusive facts in the lead bot's copy decide it.
+// unreadable or inconclusive: the queued bring stays pending, and the next conclusive facts in the lead bot's copy decide it.
 inline bool FellRecovered(const MemberFact& m)
 {
     if (!FellOnLeadCopy(m))
         return false;
     if (m.dz >= -kFellThroughDzYd)
         return true;
-    return m.pathLeadRead && m.pathToLead && m.pathLeadAgeMs <= kFellWayFreshMs;
+    return m.pathLeadKind == NavWay::Reaches && m.pathLeadAgeMs <= kFellWayFreshMs;
 }
 
 // The member is still one of the party's bots: a living fact, or a dead or out-of-the-world slot (a human loading is

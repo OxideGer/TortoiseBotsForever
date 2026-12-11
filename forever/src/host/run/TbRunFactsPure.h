@@ -1082,11 +1082,6 @@ struct PathObs
     bool incomplete = false;        // PATHFIND_INCOMPLETE
     bool shortcut = false;          // PATHFIND_SHORTCUT
     bool notUsingPath = false;      // PATHFIND_NOT_USING_PATH
-    bool farFromPoly = false;       // PATHFIND_FARFROMPOLY_START/END: an end snapped far onto the mesh, not a route
-    // The core's own name for the incomplete answer says the search itself stopped short of the destination's polygon ("the
-    // polygon route (N polygons) stops on polygon ..."), not that the core truncated a corridor it had (its point budget, a
-    // partial smoother, a far-from-mesh fallback). Only the former is the search's answer that no route connects the ends.
-    bool routeExhausted = false;
     float endX = 0.0f, endY = 0.0f, endZ = 0.0f;
     std::vector<DungeonRun::PathPoint> points;
     float lengthYd = 0.0f;
@@ -1107,36 +1102,66 @@ inline void NoteLeadWay(Facts& f, PathObs const& p, float leadX, float leadY, fl
     f.leadPathGood = DungeonRun::LeadPathGood(p.noPath, p.incomplete, endFromLead);
 }
 
-// A member's own way back from one query (the glue's ReadMemberWayBack). `known` is true only for a conclusive navmesh
-// answer: the query was made, its calculation ran, it is no fallback, and it either reaches (x,y,z) (pathToLead, with its
-// length) or is the search's own exhausted corridor. `noWalk` is the positive proof of no route and nothing else: the
-// core's corridor stopped on another polygon, short of the destination's, with both ends on the mesh.
-//
-// No failure is evidence: a query that could not be made, a failed calculation, a fallback (a straight line or a
-// shortcut) and a far-from-mesh end are all unknown. So is every PATHFIND_NOPATH: the pinned core reaches it from a
-// failed Detour findPath (a bare NOPATH overwriting the shortcut it built), a hole in the mesh and a closed door, never
-// from an exhausted search, so it can never authorize a teleport. So is an INCOMPLETE the core produced by truncating a
-// corridor it had (its point budget, a partial smoother): that corridor may hide a walk (a long or winding switchback)
-// and must read as unknown. Only a real corridor the search itself ended short is a ruled-out route.
-inline void NoteMemberWay(PathObs const& p, float x, float y, float z, bool& known, bool& pathToLead, float& pathLenYd,
-    bool& noWalk)
+// What the host's own Detour question answered (TbRunNavProbe.cpp ProbeRoute): is there a route between the polygons under
+// the member and the lead bot? The core's PathGenerator cannot answer that: its INCOMPLETE and NOPATH results do not say
+// whether the search ran dry or stopped at a limit (node pool, polygon buffer, point budget), and the text it keeps for
+// an incomplete corridor is the same for both. This probe asks the mesh itself with every flag allowed and names each way
+// the answer can fall short.
+enum class NavProbe : std::uint8_t
 {
-    known = false;
-    pathToLead = false;
+    NotRun,         // no probe was made (no mesh or query for the map)
+    TileMissing,    // a navmesh tile at the member or the lead bot is not loaded
+    MemberOffMesh,  // the member's tile is loaded and no polygon lies within the walkable box around it
+    LeadOffMesh,    // the lead bot's tile is loaded and it stands on no polygon
+    Failed,         // a Detour call failed or took invalid input
+    Limit,          // findPath ran out of nodes or of output buffer, or its tail is a partial result of another kind
+    RouteExists,    // findPath reached the lead bot's polygon: a route exists
+    Exhausted       // findPath's open list ran dry without reaching it, with no limit hit: no route connects the polygons
+};
+
+// A member's own way back from one query (the glue's ReadMemberWayBack), as a NavWay. The core's path (`p`) decides only
+// whether a route reaches (x,y,z); everything it cannot reach is decided by the host's own probe (`probe`), never by the
+// core's NOPATH/INCOMPLETE bits or its text. In order: a query that could not be made, a failed calculation and a fallback
+// (a straight line or a shortcut) are named and conclude nothing; a complete route that ends at (x,y,z) is Reaches (a
+// walk, however long, with its length); a core path that does not reach it is a fall ONLY if the probe proves it: the
+// probe's exhausted search (CompleteNoPath) or its off-mesh member (MemberOffMesh). A probe that found a route anyway
+// (the core cut its corridor) is Reaches too; any other probe answer is its own non-evidence kind. No bit of `p` other
+// than reaches/fallback is read: a bare NOPATH, an INCOMPLETE of any reason or a far-from-mesh end can never prove a fall.
+inline DungeonRun::NavWay ClassifyMemberWay(PathObs const& p, NavProbe probe, float x, float y, float z, float& pathLenYd)
+{
     pathLenYd = 0.0f;
-    noWalk = false;
-    if (!p.valid || !p.calculated || DungeonRun::NavPathIsFallback(p.shortcut, p.notUsingPath))
-        return;
+    if (!p.valid)
+        return DungeonRun::NavWay::NoQuery;
+    if (!p.calculated)
+        return DungeonRun::NavWay::CalcFailed;
+    if (DungeonRun::NavPathIsFallback(p.shortcut, p.notUsingPath))
+        return DungeonRun::NavWay::Fallback;
     if (p.lengthYd > 0.0f &&
         DungeonRun::NavPathReaches(p.noPath, p.incomplete, p.shortcut, p.notUsingPath, p.endX, p.endY, p.endZ, x, y, z))
     {
-        known = true;
-        pathToLead = true;
         pathLenYd = p.lengthYd;
-        return;
+        return DungeonRun::NavWay::Reaches;
     }
-    noWalk = p.routeExhausted && !p.noPath && !p.farFromPoly && p.lengthYd > 0.0f;
-    known = noWalk;
+    switch (probe)
+    {
+        case NavProbe::Exhausted:
+            return DungeonRun::NavWay::CompleteNoPath;
+        case NavProbe::MemberOffMesh:
+            return DungeonRun::NavWay::MemberOffMesh;
+        case NavProbe::RouteExists:
+            return DungeonRun::NavWay::Reaches;
+        case NavProbe::TileMissing:
+            return DungeonRun::NavWay::TileMissing;
+        case NavProbe::LeadOffMesh:
+            return DungeonRun::NavWay::LeadOffMesh;
+        case NavProbe::Failed:
+            return DungeonRun::NavWay::ProbeFailed;
+        case NavProbe::Limit:
+            return DungeonRun::NavWay::Truncated;
+        case NavProbe::NotRun:
+            break;
+    }
+    return DungeonRun::NavWay::ProbeUnavailable;
 }
 
 // The next approach hop along a path (Commander.cpp ApproachHopOn).
