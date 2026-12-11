@@ -64,7 +64,7 @@ client_build,class,spec,order,talent_id,rank,name,why
 70959 trait tree,paladin,holy,7,105324,2,Divine Precision,aotc 60: 85.0% (usual 2/2); trait node id
 70959 trait tree,paladin,holy,8,110873,1,Infusion of Light,aotc 60: 97.9% (usual 2/2); trait node id
 70959 trait tree,paladin,holy,9,105330,1,Oath of Light,aotc 60: 99.2% (usual 1/1); trait node id
-70959 trait tree,paladin,holy,10,105323,1,Holy Shock,aotc 60: 99.9% (usual 1/1); trait node id
+70959 trait tree,paladin,holy,10,105323,1,Holy Shock,replaces TB 456 (Holy Shock critical strike chance); aotc 60: 99.9% (usual 1/1); trait node id
 70959 trait tree,paladin,holy,11,113631,2,Boundless Light,aotc 60: 97.1% (usual 2/2); trait node id
 70959 trait tree,paladin,holy,12,110873,1,Infusion of Light,aotc 60: 97.9% (usual 2/2); trait node id
 70959 trait tree,paladin,holy,13,1627,5,Holy Power,aotc 60: 97.9% (usual 5/5)
@@ -72,7 +72,7 @@ client_build,class,spec,order,talent_id,rank,name,why
 70959 trait tree,paladin,holy,15,1449,5,Divine Intellect,aotc 60: 97.9% (usual 5/5)
 70959 trait tree,paladin,holy,16,1407,5,Benediction,aotc 60: 98.3% (usual 5/5)
 70959 trait tree,paladin,holy,17,1411,3,Conviction,aotc 60: 95.1% (usual 3/3)
-70959 trait tree,paladin,holy,18,105701,3,Sanctified Judgement,aotc 60: 60.2% (usual 3/3); trait node id
+70959 trait tree,paladin,holy,18,105701,3,Sanctified Judgement,replaces TB 446 (Holy Judgement: Judgement shortens the next Holy Light); aotc 60: 60.2% (usual 3/3); trait node id
 70959 trait tree,paladin,holy,19,1634,2,Pursuit of Justice,aotc 60: 84.4% (usual 2/2)
 70959 trait tree,paladin,holy,20,105632,2,Sacred Duty,aotc 60: 45.3% (usual 2/2); trait node id
 70959 trait tree,paladin,protection,1,1421,5,Redoubt,aotc 60: 99.8% (usual 5/5)
