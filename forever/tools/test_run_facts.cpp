@@ -334,23 +334,14 @@ public:
             }
         return !out.empty();
     }
-    // The loot row's own spawn (CoreStepWorld::StepUnitSpawn): known only when the scenario scripts one.
-    bool lootUnitKnown = false;
-    Mob lootUnit;
-    bool StepUnitSpawn(ai::PlanStep const&, fx::BossSpawnObs& out) override
+    // The loot row's candidate corpses (CoreStepWorld::LootCorpses): known only when the scenario scripts them.
+    bool lootCorpsesKnown = false;
+    std::vector<DungeonRun::LootCandFact> lootCorpses;
+    bool LootCorpses(ai::PlanStep const&, std::vector<DungeonRun::LootCandFact>& out) override
     {
-        if (!lootUnitKnown)
+        if (!lootCorpsesKnown)
             return false;
-        out = fx::BossSpawnObs();
-        out.isOwn = true;
-        out.loaded = lootUnit.spawnLoaded;
-        out.alive = lootUnit.alive;
-        out.entry = lootUnit.entry;
-        out.handle = lootUnit.spawnLoaded ? lootUnit.handle : 0;
-        out.x = lootUnit.x;
-        out.y = lootUnit.y;
-        out.z = lootUnit.z;
-        out.respawnPending = lootUnit.respawnPending;
+        out = lootCorpses;
         return true;
     }
     bool BossPatrol(ai::PlanStep const& s, std::uint32_t& cycleMs) override
@@ -2229,12 +2220,12 @@ void ChaseRowOwnChecks(std::vector<std::string>& failures)
                     "Agent held, unresolved handle dropped: ok\n");
 }
 
-// The loot row's own unit read by its plan spawn (Facts::lootCorpse*): dead wherever it lies, the corpse's handle and place
-// are the row's; alive, body gone, no spawn row, or a corpse the run already remembers for the entry: no guid (the row's
-// entry@point search then stands).
+// The loot row's candidate corpses (Facts::lootCands): the world's list is copied as read, each with the party members whose own
+// path does not reach it (unreachableFor: any member with a path may loot, so the lead's path alone never vetoes); not read while an
+// order is out, over a corpse the run already remembers for the entry, or when the world cannot read.
 void LootCorpseChecks(std::vector<std::string>& failures)
 {
-    DungeonPlan plan;
+    ai::DungeonPlan plan;
     plan.name = "lootcase";
     plan.map = 230;
     ai::PlanStep step;
@@ -2249,21 +2240,29 @@ void LootCorpseChecks(std::vector<std::string>& failures)
     ai::NormalizePlanStep(step);
     plan.steps.push_back(step);
     std::size_t const before = failures.size();
-    auto read = [&](bool known, bool loaded, bool alive, bool mark) -> Facts
+    auto cand = [&](std::uint64_t guid, float dx, bool planPoint)
+    {
+        DungeonRun::LootCandFact c;
+        c.guid = guid;
+        c.x = step.x + dx;
+        c.y = step.y;
+        c.z = step.z;
+        c.planPoint = planPoint;
+        c.lootable = true;
+        c.hasItem = true;
+        return c;
+    };
+    auto read = [&](bool known, bool orderOut, bool mark) -> Facts
     {
         ScriptWorld w;
         w.x = step.x + 10.0f;
         w.y = step.y;
         w.z = step.z;
-        w.lootUnitKnown = known;
-        w.lootUnit.handle = 4242;
-        w.lootUnit.entry = 9956;
-        w.lootUnit.x = step.x + 40.0f;
-        w.lootUnit.y = step.y;
-        w.lootUnit.z = step.z;
-        w.lootUnit.alive = alive;
-        w.lootUnit.spawnLoaded = loaded;
+        w.lootCorpsesKnown = known;
+        w.lootCorpses = {cand(4242, 1.0f, true), cand(4243, 40.0f, false)};
+        w.lootCorpses[1].unreachableFor = {"Tanky"};
         Run r = Start(&plan);
+        r.orderSent = orderOut;
         if (mark)
             r.corpses[9956] = CorpseMark{ 0xF130000F88009C5Dull, step.x, step.y, step.z };
         Facts f;
@@ -2277,25 +2276,37 @@ void LootCorpseChecks(std::vector<std::string>& failures)
         fx::ReadStepFacts(f, r, lead, probe, w);
         return f;
     };
-    Facts const dead = read(true, true, false, false);
-    if (!dead.lootCorpseRead || dead.lootCorpseGuid != 4242 || dead.lootCorpseX != step.x + 40.0f ||
-        dead.lootCorpseY != step.y || dead.lootCorpseZ != step.z)
-        failures.push_back("a loot row's unit read dead by its plan spawn must fill the corpse handle and place, wherever it lies");
-    Facts const alive = read(true, true, true, false);
-    if (!alive.lootCorpseRead || alive.lootCorpseGuid)
-        failures.push_back("a living loot unit must read no corpse (the spawn search stands)");
-    Facts const gone = read(true, false, false, false);
-    if (!gone.lootCorpseRead || gone.lootCorpseGuid)
-        failures.push_back("a loot unit whose body is gone must read no corpse");
-    Facts const unknown = read(false, false, false, false);
-    if (unknown.lootCorpseRead || unknown.lootCorpseGuid)
-        failures.push_back("no plan spawn row for the loot row: nothing may be read");
-    Facts const marked = read(true, true, false, true);
-    if (marked.lootCorpseRead || marked.lootCorpseGuid)
+    Facts const list = read(true, false, false);
+    if (!list.lootCandsRead || list.lootCands.size() != 2 || list.lootCands[0].guid != 4242 || !list.lootCands[0].planPoint ||
+        list.lootCands[1].guid != 4243 || list.lootCands[1].planPoint || list.lootCands[1].x != step.x + 40.0f ||
+        !list.lootCands[0].unreachableFor.empty() || list.lootCands[1].unreachableFor != std::vector<std::string>{"Tanky"} ||
+        !list.lootCands[1].lootable || !list.lootCands[1].hasItem)
+        failures.push_back("a loot row's candidate corpses must be copied as the world read them, with the members that have no path");
+    Facts const unknown = read(false, false, false);
+    if (unknown.lootCandsRead || !unknown.lootCands.empty())
+        failures.push_back("a world that cannot read the corpses must leave the list unread (the entry@point order stands)");
+    Facts const busy = read(true, true, false);
+    if (busy.lootCandsRead || !busy.lootCands.empty())
+        failures.push_back("no corpse list is read while the row has an order out");
+    Facts const marked = read(true, false, true);
+    if (marked.lootCandsRead || !marked.lootCands.empty())
         failures.push_back("a corpse the run already remembers for the entry stands: the row's own read must not run");
+    // one member's path reading (fx::LootPathReaches): none, partial ending far short, partial ending near, a full path, unread
+    fx::PathObs full;
+    full.valid = true;
+    fx::PathObs none = full;
+    none.noPath = true;
+    fx::PathObs farShort = full;
+    farShort.incomplete = true;
+    farShort.endX = step.x - 30.0f; farShort.endY = step.y; farShort.endZ = step.z;
+    fx::PathObs nearEnd = farShort;
+    nearEnd.endX = step.x - 3.0f;
+    if (!fx::LootPathReaches(full, step.x, step.y, step.z) || fx::LootPathReaches(none, step.x, step.y, step.z) ||
+        fx::LootPathReaches(farShort, step.x, step.y, step.z) || !fx::LootPathReaches(nearEnd, step.x, step.y, step.z) ||
+        !fx::LootPathReaches(fx::PathObs(), step.x, step.y, step.z))
+        failures.push_back("a member's path must read: full reaches, none and a partial ending 30 yd short do not, one ending 3 yd short does, unread is no verdict");
     if (failures.size() == before)
-        std::printf("loot row corpse by its plan spawn: dead anywhere read (handle + place), alive/gone/no spawn row no read, "
-                    "remembered corpse kept: ok\n");
+        std::printf("loot row candidate corpses: list copied with the members that have no path, unread world, order out and remembered corpse read nothing, path rule: ok\n");
 }
 }   // namespace
 

@@ -2150,10 +2150,12 @@ public:
     virtual bool OwnBoss(ai::PlanStep const& step, OwnBossObs& out) = 0;
     // The matched spawns of the boss entry on the map; false = none known.
     virtual bool BossSpawns(ai::PlanStep const& step, std::vector<BossSpawnObs>& out) = 0;
-    // The loot step's own unit: the plan's unit row of the step's entry nearest its point (kEntrySearchYd), as the spawn id
-    // the map knows it by, observed (a trash unit that walked into another group's fight is that spawn's creature wherever
-    // it died). False = no such spawn row (the plan check is not loaded, the entry is no creature, or nothing matched).
-    virtual bool StepUnitSpawn(ai::PlanStep const& /*step*/, BossSpawnObs& /*out*/) { return false; }
+    // The loot step's candidate corpses (DungeonRun::LootCandFact): the corpses of the step's entry within kEntrySearchYd of its
+    // point (planPoint), then the step's own unit read by its plan spawn when it lies dead anywhere (a trash unit that joined
+    // another group's fight died away from its spawn), each with what the party's loot views say of it and the party members whose
+    // own navmesh path (LootPathReaches) does not reach it (unreachableFor). Nearest-first, each corpse once. False = the world cannot read them (the plan check is
+    // not loaded, the entry is no creature): the step's entry@point order stands.
+    virtual bool LootCorpses(ai::PlanStep const& /*step*/, std::vector<DungeonRun::LootCandFact>& /*out*/) { return false; }
     // The boss step's own spawn patrol: one full round of its waypoint path, in ms; false = no path could be read.
     virtual bool BossPatrol(ai::PlanStep const& /*step*/, std::uint32_t& /*cycleMs*/) { NotKnown("bossPatrol"); return false; }
     // The current pull row's own spawns, exactly matched to its unit rows by the plan check, each resolved with its
@@ -2329,6 +2331,19 @@ inline void ReadEscortAttackers(Facts& f, StepWorld& w)
         u.victimNpc = true;
         f.escortAttackers.push_back(u);
     }
+}
+
+// A loot candidate's reading of one party member's navmesh path toward it: no path at all, or a partial path that ends more than
+// kLootPathEndYd short of the body, is no way there (a corpse across a wall or on another floor). An unread path (the lead is
+// not in the world) is no verdict: reachable. The host's own walk still answers `unreachable` for what a straight read misses.
+constexpr float kLootPathEndYd = 8.0f;
+inline bool LootPathReaches(PathObs const& p, float x, float y, float z)
+{
+    if (!p.valid)
+        return true;
+    if (p.noPath)
+        return false;
+    return !p.incomplete || ai::PlanDistance(p.endX, p.endY, p.endZ, x, y, z) <= kLootPathEndYd;
 }
 
 inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& lead, DungeonRun::MoveProbeCache& probe, StepWorld& w)
@@ -2567,21 +2582,15 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             // An open_proof's success sign (the statue's light): read every tick, before the order and after the use's answer.
             if (step->kind == ai::PlanStepKind::Open && step->openProof)
                 ReadOpenProof(f, w.ProofAt(*step));
-            // The row's own unit by its plan spawn: dead anywhere in the instance, its corpse is the row's target (a trash
-            // unit that walked into another group's fight died away from its spawn, where the entry@point search never looks).
-            if (step->kind == ai::PlanStepKind::Loot && ownStep && !run.corpses.count(step->entry))
+            // The corpses this row can loot (the entry's at the plan's point, the row's own unit wherever it fell), read while no order
+            // is out and never over a corpse the run already remembers for the entry. Each lists the members whose own path does not reach it.
+            if (step->kind == ai::PlanStepKind::Loot && ownStep && !run.orderSent && !run.corpses.count(step->entry))
             {
-                BossSpawnObs unit;
-                if (w.StepUnitSpawn(*step, unit))
+                std::vector<LootCandFact> cands;
+                if (w.LootCorpses(*step, cands))
                 {
-                    f.lootCorpseRead = true;
-                    if (unit.loaded && !unit.alive)
-                    {
-                        f.lootCorpseGuid = unit.handle;
-                        f.lootCorpseX = unit.x;
-                        f.lootCorpseY = unit.y;
-                        f.lootCorpseZ = unit.z;
-                    }
+                    f.lootCandsRead = true;
+                    f.lootCands = cands;
                 }
             }
             TaskView view;

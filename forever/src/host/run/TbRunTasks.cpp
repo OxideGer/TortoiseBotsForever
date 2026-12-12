@@ -465,7 +465,8 @@ ActResult BeginLootAct(Task& task, Player* bot, PlayerbotAI* ai, Player* lead, T
             if (!loot)
                 return ActFailed(RC::kCodeFailed, std::string("This corpse has ") + LootRightsText() +
                     " under the group's loot rules (no loot view for this bot: another member's turn, or not tapped by the group).");
-            // The loot all taken: the corpse itself is empty for everyone (DungeonRunPolicy.h rejects it for the step then).
+            // This bot's own view is all taken: a personal view says nothing about the other members' (the policy holds it against
+            // this bot only, and the facts read every member's view for the corpse itself).
             if (loot->isLooted())
                 return ActFailed(RC::kCodeFailed, std::string(LootEmptyText()) + " on this corpse.");
             return ActFailed(RC::kCodeFailed, std::string("This corpse has ") + LootRightsText() + " under the group's loot rules (another member's turn, already looted, or not tapped by the group).");
