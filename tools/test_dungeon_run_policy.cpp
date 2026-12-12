@@ -62918,6 +62918,7 @@ static Facts RestFightParty()
     Facts f = Party(0);
     f.leadIsTank = true;
     f.leadStaying = false; // the rest row: the tank holds no stay
+    f.leadX = -30.0f;      // the rest spot, well off the plan's later rows
     f.minHealthPct = 60;
     f.minHealerManaPct = 60;
     f.minManaPct = 60;
@@ -63048,6 +63049,38 @@ static void TestRestRowFightTankTakesTheMobOnTheParty()
         f.anyInCombat = true;
         f.partyAttackers = {vine};
         CHECK(RestWaitRow(r));
+        CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+    }
+}
+
+// The leash and the pack rule belong to the rest-row watch alone: with the tank on stay (the older guard) a mob on the healer 30 yd
+// off is still picked, and a caster beside an unrelated later row that overlaps the rest spot is taken.
+static void TestRestRowLeashIsOnlyTheRestWatch()
+{
+    DungeonPlan plan = RestFullPlan();
+    {
+        Run r = Start(&plan);
+        Facts f = RestFightParty();
+        CHECK(Tick(r, f) == "rest");
+        f.anyInCombat = true;
+        UnitFact farMob = Hitter(6, 11794, 30.0f, true);
+        f.partyAttackers = {farMob};
+        CHECK(GuardTarget(r, f) == nullptr); // the rest watch's leash
+        f.leadStaying = true;                // the same fight with the tank on stay: the old reach
+        CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+    }
+    {
+        DungeonPlan overlap = RestFullPlan();
+        overlap.steps.push_back(PullStep(5, {9999})); // an unrelated later row at the rest spot
+        Run r = Start(&overlap);
+        Facts f = RestFightParty();
+        f.leadX = 0.0f;
+        CHECK(Tick(r, f) == "rest");
+        UnitFact caster = Hitter(8, 12220, 16.0f, true);
+        caster.castingAtRange = true;
+        caster.x = 10.0f;
+        f.anyInCombat = true;
+        f.partyAttackers = {caster};
         CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
     }
 }
@@ -68297,6 +68330,7 @@ int main()
     TestFleeTowardAnUnpulledPackIsNoChase();
     TestRestRowFightTankTakesTheMobOnTheParty();
     TestRestPhaseOnAPullOrBossRowDoesNotDrawTheTank();
+    TestRestRowLeashIsOnlyTheRestWatch();
     TestRestRowFightLeavesAnIdlePackAlone();
     TestRestRowFightNoChaseOfARunnerIntoItsPack();
     TestFleeReadThatNeverAnswersFallsThrough();

@@ -28724,6 +28724,13 @@ inline bool RestWaitRow(const Run& r)
     const PlanStep* const s = Current(r);
     return s && (s->kind == PlanStepKind::Rest || s->kind == PlanStepKind::WaitClear || s->kind == PlanStepKind::WaitObject);
 }
+// The guard watches ONLY because the run is on such a row: the tank holds no stay and none of the older reasons for the watch
+// stands (a focus, an engage on arrival). The leash and the pack rule below belong to this watch alone; with the tank on stay, or
+// a focus or an engage out, the guard keeps its old reach (kGuardYd, no plan read) on a rest row too.
+inline bool RestWatch(const Run& r, const Facts& f)
+{
+    return RestWaitRow(r) && !f.leadStaying && r.engageGuid == 0 && r.focusGuid == 0 && !r.focusUnstayed;
+}
 // On such a row the guard picks only a mob within this of the tank (idle at the party's rest spot) ...
 constexpr float kRestGuardYd = 25.0f;
 // ... and never a caster that hits from where it stands (castingAtRange) inside a pack of the plan that has not engaged us: the tank
@@ -28772,6 +28779,9 @@ inline bool RestGuardLeavesAlone(const Run& r, const Facts& f, const UnitFact& u
             std::find(r.deferGivenUp.begin(), r.deferGivenUp.end(), i) == r.deferGivenUp.end())
             continue; // an earlier row the run cleared: a dead pack
         float const reach = std::max(kGuardCampYd, s.radius);
+        // A row the tank itself stands in is no camp it would walk into (the rest spot overlaps an unrelated row's point).
+        if (f.leadAlive && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= reach)
+            continue;
         if (ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= reach && !PackRowEngaged(s, reach, f))
             return true;
     }
@@ -29764,7 +29774,7 @@ inline bool RaidBossLeadJoin(Run& r, const Facts& f, std::uint32_t dt, std::stri
 // the lead bot, not running home or polymorphed; in a raid trash fight never one an off-tank holds; and none the run
 // already capped, holds, or a caster the tank would have to walk to its own camp for. `holdRadius` > 0 bounds the pick
 // to a hold's area.
-inline bool GuardEligible(const UnitFact& u, float holdRadius, const Run* capped, const Run* ccRun, bool raidTrash, const Facts* facts = nullptr)
+inline bool GuardEligible(const UnitFact& u, float holdRadius, const Run* capped, const Run* ccRun, bool raidTrash, const Facts* facts = nullptr, bool restWatch = false)
 {
     if (!u.hostile || !u.attackable || u.evading || u.polymorphed || !u.hitting || u.distLead > kGuardYd)
         return false;
@@ -29777,8 +29787,7 @@ inline bool GuardEligible(const UnitFact& u, float holdRadius, const Run* capped
         return false;
     if (holdRadius <= 0.0f && GuardLeavesCampAlone(u))
         return false;
-    if (holdRadius <= 0.0f && capped && RestWaitRow(*capped) &&
-        (facts ? RestGuardLeavesAlone(*capped, *facts, u) : u.distLead > kRestGuardYd))
+    if (holdRadius <= 0.0f && capped && restWatch && facts && RestGuardLeavesAlone(*capped, *facts, u))
         return false;
     if (holdRadius > 0.0f && (u.distSpot < 0.0f || u.distSpot > holdRadius))
         return false;
@@ -29786,7 +29795,7 @@ inline bool GuardEligible(const UnitFact& u, float holdRadius, const Run* capped
 }
 
 inline const UnitFact* GuardPick(const Facts& f, float holdRadius, const Run* capped = nullptr, const Run* ccRun = nullptr,
-    bool raidTrash = false, bool skipHealer = false)
+    bool raidTrash = false, bool skipHealer = false, bool restWatch = false)
 {
     // The run whose plan the totem skip reads: every live call passes its own run here (the tests' bare picks have no
     // plan, and a totem is then no kill_first unit).
@@ -29799,7 +29808,7 @@ inline const UnitFact* GuardPick(const Facts& f, float holdRadius, const Run* ca
         // tank's, and it is skipped.
         if (raidTrash && !f.raid.offTanksAlive.empty() ? OffTankSkipsUnit(plan, f, u) : TankSkipsUnit(plan, f, u))
             continue;
-        if (!GuardEligible(u, holdRadius, capped, ccRun, raidTrash, &f))
+        if (!GuardEligible(u, holdRadius, capped, ccRun, raidTrash, &f, restWatch))
             continue;
         if (skipHealer && u.victimHealer)
             continue;
@@ -29890,10 +29899,10 @@ inline const UnitFact* GuardTarget(const Run& r, const Facts& f)
     // to 0) does not end the watch the earlier orders started.
     if (!f.leadIsTank ||
         !(f.leadStaying || r.guardOrders > 0 || r.guardPicks > 0 || r.fightOrders > 0 || r.engageGuid != 0 || r.focusGuid != 0 ||
-            r.focusUnstayed || RestWaitRow(r)) ||
+            r.focusUnstayed || RestWatch(r, f)) ||
         f.carrier.empty() || InEvent(r))
         return nullptr;
-    return GuardPick(f, 0.0f, &r, &r, RaidTrashFight(r, f));
+    return GuardPick(f, 0.0f, &r, &r, RaidTrashFight(r, f), false, RestWatch(r, f));
 }
 
 // A raid trash fight (RaidTrashFight) in which the main tank, a living tank on stay, has no mob of its own: a mob an
