@@ -20253,6 +20253,112 @@ inline UnitFact WaitWalkerUnit(const Facts& f, const PackSpawnFact& w)
     return u;
 }
 
+// #1043 f3: the wait's walker pull as ONE pure decision per tick (WalkerPullDecide). What it reads is this tick's facts only:
+// whether the wait area is safe NOW (no hostile near the spot, nobody in combat: re-read on the tick a prepared pull would go
+// out, never kept from the tick the attempt began), whether the walker is still located and holding in the shot, the gather
+// (is the party gathered, how long has a gather run), the attempt's clock, the row's pulls and attempts spent, and whether
+// an attempt is prepared. Fire means "run the hop pull's own step now" (PullUnit gathers once per attempt, because the
+// attempt keeps the gather phase, and sends the pull when the party is gathered): it is only ever returned on a tick that
+// read the wait area safe, so a pull prepared while the area was safe never goes out after it stopped being. Wait does
+// nothing this tick (an attempt mid-gather out of shot, or nothing to prepare); Abort ends the attempt (`counts`: it spends
+// one of kWaitWalkerAttempts, so retries are capped); Pause hands the wait back to its own timeout (the wait is due).
+enum class WalkerPullAct
+{
+    Wait,
+    Fire,
+    Abort,
+    Pause,
+};
+enum class WalkerPullWhy
+{
+    None,
+    Unsafe,      // a hostile came near the spot (or a fight began) since the attempt began, or stands there now
+    Refused,     // the hop pull's own rules refuse the walker (passed, unreachable, neverCame)
+    TryCap,      // the attempt ran kWaitWalkerTryMs
+    WalkerGone,  // the walker is no longer among the wait's spawns
+    NotHolding,  // the walker died or stopped holding the row
+    LeftShot,    // out of the shot with the party gathered, or its gather ran kGatherCapMs
+    NotRunning,  // the run paused or ended under the attempt
+    WaitDue,     // the wait's own timeout is up: its pause decides
+};
+struct WalkerPullIn
+{
+    bool prepared = false;       // an attempt is out (Run::waitWalkerPullGuid)
+    bool running = true;         // the run is Running
+    bool waitDue = false;        // the wait's own timeout is up
+    bool waitSafe = true;        // this tick: no hostile near the spot and nobody in combat
+    bool spawnLeft = true;       // the wait still holds on a spawn
+    bool inShot = false;         // this tick: the walker (the attempt's own, or the candidate) passes WaitWalkerToPull
+    bool located = true;         // prepared: the attempt's walker is among the wait's spawns
+    bool holding = true;         // prepared: it is alive and holds the row
+    bool refused = false;        // prepared: the hop pull's rules refuse it
+    bool partyGathered = true;   // the gather's own read (PartyGathered)
+    std::uint32_t gatherMs = 0;  // how long the gather phase has run (0: not gathering)
+    std::uint32_t tryMs = 0;     // prepared: how long the attempt has run
+    std::uint32_t tries = 0;     // attempts that sent no pull
+    std::uint32_t pulls = 0;     // pulls sent
+};
+struct WalkerPullDecision
+{
+    WalkerPullAct act = WalkerPullAct::Wait;
+    WalkerPullWhy why = WalkerPullWhy::None;
+    bool begin = false;  // Fire: this tick starts the attempt
+    bool counts = false; // Abort: spends one of kWaitWalkerAttempts
+};
+inline WalkerPullDecision WalkerPullDecide(const WalkerPullIn& in)
+{
+    WalkerPullDecision d;
+    auto abort = [&d](WalkerPullWhy why, bool counts) {
+        d.act = WalkerPullAct::Abort;
+        d.why = why;
+        d.counts = counts;
+        return d;
+    };
+    if (!in.prepared)
+    {
+        if (in.waitDue || !in.running || !in.spawnLeft || in.pulls >= kWaitWalkerPulls || in.tries >= kWaitWalkerAttempts)
+            return d;
+        if (!in.waitSafe)
+        {
+            d.why = WalkerPullWhy::Unsafe;
+            return d;
+        }
+        if (in.inShot)
+        {
+            d.act = WalkerPullAct::Fire;
+            d.begin = true;
+        }
+        return d;
+    }
+    if (!in.running)
+        return abort(WalkerPullWhy::NotRunning, false);
+    if (in.waitDue)
+    {
+        d.act = WalkerPullAct::Pause;
+        d.why = WalkerPullWhy::WaitDue;
+        return d;
+    }
+    if (!in.waitSafe)
+        return abort(WalkerPullWhy::Unsafe, true);
+    if (in.refused)
+        return abort(WalkerPullWhy::Refused, true);
+    if (in.tryMs >= kWaitWalkerTryMs)
+        return abort(WalkerPullWhy::TryCap, true);
+    if (!in.located)
+        return abort(WalkerPullWhy::WalkerGone, true);
+    if (!in.holding)
+        return abort(WalkerPullWhy::NotHolding, true);
+    if (in.inShot)
+    {
+        d.act = WalkerPullAct::Fire;
+        return d;
+    }
+    // Out of the shot: mid-gather the attempt keeps the ladder and clock it has, up to the gather's own cap.
+    if (in.partyGathered || in.gatherMs >= kGatherCapMs)
+        return abort(WalkerPullWhy::LeftShot, true);
+    return d;
+}
+
 // The steps the glue's straight-path check counts as not cleared besides those from LiveFrom on: notCleared, and
 // every step before the run's start step (PathCrossesUnclearedPack's `notCleared`).
 inline std::unordered_set<std::size_t> UnclearedForPath(const Run& r)
@@ -39576,31 +39682,44 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 ? r.guardWaitMs + static_cast<std::uint32_t>(r.runMs - r.guardWaitAtMs)
                 : r.phaseMs;
             bool const waitDue = waitedMs >= s->timeoutS * 1000;
-            if (r.waitWalkerPullGuid)
             {
-                bool const refused = r.neverCame.count(r.waitWalkerPullGuid) || r.unreachable.count(r.waitWalkerPullGuid) ||
-                    r.passed.count(r.waitWalkerPullGuid);
-                if (refused || waitDue || r.waitWalkerTryMs >= kWaitWalkerTryMs || r.state != State::Running)
+                // One decision per tick (WalkerPullDecide) over this tick's facts: the wait area is re-read here, on the
+                // tick a prepared pull would go out, so a pull prepared while it was safe never fires once it is not.
+                bool const prepared = r.waitWalkerPullGuid != 0;
+                PackSpawnFact const* walker = nullptr;
+                if (prepared)
                 {
-                    if (waitDue)
-                    {
-                        // Back to the wait itself: its timeout decides, and a walker read alive still pauses there.
-                        EnterPhase(r, Phase::Wait);
-                        r.phaseMs = waitedMs;
-                        r.guardWaitSaved = false;
-                    }
-                    else if (refused || r.state == State::Running)
-                        ++r.waitWalkerTries; // an attempt that sent no pull: kWaitWalkerAttempts counts it
-                    r.waitWalkerPullGuid = 0;
-                    r.waitWalkerTryMs = 0;
+                    r.waitWalkerTryMs += dt;
+                    for (const PackSpawnFact& w : f.waitClearSpawns)
+                        if (w.guid == r.waitWalkerPullGuid)
+                        {
+                            walker = &w;
+                            break;
+                        }
                 }
-            }
-            if (!r.waitWalkerPullGuid && !waitDue && r.state == State::Running && nearCount == 0 && spawnLeft > 0 &&
-                r.waitWalkerPulls < kWaitWalkerPulls && r.waitWalkerTries < kWaitWalkerAttempts && !f.anyInCombat)
-                if (const PackSpawnFact* const w = WaitWalkerToPull(r, f, *s))
+                PackSpawnFact const* const eligible = WaitWalkerToPull(r, f, *s);
+                WalkerPullIn in;
+                in.prepared = prepared;
+                in.running = r.state == State::Running;
+                in.waitDue = waitDue;
+                in.waitSafe = nearCount == 0 && !f.anyInCombat;
+                in.spawnLeft = spawnLeft > 0;
+                in.located = walker != nullptr;
+                in.holding = walker && walker->alive && WaitClearSpawnHolds(r, *walker);
+                in.refused = prepared && (r.neverCame.count(r.waitWalkerPullGuid) || r.unreachable.count(r.waitWalkerPullGuid) ||
+                    r.passed.count(r.waitWalkerPullGuid));
+                in.inShot = prepared ? eligible && eligible->guid == r.waitWalkerPullGuid : eligible != nullptr;
+                in.partyGathered = PartyGathered(f);
+                in.gatherMs = r.phase == Phase::Gather ? r.phaseMs : 0;
+                in.tryMs = r.waitWalkerTryMs;
+                in.tries = r.waitWalkerTries;
+                in.pulls = r.waitWalkerPulls;
+                WalkerPullDecision const d = WalkerPullDecide(in);
+                if (d.act == WalkerPullAct::Fire && d.begin)
                 {
-                    r.waitWalkerPullGuid = w->guid;
+                    r.waitWalkerPullGuid = eligible->guid;
                     r.waitWalkerTryMs = 0;
+                    walker = eligible;
                     if (!r.guardWaitSaved)
                     {
                         r.guardWaitSaved = true;
@@ -39608,36 +39727,25 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                         r.guardWaitAtMs = r.runMs;
                     }
                 }
-            if (r.waitWalkerPullGuid && r.state == State::Running)
-            {
-                PackSpawnFact const* walker = nullptr;
-                for (const PackSpawnFact& w : f.waitClearSpawns)
-                    if (w.guid == r.waitWalkerPullGuid)
-                    {
-                        walker = &w;
-                        break;
-                    }
-                if (!walker)
+                if (d.act == WalkerPullAct::Abort || d.act == WalkerPullAct::Pause)
                 {
+                    if (d.counts)
+                        ++r.waitWalkerTries; // an attempt that sent no pull: kWaitWalkerAttempts counts it
                     r.waitWalkerPullGuid = 0;
                     r.waitWalkerTryMs = 0;
-                }
-                else
-                {
-                    r.waitWalkerTryMs += dt;
-                    bool const holding = walker->alive && WaitClearSpawnHolds(r, *walker);
-                    const PackSpawnFact* const eligible = WaitWalkerToPull(r, f, *s);
-                    bool const inShot = eligible && eligible->guid == r.waitWalkerPullGuid;
-                    // The walker stopped holding the row (it died), or it left the shot again while nothing is being
-                    // gathered for it: the attempt sent no pull. Mid-gather a walker out of shot is only read again next
-                    // tick, so the gather keeps the ladder and clock it has.
-                    if (!holding || (!inShot && PartyGathered(f)))
+                    if (r.state == State::Running)
                     {
-                        ++r.waitWalkerTries;
-                        r.waitWalkerPullGuid = 0;
-                        r.waitWalkerTryMs = 0;
+                        // Back to the wait itself with the clock it kept: its timeout decides, and a walker read alive
+                        // still pauses there.
+                        if (r.phase != Phase::Wait)
+                            EnterPhase(r, Phase::Wait);
+                        r.phaseMs = waitedMs;
+                        r.guardWaitSaved = false;
                     }
-                    else if (inShot)
+                }
+                else if (r.waitWalkerPullGuid && r.state == State::Running)
+                {
+                    if (d.act == WalkerPullAct::Fire)
                     {
                         UnitFact const u = WaitWalkerUnit(f, *walker);
                         PullUnit(r, f, u, order, nullptr, false, dt, true);

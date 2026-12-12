@@ -10,6 +10,8 @@
 #include "../forever/src/host/run/TbPlanMatch.h"
 
 #include <cstdio>
+#include <functional>
+#include <vector>
 #include <cstdlib>
 #include <limits>
 #include <memory>
@@ -36576,6 +36578,176 @@ static void TestWaitClearWalkerPullKeepsItsGather()
     }
 }
 
+// #1043 f3 (fu-waitunread-all rounds 3): the walker pull is one pure decision per tick (WalkerPullDecide). One row per
+// state of {wait area safe now, walker located / holding / in shot, gather state and clock, retries used, pull prepared};
+// the named rows are the Codex findings (r1 high: a retry restarted the gather every tick; r2 high: a prepared pull fired
+// after the wait area became unsafe).
+static void TestWalkerPullDecisionTable()
+{
+    struct Row
+    {
+        const char* name;
+        std::function<void(WalkerPullIn&)> set;
+        WalkerPullAct act;
+        WalkerPullWhy why;
+        bool begin;
+        bool counts;
+    };
+    using A = WalkerPullAct;
+    using W = WalkerPullWhy;
+    auto prep = [](WalkerPullIn& in) { in.prepared = true; };
+    std::vector<Row> const rows = {
+        // Nothing prepared.
+        {"idle: walker in shot, area safe -> begin and fire", [](WalkerPullIn& in) { in.inShot = true; }, A::Fire, W::None, true, false},
+        {"idle: walker not in shot -> wait", [](WalkerPullIn& in) { in.inShot = false; }, A::Wait, W::None, false, false},
+        {"idle: area unsafe, walker in shot -> never begins", [](WalkerPullIn& in) { in.inShot = true; in.waitSafe = false; },
+            A::Wait, W::Unsafe, false, false},
+        {"idle: wait is due -> wait", [](WalkerPullIn& in) { in.inShot = true; in.waitDue = true; }, A::Wait, W::None, false, false},
+        {"idle: run not running -> wait", [](WalkerPullIn& in) { in.inShot = true; in.running = false; }, A::Wait, W::None, false, false},
+        {"idle: no spawn left -> wait", [](WalkerPullIn& in) { in.inShot = true; in.spawnLeft = false; }, A::Wait, W::None, false, false},
+        {"idle: pulls spent -> wait", [](WalkerPullIn& in) { in.inShot = true; in.pulls = kWaitWalkerPulls; }, A::Wait, W::None, false, false},
+        {"idle: attempts spent -> wait", [](WalkerPullIn& in) { in.inShot = true; in.tries = kWaitWalkerAttempts; }, A::Wait, W::None, false, false},
+        {"idle: one attempt left -> begins", [](WalkerPullIn& in) { in.inShot = true; in.tries = kWaitWalkerAttempts - 1; }, A::Fire, W::None, true, false},
+        // A prepared attempt.
+        {"prepared: in shot, area safe -> fire (not a new begin)", [&](WalkerPullIn& in) { prep(in); in.inShot = true; }, A::Fire, W::None, false, false},
+        {"prepared: in shot, gather running, party not gathered -> fire (PullUnit keeps the gather)",
+            [&](WalkerPullIn& in) { prep(in); in.inShot = true; in.partyGathered = false; in.gatherMs = 10000; }, A::Fire, W::None, false, false},
+        {"CODEX r2 HIGH: prepared, party gathered, a hostile now near the spot -> abort, never fire",
+            [&](WalkerPullIn& in) { prep(in); in.inShot = true; in.partyGathered = true; in.waitSafe = false; }, A::Abort, W::Unsafe, false, true},
+        {"CODEX r2 HIGH: prepared, mid-gather, a fight began -> abort",
+            [&](WalkerPullIn& in) { prep(in); in.inShot = true; in.partyGathered = false; in.waitSafe = false; }, A::Abort, W::Unsafe, false, true},
+        {"CODEX r1 HIGH: prepared, mid-gather, out of shot -> wait (the gather is not restarted)",
+            [&](WalkerPullIn& in) { prep(in); in.inShot = false; in.partyGathered = false; in.gatherMs = 5000; }, A::Wait, W::None, false, false},
+        {"CODEX r1 HIGH: prepared, mid-gather, in shot, clock past a retry -> still the same attempt (fire, no begin)",
+            [&](WalkerPullIn& in) { prep(in); in.inShot = true; in.partyGathered = false; in.gatherMs = 25000; in.tryMs = 25000; }, A::Fire, W::None, false, false},
+        {"prepared: out of shot, party gathered -> abort, one attempt spent",
+            [&](WalkerPullIn& in) { prep(in); in.inShot = false; in.partyGathered = true; }, A::Abort, W::LeftShot, false, true},
+        {"prepared: out of shot, gather ran its cap -> abort, one attempt spent",
+            [&](WalkerPullIn& in) { prep(in); in.inShot = false; in.partyGathered = false; in.gatherMs = kGatherCapMs; }, A::Abort, W::LeftShot, false, true},
+        {"prepared: attempt ran kWaitWalkerTryMs -> abort, one attempt spent",
+            [&](WalkerPullIn& in) { prep(in); in.inShot = true; in.tryMs = kWaitWalkerTryMs; }, A::Abort, W::TryCap, false, true},
+        {"prepared: attempt one ms short of the cap -> fire",
+            [&](WalkerPullIn& in) { prep(in); in.inShot = true; in.tryMs = kWaitWalkerTryMs - 1; }, A::Fire, W::None, false, false},
+        {"prepared: hop pull refuses the walker -> abort, one attempt spent",
+            [&](WalkerPullIn& in) { prep(in); in.inShot = true; in.refused = true; }, A::Abort, W::Refused, false, true},
+        {"prepared: walker gone from the spawns -> abort, one attempt spent",
+            [&](WalkerPullIn& in) { prep(in); in.located = false; in.holding = false; }, A::Abort, W::WalkerGone, false, true},
+        {"prepared: walker died -> abort, one attempt spent",
+            [&](WalkerPullIn& in) { prep(in); in.holding = false; }, A::Abort, W::NotHolding, false, true},
+        {"prepared: the wait is due -> pause (the wait's own timeout decides), no attempt spent",
+            [&](WalkerPullIn& in) { prep(in); in.inShot = true; in.waitDue = true; }, A::Pause, W::WaitDue, false, false},
+        {"prepared: the wait is due and the area unsafe -> pause first",
+            [&](WalkerPullIn& in) { prep(in); in.waitDue = true; in.waitSafe = false; }, A::Pause, W::WaitDue, false, false},
+        {"prepared: the run paused under it -> abort, no attempt spent",
+            [&](WalkerPullIn& in) { prep(in); in.running = false; in.inShot = true; }, A::Abort, W::NotRunning, false, false},
+    };
+    for (const Row& row : rows)
+    {
+        WalkerPullIn in;
+        row.set(in);
+        WalkerPullDecision const d = WalkerPullDecide(in);
+        bool const ok = d.act == row.act && d.why == row.why && d.begin == row.begin && d.counts == row.counts;
+        if (!ok)
+            std::printf("    row failed: %s\n", row.name);
+        CHECK(ok);
+    }
+}
+
+// The pure decision's rows, run through the wait itself. CODEX r2 HIGH: a pull prepared (gathering) while the wait area was
+// safe never fires on the tick a hostile is near the spot, even the one the party gathers on; the attempt ends and spends
+// one of kWaitWalkerAttempts; the wait takes its own phase and clock back and sends no pull. No attempt begins while a
+// hostile stands at the spot. CODEX r1 HIGH: one gather order for a persistent straggler however many ticks pass.
+static void TestWaitClearWalkerPullRechecksTheAreaWhereItFires()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep pull = Step(PlanStepKind::Pull, 0.0f, 0.0f, 0.0f);
+        pull.entries = {13533};
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = 600;
+        plan.steps = {pull, clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    auto Walker = [](float x) {
+        PackSpawnFact w = Spawn(0x77, 13533, true, "pack");
+        w.spawnId = 20054127;
+        w.walksPath = true;
+        w.posRead = true;
+        w.x = x;
+        w.y = 0.0f;
+        w.z = 0.0f;
+        w.inSight = true;
+        w.othersNear = 0;
+        return w;
+    };
+    // (a) A patrol enters the wait radius while the party gathers, and the last member arrives on that same tick: the
+    // prepared pull is not sent; the attempt is spent and the wait goes on.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.leadShotYd = 30.0f;
+        f.waitClearSpawns = {Walker(20.0f)};
+        f.maxMemberYd = 30.0f;
+        CHECK(IsGatherOrder(r, Tick(r, f)));
+        CHECK(r.waitWalkerPullGuid == 0x77);
+        CHECK(Tick(r, f).empty());
+        f.maxMemberYd = 0.0f;                                  // the party is gathered ...
+        f.clearUnits = {HostileSpot{3.0f, 0.0f, 0.0f}};        // ... and a patrol stands inside the wait radius
+        std::string const order = Tick(r, f);
+        CHECK(order.empty());                                  // no pull went out
+        CHECK(r.waitWalkerPulls == 0);
+        CHECK(r.waitWalkerPullGuid == 0);
+        CHECK(r.waitWalkerTries == 1);
+        CHECK(r.phase != Phase::AwaitPull);
+        CHECK(r.state == State::Running && r.step == 1);
+        for (int i = 0; i < 3; ++i)                            // and none follows while the patrol stands there
+        {
+            CHECK(Tick(r, f).empty());
+            CHECK(r.waitWalkerPullGuid == 0 && r.waitWalkerPulls == 0);
+        }
+        f.clearUnits.clear();                                  // the patrol is gone: a fresh attempt may pull
+        CHECK(Tick(r, f) == "pullback 119");
+        CHECK(r.waitWalkerPulls == 1);
+    }
+    // (b) A hostile at the spot from the start: no attempt begins at all (and no gather order goes out for one).
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.leadShotYd = 30.0f;
+        f.waitClearSpawns = {Walker(20.0f)};
+        f.maxMemberYd = 30.0f;
+        f.clearUnits = {HostileSpot{3.0f, 0.0f, 0.0f}};
+        for (int i = 0; i < 3; ++i)
+        {
+            CHECK(!IsGatherOrder(r, Tick(r, f)));
+            CHECK(r.waitWalkerPullGuid == 0 && r.waitWalkerTries == 0 && r.waitWalkerPulls == 0);
+        }
+    }
+    // (c) A persistent straggler with an eligible walker: exactly one gather order over many ticks, the same attempt all
+    // along, the clock running (BEFORE: every tick sent the order again).
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.leadShotYd = 30.0f;
+        f.waitClearSpawns = {Walker(20.0f)};
+        f.maxMemberYd = 30.0f;
+        int gathers = 0;
+        for (int i = 0; i < 12; ++i)
+            if (IsGatherOrder(r, Tick(r, f)))
+                ++gathers;
+        CHECK(gathers == 1);
+        CHECK(r.waitWalkerPullGuid == 0x77 && r.waitWalkerTries == 0);
+        CHECK(r.phase == Phase::Gather && r.phaseMs >= 11 * kTickMs);
+    }
+}
+
 // #946 (Maraudon run 11): a wait_clear's own guard that runs at low health is finished past kFleeFinishLeashYd, within
 // kGuardChaseMaxYd of the wait's spot. The Spewed Larva 13533 walks its own waypoint path, so as the pull row's own pack
 // unit it holds the wait (walksPath: TestWaitClearHoldsItsPullRowWalker); it fled at 0-13 % sixteen times in one 465 s wait
@@ -67394,6 +67566,8 @@ int main()
     TestWaitClearKeepsItsClockAcrossTheWalkerPull();
     TestWaitClearCountsOnlyThePullsItSent();
     TestWaitClearWalkerPullKeepsItsGather();
+    TestWalkerPullDecisionTable();
+    TestWaitClearWalkerPullRechecksTheAreaWhereItFires();
     TestWaitClearGuardRunnerIsFinishedPastTheLeash();
     TestGuardChaseKeepsTheWaitClock();
     TestGuardChaseWithdrawnWhenTheReadStopsInCombat();

@@ -81,20 +81,22 @@ uint32_t ApplyStock(Player* bot, bool onlyWhenLow, char const* why, bool food, b
     std::vector<uint32_t> const noStale;
     uint32_t foodId = 0;
     uint32_t addedFood = 0;
-    if (food)
-    {
-        foodId = PickFoodItem(level, bot->GetGUID().GetCounter());
-        if (!onlyWhenLow || NeedsTopUp(bot->GetItemCount(foodId, false)))
-            addedFood = StockItem(bot, foodId, replaceStale ? StaleLadderFoodItems(level) : noStale);
-    }
-
     uint32_t drinkId = 0;
     uint32_t addedDrink = 0;
-    if (drink && bot->GetMaxPower(POWER_MANA) > 0)
+    bool const manaUser = bot->GetMaxPower(POWER_MANA) > 0;
+    // Water first for a mana user, and its food only once it carries water: the last free slot never goes to food while
+    // water is missing (DrinkStocksFirst, FoodMayStock).
+    if (drink && manaUser)
     {
         drinkId = PickDrinkItem(level);
         if (!onlyWhenLow || NeedsTopUp(bot->GetItemCount(drinkId, false)))
             addedDrink = StockItem(bot, drinkId, replaceStale ? StaleLadderDrinkItems(level) : noStale);
+    }
+    if (food && FoodMayStock(drink, manaUser, drinkId ? bot->GetItemCount(drinkId, false) : 1))
+    {
+        foodId = PickFoodItem(level, bot->GetGUID().GetCounter());
+        if (!onlyWhenLow || NeedsTopUp(bot->GetItemCount(foodId, false)))
+            addedFood = StockItem(bot, foodId, replaceStale ? StaleLadderFoodItems(level) : noStale);
     }
 
     if (addedFood > 0 || addedDrink > 0)

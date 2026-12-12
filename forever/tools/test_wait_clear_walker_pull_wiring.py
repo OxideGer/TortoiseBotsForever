@@ -29,5 +29,22 @@ class WaitClearWalkerPullIsRead(unittest.TestCase):
         self.assertIn("kWaitWalkerPullYd", body)
 
 
+class WalkerPullFiresOnlyOnItsDecision(unittest.TestCase):
+    def test_the_hop_pull_is_sent_only_on_a_fire_decision_that_read_the_area_this_tick(self):
+        policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
+        at = policy.index("WalkerPullDecision const d = WalkerPullDecide(in);")
+        block = policy[at:policy.index("if (nearCount == 0 && spawnLeft == 0)\n                NextStep(r, \"no hostile left", at)]
+        # The decision's area read is this tick's own count and combat flag.
+        before = policy[policy.rindex("WalkerPullIn in;", 0, at):at]
+        self.assertIn("in.waitSafe = nearCount == 0 && !f.anyInCombat;", before)
+        # The one PullUnit call of the walker pull sits under the Fire decision.
+        self.assertEqual(block.count("PullUnit(r, f, u, order, nullptr, false, dt, true)"), 1)
+        self.assertLess(block.index("d.act == WalkerPullAct::Fire)\n                    {"),
+                        block.index("PullUnit(r, f, u, order"))
+        # Abort and Pause end the attempt and take the wait's phase back.
+        self.assertIn("d.act == WalkerPullAct::Abort || d.act == WalkerPullAct::Pause", block)
+        self.assertIn("EnterPhase(r, Phase::Wait);", block)
+
+
 if __name__ == "__main__":
     unittest.main()

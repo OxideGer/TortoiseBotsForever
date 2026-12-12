@@ -104,5 +104,19 @@ inline RunRestRations RunRestWants(bool needMana, bool needHealth)
     return RunRestRations{ needHealth, needMana };
 }
 
+// Water before food, and never the last bag slot for food while water is missing (Codex r2, fu-waitunread-all): a mana user
+// asked for both lines stocks its drink first, and its food then stocks only once it carries water. A pack with one usable
+// slot and no partial stacks gives that slot to the water, so a rest that was asked to fix mana does not end on passive
+// regeneration. A bot that wants no drink, or has no mana, is not held by this.
+inline bool DrinkStocksFirst(bool wantDrink, bool manaUser)
+{
+    return wantDrink && manaUser;
+}
+
+inline bool FoodMayStock(bool wantDrink, bool manaUser, uint32_t waterCarried)
+{
+    return !(DrinkStocksFirst(wantDrink, manaUser) && waterCarried == 0);
+}
+
 } // namespace autofood
 } // namespace TortoiseBots

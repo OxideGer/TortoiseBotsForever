@@ -33,5 +33,23 @@ class RunRestRationsWiring(unittest.TestCase):
         self.assertLess(block.index('"fail:rest-dead"'), block.index('StockRations(bot, true, "dungeon-run rest"'))
 
 
+class WaterStocksBeforeFood(unittest.TestCase):
+    """Codex r2 (fu-waitunread-all): food must not take the last bag slot while water is missing."""
+
+    def test_apply_stock_stocks_water_first_and_gates_food_on_it(self):
+        src = (ROOT / "forever/src/host/TbAutoFood.cpp").read_text()
+        start = src.index("uint32_t ApplyStock(")
+        body = src[start:src.index("} // namespace\n", start)]
+        drink_at = body.index("addedDrink = StockItem(")
+        food_at = body.index("addedFood = StockItem(")
+        self.assertLess(drink_at, food_at)
+        self.assertIn("FoodMayStock(drink, manaUser,", body)
+
+    def test_the_pure_rules_exist(self):
+        pure = (ROOT / "forever/src/host/TbAutoFoodPure.h").read_text()
+        self.assertIn("inline bool DrinkStocksFirst(", pure)
+        self.assertIn("inline bool FoodMayStock(", pure)
+
+
 if __name__ == "__main__":
     unittest.main()
