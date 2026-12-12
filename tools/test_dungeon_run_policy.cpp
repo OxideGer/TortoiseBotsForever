@@ -40274,6 +40274,7 @@ static void TestLeadGroundUnreadFlag()
     fx::ReadLeadGround(f, 90.0f, g); // no navmesh
     CHECK(!f.leadOffFloor && f.leadFloorUnread);
     g.mmapLoaded = true;
+    g.mapFloorZ = 90.0f; // the glue's fallback when the height query fails: the lead bot's own Z
     fx::ReadLeadGround(f, 90.0f, g); // navmesh, but the height query found nothing
     CHECK(!f.leadOffFloor && f.leadFloorUnread);
     g.surfaceFound = true;
