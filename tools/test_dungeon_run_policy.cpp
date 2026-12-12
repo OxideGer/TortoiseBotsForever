@@ -15744,6 +15744,7 @@ static void TestLeadRevivedAwayWalksToTheStandBeforeThePull_1248()
     r.routeKnown = true;
     Facts live = Party(300.0f);
     live.seen = false;
+    live.anyInCombat = true; // the lead bot dies in a fight: no death regroup before it revives
     Tick(r, live); // the lead bot seen beside the pull row
     Facts dead = live;
     dead.leadAlive = false;
@@ -15751,14 +15752,16 @@ static void TestLeadRevivedAwayWalksToTheStandBeforeThePull_1248()
     dead.alive = 4;
     dead.deadNames = {"Tanky"};
     Tick(r, dead);
-    CHECK(r.regroup && r.walkBackDue);
-    // Revived at the graveyard 250 yd behind the fight spot: the run regroups by itself there.
+    CHECK(r.leadDied && !r.regroup);
+    // Revived at the graveyard 250 yd behind the fight spot out of combat: LeadRevivedAway's own regroup.
     Facts up = Party(50.0f);
     up.members = {Mem("Fyran", 2), Mem("Healy", 2), Mem("Magey", 2), Mem("Bo", 2)};
     for (MemberFact& m : up.members)
         m.x = 50.0f;
     up.maxMemberYd = 2;
     up.seen = false;
+    CHECK(Tick(r, up).empty());
+    CHECK(r.regroup && r.walkBackDue && r.autoRegroups == 1);
     for (int i = 0; i < 10 && r.regroup; ++i)
         Tick(r, up);
     CHECK(!r.regroup);
