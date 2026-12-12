@@ -28726,23 +28726,53 @@ inline bool RestWaitRow(const Run& r)
 }
 // On such a row the guard picks only a mob within this of the tank (idle at the party's rest spot) ...
 constexpr float kRestGuardYd = 25.0f;
-// ... and never a caster that hits from where it stands (castingAtRange) inside a pack the plan has not pulled yet: the tank would
-// walk into it. The host reads no unit list on a rest row (campIdle is not read live), so the plan decides: the pull and boss
-// rows after the current step, read-only, their point and radius (at least kGuardCampYd). A caster that came to the party, away
-// from every such pack, is taken (Maraudon orange step 69: the vines that killed the priest had walked to the party). A mob in
-// melee reach of its victim is taken as on any row.
-inline bool RestGuardLeavesAlone(const Run& r, const UnitFact& u)
+// ... and never a caster that hits from where it stands (castingAtRange) inside a pack of the plan that has not engaged us: the tank
+// would walk into it. The host reads no unit list on a rest row (campIdle is not read live), so the plan decides. The packs are
+// the pull and boss rows after the current step and the earlier ones left uncleared (notCleared: skipped, out of reach; the
+// deferred pulls and their give-ups); a row the run cleared is a dead pack and counts for nothing. A pack is unpulled only while
+// NONE of its units is in combat with the party (a unit of the row's entries within its reach, on the party's attackers, the
+// engaged list or the lead bot's own): once one attacks, the pack is engaged and its attackers are taken, at their camp too (the
+// leash above still holds). Maraudon orange step 69: the Constrictor Vines are rooted, they never walk to the party (their
+// roots reach 30 yd), so the vines that killed the priest stood at their own later row; they attacked, so the pack was engaged.
+// A caster near a pack none of whose units fights us (a wanderer beside an idle camp) is left to the party. A mob in melee
+// reach of its victim is taken as on any row.
+inline bool PackRowHasEntry(const PlanStep& s, std::uint32_t entry)
+{
+    return s.entry == entry || std::find(s.entries.begin(), s.entries.end(), entry) != s.entries.end() ||
+        std::find(s.tacticEntries.begin(), s.tacticEntries.end(), entry) != s.tacticEntries.end();
+}
+inline bool PackRowEngaged(const PlanStep& s, float reachYd, const Facts& f)
+{
+    auto const fights = [&s, reachYd](const UnitFact& a)
+    {
+        return a.hostile && PackRowHasEntry(s, a.entry) && ai::PlanDistance(a.x, a.y, a.z, s.x, s.y, s.z) <= reachYd;
+    };
+    for (const UnitFact& a : f.partyAttackers)
+        if (fights(a))
+            return true;
+    for (const UnitFact& a : f.engagedUnits)
+        if (fights(a))
+            return true;
+    return f.leadHasAttacker && fights(f.leadAttacker);
+}
+inline bool RestGuardLeavesAlone(const Run& r, const Facts& f, const UnitFact& u)
 {
     if (u.distLead > kRestGuardYd)
         return true;
     if (!u.castingAtRange || !r.plan)
         return false;
-    for (std::size_t i = r.step + 1; i < r.plan->steps.size(); ++i)
+    for (std::size_t i = 0; i < r.plan->steps.size(); ++i)
     {
         const PlanStep& s = r.plan->steps[i];
         if (s.kind != PlanStepKind::Pull && s.kind != PlanStepKind::Boss)
             continue;
-        if (ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= std::max(kGuardCampYd, s.radius))
+        if (i == r.step)
+            continue;
+        if (i < r.step && !r.notCleared.count(i) && std::find(r.deferredPulls.begin(), r.deferredPulls.end(), i) == r.deferredPulls.end() &&
+            std::find(r.deferGivenUp.begin(), r.deferGivenUp.end(), i) == r.deferGivenUp.end())
+            continue; // an earlier row the run cleared: a dead pack
+        float const reach = std::max(kGuardCampYd, s.radius);
+        if (ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= reach && !PackRowEngaged(s, reach, f))
             return true;
     }
     return false;
@@ -29734,7 +29764,7 @@ inline bool RaidBossLeadJoin(Run& r, const Facts& f, std::uint32_t dt, std::stri
 // the lead bot, not running home or polymorphed; in a raid trash fight never one an off-tank holds; and none the run
 // already capped, holds, or a caster the tank would have to walk to its own camp for. `holdRadius` > 0 bounds the pick
 // to a hold's area.
-inline bool GuardEligible(const UnitFact& u, float holdRadius, const Run* capped, const Run* ccRun, bool raidTrash)
+inline bool GuardEligible(const UnitFact& u, float holdRadius, const Run* capped, const Run* ccRun, bool raidTrash, const Facts* facts = nullptr)
 {
     if (!u.hostile || !u.attackable || u.evading || u.polymorphed || !u.hitting || u.distLead > kGuardYd)
         return false;
@@ -29747,7 +29777,8 @@ inline bool GuardEligible(const UnitFact& u, float holdRadius, const Run* capped
         return false;
     if (holdRadius <= 0.0f && GuardLeavesCampAlone(u))
         return false;
-    if (holdRadius <= 0.0f && capped && RestWaitRow(*capped) && RestGuardLeavesAlone(*capped, u))
+    if (holdRadius <= 0.0f && capped && RestWaitRow(*capped) &&
+        (facts ? RestGuardLeavesAlone(*capped, *facts, u) : u.distLead > kRestGuardYd))
         return false;
     if (holdRadius > 0.0f && (u.distSpot < 0.0f || u.distSpot > holdRadius))
         return false;
@@ -29768,7 +29799,7 @@ inline const UnitFact* GuardPick(const Facts& f, float holdRadius, const Run* ca
         // tank's, and it is skipped.
         if (raidTrash && !f.raid.offTanksAlive.empty() ? OffTankSkipsUnit(plan, f, u) : TankSkipsUnit(plan, f, u))
             continue;
-        if (!GuardEligible(u, holdRadius, capped, ccRun, raidTrash))
+        if (!GuardEligible(u, holdRadius, capped, ccRun, raidTrash, &f))
             continue;
         if (skipHealer && u.victimHealer)
             continue;
@@ -29803,7 +29834,7 @@ inline const UnitFact* GuardPickHealerAdd(const Run& r, const Facts& f)
         // A tank_ignore unit is the off-tanks' fallback only: with none alive the pick would be the main tank's last
         // resort, so it is skipped and another healer add gets that resort.
         bool const skip = f.raid.offTanksAlive.empty() ? TankSkipsUnit(r.plan, f, u) : OffTankSkipsUnit(r.plan, f, u);
-        if (!u.victimHealer || u.victimLead || skip || !GuardEligible(u, 0.0f, &r, &r, true))
+        if (!u.victimHealer || u.victimLead || skip || !GuardEligible(u, 0.0f, &r, &r, true, &f))
             continue;
         if (GuardHeldByRun(r, u.guid) || r.healerGuardDps.count(u.guid) || HealerGuardHasFreeDps(r, f, u, taken))
             continue;

@@ -62900,7 +62900,7 @@ static void TestFleeTowardAnUnpulledPackIsNoChase()
 
 // Maraudon orange step 69 (live run maro-s1-0718): a full-rest row's party was jumped, the tank stood out of combat
 // (no stay, no order) for 110 s while a vine casting from its camp and two Sisters killed four members. On a rest row
-// the tank takes the mob that hits a party member within 25 yd (a caster standing at a pack the plan has not pulled is left to the
+// the tank takes the mob that hits a party member within 25 yd (a caster standing at a plan pack none of whose units fights us is left to the
 // party, so the tank is not walked into it); a pack that does not hit the party is
 // no pick, and a runner at 3 % is never chased into its pack.
 static DungeonPlan RestFullPlan()
@@ -62965,20 +62965,18 @@ static void TestRestRowFightTankTakesTheMobOnTheParty()
         f.partyAttackers[0].distLead = kRestGuardYd - 1.0f;
         CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
     }
-    // A vine casting at the priest 16 yd from the tank: taken when it stands away from every pack the plan has not pulled
-    // (the later pull row 20 yd off), left alone at its unpulled camp (the pull row's point 2 yd off, or within kGuardCampYd of it).
-    for (float packX : {30.0f, 12.0f, 25.0f}) // 20 yd off (taken), 2 yd off and 15 yd off (the camp's reach: left alone)
+    // A caster hitting the priest 16 yd from the tank at x=10. The plan's later pull row holds entries {9999} (an idle camp) at
+    // packX: a caster 20 yd from it is taken; one at the camp (2 yd or 15 yd off) is left alone, it belongs to no pack that fights us.
+    for (float packX : {30.0f, 12.0f, 25.0f})
     {
         DungeonPlan camp = RestFullPlan();
-        camp.steps.push_back(PullStep(packX, {12220}));
+        camp.steps.push_back(PullStep(packX, {9999}));
         Run r = Start(&camp);
         Facts f = RestFightParty();
         CHECK(Tick(r, f) == "rest");
         UnitFact caster = Hitter(8, 12220, 16.0f, true);
         caster.castingAtRange = true;
         caster.x = 10.0f;
-        caster.y = 0.0f;
-        caster.z = 0.0f;
         f.anyInCombat = true;
         f.partyAttackers = {caster};
         if (packX == 30.0f)
@@ -62996,12 +62994,33 @@ static void TestRestRowFightTankTakesTheMobOnTheParty()
             CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
         }
     }
-    // A pack the run already pulled (an earlier row) is no camp: only the rows after the current step count.
+    // A rooted vine of a later row attacking the priest (Maraudon orange step 69): its own row's pack is engaged once it
+    // attacks, so it is taken at its camp; the leash still holds.
+    {
+        DungeonPlan camp = RestFullPlan();
+        camp.steps.push_back(PullStep(12, {12220}));
+        Run r = Start(&camp);
+        Facts f = RestFightParty();
+        CHECK(Tick(r, f) == "rest");
+        UnitFact vine = Hitter(8, 12220, 16.0f, true);
+        vine.castingAtRange = true;
+        vine.x = 10.0f;
+        f.anyInCombat = true;
+        f.partyAttackers = {vine};
+        CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+        CHECK(Tick(r, f) == "attack 8 Tanky");
+        f.partyAttackers[0].distLead = kRestGuardYd + 1.0f;
+        CHECK(GuardTarget(r, f) == nullptr);
+    }
+    // An earlier row left uncleared (skipped) is a pack like a later one; one the run cleared is dead and counts for nothing.
+    for (bool skipped : {true, false})
     {
         DungeonPlan done;
-        done.steps = {PullStep(12, {12220}), RestFullPlan().steps[0]};
+        done.steps = {PullStep(12, {9999}), RestFullPlan().steps[0]};
         Run r = Start(&done);
         r.step = 1;
+        if (skipped)
+            r.notCleared.insert(0);
         Facts f = RestFightParty();
         UnitFact caster = Hitter(8, 12220, 16.0f, true);
         caster.castingAtRange = true;
@@ -63009,7 +63028,15 @@ static void TestRestRowFightTankTakesTheMobOnTheParty()
         f.anyInCombat = true;
         f.partyAttackers = {caster};
         CHECK(RestWaitRow(r));
-        CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+        CHECK((GuardTarget(r, f) == nullptr) == skipped);
+        // A unit of that skipped pack attacking us engages it: the caster is taken.
+        if (skipped)
+        {
+            UnitFact own = Hitter(9, 9999, 13.0f, false);
+            own.x = 11.0f;
+            f.partyAttackers.push_back(own);
+            CHECK(GuardTarget(r, f) != nullptr);
+        }
     }
     // wait_clear and wait_object rows watch too.
     for (PlanStepKind k : {PlanStepKind::WaitClear, PlanStepKind::WaitObject})
