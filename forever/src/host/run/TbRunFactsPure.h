@@ -1584,6 +1584,15 @@ inline void FillStandPullOwn(Facts& f, std::vector<StandPullOwnObs> const& seen)
 constexpr std::uint32_t kHurtPartyWindowMs = 5000;
 constexpr std::uint32_t kHurtWatchMs = 10000;
 constexpr std::uint32_t kHurtPruneEveryMs = 1000;
+
+// The configured-formation member index (TbRunFacts.cpp FormationMemberIndex) is a snapshot of the core's formation data, which a
+// GM edit (`.npc add formation`) changes at run time and no counter announces. It is rebuilt when it is older than this, or when
+// the spawn data changed size since it was built, so a visible escort added later is read within the bound.
+constexpr std::uint64_t kFormationIndexMaxAgeMs = 15000;
+inline bool FormationIndexStale(bool built, std::uint64_t nowMs, std::uint64_t builtMs, std::size_t nowSpawns, std::size_t builtSpawns)
+{
+    return !built || nowSpawns != builtSpawns || nowMs - builtMs >= kFormationIndexMaxAgeMs;
+}
 constexpr std::size_t kHurtLogKeep = 512;
 
 // The hook's lock-free first gate: true while some instance is armed. A hit is noted only through a true Active (the hook does

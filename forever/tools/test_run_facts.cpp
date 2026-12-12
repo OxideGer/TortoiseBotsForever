@@ -2128,6 +2128,14 @@ void StandPullFillChecks(std::vector<std::string>& failures)
                 w7.x = stand.x; w7.y = stand.y; w7.z = stand.z;
                 fx::ReadStepFacts(survivorFacts[despawned], run, lead, probe, w7);
             }
+            // The member snapshot is bounded: a fresh one stands, one past kFormationIndexMaxAgeMs or over spawn data of another size
+            // (a visible escort added by a GM after it was built) is rebuilt, and never-built is stale.
+            bool const indexBounded = fx::FormationIndexStale(false, 0, 0, 10, 10) &&
+                !fx::FormationIndexStale(true, 5000, 1000, 10, 10) &&
+                fx::FormationIndexStale(true, 1000 + fx::kFormationIndexMaxAgeMs, 1000, 10, 10) &&
+                fx::FormationIndexStale(true, 2000, 1000, 11, 10);
+            if (!indexBounded)
+                failures.push_back("the formation member snapshot must be rebuilt when old or when the spawn data changed size");
             Run allR, someR, combatR;
             Facts const all = readStealth(true, true, false, allR);
             Facts const some = readStealth(true, false, false, someR);

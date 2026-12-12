@@ -24,6 +24,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <unordered_set>
 
 #include "Corpse.h"
@@ -159,31 +160,45 @@ bool IsStealthed(Unit const* unit)
     return unit->HasAuraType(SPELL_AURA_MOD_STEALTH) || unit->HasAuraType(SPELL_AURA_MOD_INVISIBILITY);
 }
 
-// The configured members of every creature formation (creature_formations, as the core loaded them): the leader's spawn id to
-// the spawn ids of its members, the leader included. Built ONCE, on the first read, from the in-memory spawn data and the
-// formation manager (no query, no map scan per tick); both are fixed after the core's load.
-std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> const& FormationMemberIndex()
+// The configured members (creature_formations, as the core holds them) of the formation led by `leaderSpawnId`, leader included,
+// from a snapshot over the in-memory spawn data and the formation manager (no query, no map scan per tick). The snapshot is
+// rebuilt when stale (fx::FormationIndexStale), because a GM's formation edit changes the data at run time.
+std::vector<std::uint32_t> FormationMembers(std::uint32_t leaderSpawnId)
 {
-    static std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> const index = []
+    static std::mutex lock;
+    static std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> index;
+    static bool built = false;
+    static std::uint64_t builtMs = 0;
+    static std::size_t builtSpawns = 0;
+    std::uint64_t const nowMs = std::uint64_t(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    std::lock_guard<std::mutex> guard(lock);
+    std::size_t const spawns = sObjectMgr->GetAllCreatureData().size();
+    // Rebuilt when stale (fx::FormationIndexStale): the formation data changes at run time (a GM's formation edit) with no
+    // counter, so the snapshot is bounded in age and in the spawn data's size, never kept for the process.
+    if (fx::FormationIndexStale(built, nowMs, builtMs, spawns, builtSpawns))
     {
-        std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> built;
+        index.clear();
         for (auto const& entry : sObjectMgr->GetAllCreatureData())
             if (FormationInfo const* info = sFormationMgr->GetFormationInfo(entry.first))
             {
-                built[std::uint32_t(info->LeaderSpawnId)].push_back(std::uint32_t(entry.first));
-                built[std::uint32_t(info->LeaderSpawnId)].push_back(std::uint32_t(info->LeaderSpawnId));
+                index[std::uint32_t(info->LeaderSpawnId)].push_back(std::uint32_t(entry.first));
+                index[std::uint32_t(info->LeaderSpawnId)].push_back(std::uint32_t(info->LeaderSpawnId));
             }
-        for (auto& [leader, members] : built)
+        for (auto& [leader, members] : index)
         {
             std::sort(members.begin(), members.end());
             members.erase(std::unique(members.begin(), members.end()), members.end());
         }
-        return built;
-    }();
-    return index;
+        built = true;
+        builtMs = nowMs;
+        builtSpawns = spawns;
+    }
+    auto const it = index.find(leaderSpawnId);
+    return it == index.end() ? std::vector<std::uint32_t>() : it->second;
 }
 
-// What the formation led by `leaderSpawnId` is, read over its configured members (FormationMemberIndex), never over the bodies
+// What the formation led by `leaderSpawnId` is, read over its configured members (FormationMembers), never over the bodies
 // that happen to be on the map: every member accounted for (a loaded body alive and stealthed out of combat, or a dead one: its
 // respawn pending) with one alive is AllStealthed; every member dead is NoneAlive; one visible or in combat, one with no body and
 // no pending respawn (not loaded: unknown), or a formation the data does not list, is VisibleOrUnknown.
@@ -191,12 +206,11 @@ enum class FormationStealth { NoneAlive, AllStealthed, VisibleOrUnknown };
 
 FormationStealth ReadFormationStealth(Map const* map, std::uint32_t leaderSpawnId)
 {
-    auto const& index = FormationMemberIndex();
-    auto const it = index.find(leaderSpawnId);
-    if (it == index.end())
+    std::vector<std::uint32_t> const members = FormationMembers(leaderSpawnId);
+    if (members.empty())
         return FormationStealth::VisibleOrUnknown;
     bool any = false;
-    for (std::uint32_t spawnId : it->second)
+    for (std::uint32_t spawnId : members)
     {
         if (Creature* const member = map->GetCreatureBySpawnId(spawnId))
         {
@@ -2124,15 +2138,13 @@ public:
                     }
                     else if (state == FormationStealth::AllStealthed)
                     {
-                        auto const index = FormationMemberIndex().find(leader);
-                        if (index != FormationMemberIndex().end())
-                            for (std::uint32_t member : index->second)
-                                if (Creature* alive = _c.map->GetCreatureBySpawnId(member))
-                                    if (alive->IsAlive())
-                                    {
-                                        observe(alive);
-                                        break;
-                                    }
+                        for (std::uint32_t member : FormationMembers(leader))
+                            if (Creature* alive = _c.map->GetCreatureBySpawnId(member))
+                                if (alive->IsAlive())
+                                {
+                                    observe(alive);
+                                    break;
+                                }
                     }
                 }
             }
