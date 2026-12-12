@@ -22567,6 +22567,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             {
                 ++r.rescuePointRescans;
                 r.rescueScanMs = 0;
+                r.rescueBackFrom = static_cast<std::size_t>(-1); // the earlier points' reads are spent: the landing asks again first
             }
             if (r.rescueHoldMs >= kRescueHoldMs)
             {
