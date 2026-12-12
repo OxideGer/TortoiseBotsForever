@@ -4509,6 +4509,9 @@ static void TestWaterReleaseShallowSwimmerAtTheEdge()
     UnitFact fish = DeepUnit(7, 4827, -34.0f); // 2.2 yd under the surface, 4 yd under the lead bot
     fish.health = 100;
     fish.maxHealth = 100;
+    fish.hitsParty = true; // it targets the warrior it cannot reach, and the warrior has it as its victim (a real fight to the run)
+    fish.partyHits = true;
+    fish.partyHitters = {11};
     Facts f = DeepFightFacts(-29.95f);
     MemberFact war;
     war.name = "Bfwar";
@@ -4554,8 +4557,9 @@ static void TestWaterReleaseShallowSwimmerAtTheEdge()
     CHECK(released.state == State::Running && released.unattackableFight && !released.fighting &&
           released.waterReleased.count(fish.guid) == 1);
     // The unit at the surface is held as before, and the pause names why the release was refused.
-    Facts surfaceFight = DeepFightFacts(-29.95f);
+    Facts surfaceFight = f; // the same party read, the unit at the surface
     surfaceFight.engagedUnits = {atSurface};
+    surfaceFight.members[0].engaged = {atSurface};
     Run paused = atCeiling(atSurface);
     for (int i = 0; i < 20 && paused.state != State::Paused; ++i)
         Tick(paused, surfaceFight);
@@ -4563,11 +4567,14 @@ static void TestWaterReleaseShallowSwimmerAtTheEdge()
     CHECK(paused.note.find("a fight lasted more than 180 s") != std::string::npos);
     CHECK(paused.note.find("[water release refused: a unit is not out of reach in the liquid") != std::string::npos);
     // No liquid unit, no note: a dry fight's pause reads as before.
-    Facts dryFight = DeepFightFacts(-29.95f);
     UnitFact dry = DeepUnit(7, 4827, -30.5f);
     dry.health = 100;
     dry.maxHealth = 100;
+    dry.hitsParty = true;
+    dry.partyHits = true;
+    Facts dryFight = f;
     dryFight.engagedUnits = {dry};
+    dryFight.members[0].engaged = {dry};
     Run dryRun = atCeiling(dry);
     for (int i = 0; i < 20 && dryRun.state != State::Paused; ++i)
         Tick(dryRun, dryFight);
