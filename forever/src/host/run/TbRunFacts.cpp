@@ -1292,6 +1292,23 @@ void ReadEngaged(Ctx& c, Facts& f)
                         break;
                 if (ok)
                     ok = visitPartner(pet->GetVictim(), true);
+                // The pet's own PvE combat references, read like the bot's above: a hostile that holds the pet in combat
+                // without attacking it or being its victim is an engaged unit too, so a released swimmer (#1248) can never
+                // clear the combat of a pet that is fighting something else.
+                if (ok)
+                    for (auto const& ref : pet->GetCombatManager().GetPvECombatRefs())
+                    {
+                        if (!budget.Take())
+                        {
+                            ok = false;
+                            break;
+                        }
+                        Unit* other = ref.second ? ref.second->GetOther(pet) : nullptr;
+                        note(other, true);
+                        if (ref.second && ref.second->IsSuppressedFor(pet))
+                            continue;
+                        AddEngaged(c, other, seen, obs, victims);
+                    }
             }
         // The bot and its pet carry the combat flag separately: each one in combat must have a partner read to explain it, and every
         // partner must be ambient. A pet in combat with a unit of a kind this read does not list (a PvE reference of the pet) keeps
