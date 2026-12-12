@@ -24927,13 +24927,19 @@ static void TestStrandedJoinReadsTheParty()
         mob.z = -172.9f;
         mob.reachYd = 20.0f;
         gh.rescueReach = {mob};
+        // The hold re-asks the original landing every kRescueJoinReprobeMs (its patrol may have left), so a tick's note is the
+        // hold's or that ask's: the hold's note must show, and no teleport goes out while every read stays hostile.
         bool rescueSent = false;
+        bool sawHeld = false;
         for (int i = 0; i < 20; ++i)
+        {
             if (Tick(r, gh).find("rescue ") != std::string::npos)
                 rescueSent = true;
+            sawHeld = sawHeld || r.note.find("is held by live hostiles") != std::string::npos;
+        }
         CHECK(!rescueSent);
         CHECK(!r.strandOn && !r.strandParty);
-        CHECK(r.state == State::Running && r.note.find("is held by live hostiles") != std::string::npos);
+        CHECK(r.state == State::Running && sawHeld);
     }
     {
         // The spot's read is clear: the join goes out to the member's spot.
