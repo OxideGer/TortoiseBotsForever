@@ -4420,19 +4420,21 @@ void PlayerbotAI::ChangeStrategy(const std::string& names, BotState type)
     // the run's (#846).
     bool const namesMovementMode = ai::StrategyListNamesMovementMode(names);
     if (namesMovementMode)
+    {
         runHoldActive_ = false;
+        ++movementEpoch_;   // a newer owner of the bot's movement: a deferred cleanup that read an older epoch is not its to run (MovementEpoch)
+    }
 
-    // #1248: an installed sight hold yields to every edit of a movement mode, the combat engine's included: its stay goes BEFORE the edit applies (the
-    // edit lands on the bot's own engines), and the mode it replaced comes back after it only when the edit leaves the bot with none. A combat-only
-    // `-stay` therefore never strands the non-combat and reaction stays the hold wrote.
+    // #1248: an installed sight hold yields to every edit of a movement mode, the combat engine's included, and the edit is applied ONCE, to the bot's
+    // own state: the hold's stay goes and what it took is put back in its engines BEFORE the edit, so a removal (`-follow`) or a toggle (`~follow`) sees
+    // the modes the bot really has, and a combat-only `-stay` never strands the non-combat and reaction stays the hold wrote. Nothing is restored after
+    // the edit: the final state is the edit's, as it would be with no hold.
     bool const yieldsHold = namesMovementMode && !sightHoldWriting_ && sightHold_ == SightHoldState::Installed;
-    std::vector<std::string> yielded[2];
     if (yieldsHold)
     {
-        yielded[0] = sightHoldTaken_[0];
-        yielded[1] = sightHoldTaken_[1];
         StripSightHoldStay();
-        ForgetSightHold();
+        sightHold_ = SightHoldState::None;
+        RestoreSightHoldModes(true);
     }
 
     if(type == BotState::BOT_STATE_ALL)
@@ -4455,14 +4457,6 @@ void PlayerbotAI::ChangeStrategy(const std::string& names, BotState type)
         }
     }
 
-    if (yieldsHold)
-    {
-        // What the hold took goes back only where the edit left the bot with no mode, and only in the engines it took it from: a player's combat-only
-        // `co +stay` is the combat engine's own and is never written over.
-        sightHoldTaken_[0] = yielded[0];
-        sightHoldTaken_[1] = yielded[1];
-        RestoreSightHoldModes();
-    }
 
     // "+", "-" and the "~" toggle alike: read back what the engines hold now.
     if (names.find("wait for attack") != std::string::npos)
@@ -4496,18 +4490,22 @@ void PlayerbotAI::ForgetSightHold()
     sightHoldTaken_[1].clear();
 }
 
-void PlayerbotAI::RestoreSightHoldModes()
+void PlayerbotAI::RestoreSightHoldModes(bool force)
 {
-    // A mode the bot has meanwhile is someone else's order (a player's edit, a newer movement order) and is left alone.
-    if (!HasActiveMovementStrategy())
+    // A mode the bot has meanwhile is someone else's order (a player's edit, a newer movement order) and is left alone; a strategy edit that is about to
+    // apply (`force`) is applied to the bot's own modes instead, so they go back first whatever the engines hold now.
+    if (force || !HasActiveMovementStrategy())
     {
         bool const wasWriting = sightHoldWriting_;
+        bool const wasStopping = stayStopOnAdd_;
         sightHoldWriting_ = true;
+        stayStopOnAdd_ = false;   // a stay the bot had before the hold is put back, not newly placed: it stops nothing
         for (std::string const& mode : sightHoldTaken_[0])
             ChangeStrategy("+" + mode, BotState::BOT_STATE_REACTION);
         for (std::string const& mode : sightHoldTaken_[1])
             ChangeStrategy("+" + mode, BotState::BOT_STATE_NON_COMBAT);
         sightHoldWriting_ = wasWriting;
+        stayStopOnAdd_ = wasStopping;
     }
     sightHoldTaken_[0].clear();
     sightHoldTaken_[1].clear();
@@ -4524,6 +4522,12 @@ bool PlayerbotAI::InstallSightHold(float x, float y, float z, uint32 map)
             now[0].push_back(mode);
         if (HasStrategy(mode, BotState::BOT_STATE_NON_COMBAT))
             now[1].push_back(mode);
+    }
+    if (sightHold_ == SightHoldState::Owed && sightHoldOwedEpoch_ != movementEpoch_)
+    {
+        // A movement edit since the stay went owns the bot: the debt it carried is dropped, never re-owed by the new hold.
+        sightHoldTaken_[0].clear();
+        sightHoldTaken_[1].clear();
     }
     if (sightHold_ == SightHoldState::None || (sightHold_ == SightHoldState::Owed && (!now[0].empty() || !now[1].empty())))
     {
@@ -4566,23 +4570,38 @@ void PlayerbotAI::ReleaseSightHold(bool restoreNow)
 {
     if (sightHold_ == SightHoldState::None)
         return;
-    if (sightHold_ == SightHoldState::Installed)
+    // Owed already: the debt is paid or dropped by the generation rule below; the epoch it noted is not renewed by a second release.
+    bool const wasInstalled = sightHold_ == SightHoldState::Installed;
+    bool const edited = !wasInstalled && sightHoldOwedEpoch_ != movementEpoch_;
+    if (wasInstalled)
         StripSightHoldStay();
     if (restoreNow)
     {
         sightHold_ = SightHoldState::None;
-        RestoreSightHoldModes();
+        if (edited)
+            ForgetSightHold();   // a movement edit since the stay went owns the bot: nothing is given back over it
+        else
+            RestoreSightHoldModes();
     }
-    else
+    else if (wasInstalled)
+    {
         sightHold_ = SightHoldState::Owed;
+        sightHoldOwedEpoch_ = movementEpoch_;   // after the strip's own write: only a later edit takes the debt away
+    }
 }
 
 bool PlayerbotAI::ResolveOwedSightHold()
 {
     if (sightHold_ != SightHoldState::Owed || bot->IsInCombat())
         return false;
+    // An edit of a movement mode since the release (a player's `-follow`, a newer order) is the newer owner of the bot's movement: the debt is dropped,
+    // never paid over it (a bot left with no mode by that edit stays as the edit left it).
+    bool const untouched = sightHoldOwedEpoch_ == movementEpoch_;
     sightHold_ = SightHoldState::None;
-    RestoreSightHoldModes();
+    if (untouched)
+        RestoreSightHoldModes();
+    else
+        ForgetSightHold();
     return true;
 }
 

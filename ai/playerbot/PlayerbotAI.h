@@ -470,6 +470,9 @@ public:
     bool SightHoldInstalled() const { return sightHold_ == SightHoldState::Installed; }
     bool SightHoldOwed() const { return sightHold_ == SightHoldState::Owed; }
     bool SightHoldActive() const { return sightHold_ != SightHoldState::None; }
+    // The movement generation: one more with every edit of a movement mode (chat shortcut, `co`/`nc`, order, the hold's own writes). A deferred cleanup
+    // owed by an earlier hold compares the epoch it noted with this one and runs only while nothing newer set the bot's movement.
+    uint32 MovementEpoch() const { return movementEpoch_; }
     // Installs the hold at this point (or refreshes an installed one: the modes it took stay the ones it took). The point is the hold's own anchor,
     // kept in no position entry: the bot's stay point (saved with its settings) is never touched. False: the engines would not take the stay; nothing
     // is left installed and the modes are back.
@@ -1382,9 +1385,11 @@ protected:
     std::vector<std::string> sightHoldTaken_[2];        // the movement modes the hold took out of the reaction [0] and non-combat [1] engines
     float sightHoldX_ = 0.0f, sightHoldY_ = 0.0f, sightHoldZ_ = 0.0f;   // the hold's own anchor (no position entry: nothing saves it)
     uint32 sightHoldMap_ = 0;
+    uint32 sightHoldOwedEpoch_ = 0;                     // the movement epoch when the hold turned Owed
+    uint32 movementEpoch_ = 0;                          // one more with every strategy edit that names a movement mode: see MovementEpoch
     bool sightHoldWriting_ = false;                     // the overlay's own engine writes: they are not an edit that yields the hold
     void StripSightHoldStay();
-    void RestoreSightHoldModes();   // gives back what the hold took where the bot is left with no movement mode, then forgets it
+    void RestoreSightHoldModes(bool force = false);   // gives back what the hold took (force: unconditionally, ahead of an edit), then forgets it
     void ForgetSightHold();
     std::string pullReleaseReason_; // PullHoldExpiredTrigger's reason, logged by EndPullWindow
     // Pet stance the pull hold parked passive (PausePartyPullHold): the

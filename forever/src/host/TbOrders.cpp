@@ -675,6 +675,7 @@ struct LiftedRunHold
     size_t step = size_t(-1);           // the run's step when the hold was placed
     uint32 losSerial = 0;               // the sight pull's move number that placed it (0: no sight-pull hold)
     bool lifted = false;                // a fight lifted it; ResumeLiftedRunHold puts it back or drops it
+    uint32 epoch = 0;                   // the bot's movement epoch right after the lift (PlayerbotAI::MovementEpoch): a newer movement edit changes it
 };
 
 std::map<ObjectGuid, LiftedRunHold>& RunHolds()
@@ -758,7 +759,9 @@ void ReleaseSightHold(Player* bot, PlayerbotAI* ai, DungeonRun::SightHoldExit ex
     }
     // The record is still the run's: its claim is live, or this release already deferred it in a fight (the deferral's lift drops the claim; the
     // record is what carries the movement owed). A record a newer order took has neither.
-    bool const owned = ai->RunHoldActive() || hold.lifted;
+    // A lifted record is the run's only while nothing newer set the bot's movement since the lift (the generation, not the mode): a stay the player gave
+    // the tank in between is the player's, and this cleanup neither strips it nor restores a default over it.
+    bool const owned = ai->RunHoldActive() || (hold.lifted && hold.epoch == ai->MovementEpoch());
     bool const inCombat = bot->IsInCombat();
     if (!owned || !DungeonRun::SightHoldExitRestoresMovement(exit, inCombat))
     {
@@ -767,6 +770,7 @@ void ReleaseSightHold(Player* bot, PlayerbotAI* ai, DungeonRun::SightHoldExit ex
             // The pull ended in a fight: the stay goes now, the movement when the fight ends (ResumeLiftedRunHold, CombatEnd).
             found->second.lifted = true;
             ai->LiftRunHold(false);
+            found->second.epoch = ai->MovementEpoch();
         }
         else
             RunHolds().erase(found);
@@ -913,6 +917,9 @@ void LiftRunHoldInFight(Player* bot, PlayerbotAI* ai)
         RunHolds()[bot->GetGUID()] = none;
     }
     ai->LiftRunHold(restoreDefault);
+    // The generation the lift left: only a movement edit after this one takes the deferred restore away from the run (ReleaseSightHold).
+    if (auto hold = RunHolds().find(bot->GetGUID()); hold != RunHolds().end())
+        hold->second.epoch = ai->MovementEpoch();
     sLog.outString("TortoiseBots: %s's run hold lifts (a mob is on a party member)", bot->GetName().c_str());
 }
 
@@ -956,7 +963,7 @@ void ResumeLiftedRunHold(Player* bot, PlayerbotAI* ai)
     bool const sameRun = runRec != nullptr;
     // A movement mode the bot gained meanwhile is someone else's order (a chat `follow`, a pull hold, a kit rebuild): the run does
     // not talk over it.
-    run::HoldFate const fate = ai->HasActiveMovementStrategy()
+    run::HoldFate const fate = (ai->HasActiveMovementStrategy() || hold.epoch != ai->MovementEpoch())
         ? run::HoldFate::TakenOver
         : run::RunHoldFate(sameRun, hold.runId, sameRun ? runRec->runId : 0,
               sameRun && !runRec->stopped && runRec->run.state == DungeonRun::State::Running,
@@ -1739,7 +1746,7 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         // An installed hold is untouched while its stay stands and none of its modes came back; a deferred one (its stay already off, its movement
         // owed at the fight's end) while no mode has appeared. Anything else is the order's movement now.
         // A straggler's overlay answers for itself: any edit of a movement mode released it (PlayerbotAI::ChangeStrategy).
-        bool const untouched = stillOurs && (ai->SightHoldActive() ? true : after->second.lifted ? !ai->HasActiveMovementStrategy() : SightHoldStands(ai));
+        bool const untouched = stillOurs && (ai->SightHoldActive() ? true : after->second.lifted ? (!ai->HasActiveMovementStrategy() && after->second.epoch == ai->MovementEpoch()) : SightHoldStands(ai));
         if (!untouched)
             ReleaseSightHold(bot, ai, DungeonRun::SightHoldExit::NewerMovementOrder);
     }
