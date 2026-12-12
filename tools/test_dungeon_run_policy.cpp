@@ -15531,11 +15531,14 @@ static void TestStandPullNoRestBeforeTheFallbackIsReached_1212()
     CHECK(Tick(r, back) == "move 10.0 0.0 0.0");
     CHECK(r.phase != Phase::Rest);
     CHECK(r.wipeReturnSettleIdx == 0);
-    // On the point the return settled on, the ordinary rest starts (the retreat is over).
+    // On the point the return settled on, the retreat's row is done and the ordinary rest starts (never during the
+    // walk: the rest gate only runs at a row's Begin, so the arrival tick finishes the row first).
     back.leadX = 10.0f;
+    CHECK(Tick(r, back).empty()); // the move's arrival: the row before the walk is done
+    CHECK(r.step == 1);
+    CHECK(r.wipeReturnSettleIdx == static_cast<std::size_t>(-1));
     CHECK(Tick(r, back) == "rest");
     CHECK(r.phase == Phase::Rest);
-    CHECK(r.wipeReturnSettleIdx == static_cast<std::size_t>(-1));
     plan.steps[3].radius = 30.0f;
 }
 
