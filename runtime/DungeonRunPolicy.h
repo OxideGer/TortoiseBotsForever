@@ -1916,8 +1916,8 @@ struct MemberFact
     // The glue's reach read to the lead bot (the main tank), refreshed at most once per 5 s a bot: its line of
     // sight to it, whether a complete navmesh path to it exists, and that path's length in yd. A member that can
     // see and walk to the lead bot is only idle, never wedged (WedgedOnOtherFloor). The path is also what tells a
-    // member fallen through the floor from one on a ramp or stairs down there (FellProven): the glue reads it
-    // for a member more than kFellThroughDzYd below the lead bot (its sight line stays unread there). Unread: no
+    // member fallen through the floor from one on a ramp or stairs down there (FellProven, FellDeepBelow): the glue reads
+    // it for a member more than kFellDeepDzYd below the lead bot (its sight line stays unread there). Unread: no
     // line of sight and no complete path: the other facts decide, as before.
     bool losLead = false;
     bool pathToLead = false;

@@ -1,8 +1,10 @@
 """Wiring pins for TBF #1248 item 2: a member fallen through the floor is brought by the far bring.
 
-The run leader hands a summon-turned walk that made no way to the far bring (`bring`) outside a regroup only for a
-member more than `kFellThroughDzYd` below the lead bot whose own way back was read fresh and PROVED a fall. Height alone
-is no fall, and neither is a long path: the glue reads the member's own way back at most once per `kFellWayReadMs` (again
+The run leader hands a summon-turned walk that made no way to the far bring (`bring`) outside a regroup for a member
+more than `kFellThroughDzYd` below the lead bot whose own way back was read fresh and PROVED a fall, and for a member more
+than `kFellDeepDzYd` below it that is dry, out of combat and has no fresh route back (`FellDeepBelow`): the floor under a
+dungeon's road is meshed, so no proof ever comes from there, and the depth alone decides after `kFellWayGraceMs`. Height
+alone is otherwise no fall, and neither is a long path: the glue reads the member's own way back at most once per `kFellWayReadMs` (again
 at once when either end moved `kFellWayMoveYd`, or the map or copy changed) and stores WHICH KIND of answer it was
 (`DungeonRun::NavWay`): the core's PathGenerator decides only whether a route reaches the lead bot (`reaches`), and
 everything it does not reach is put to the host's own Detour probe (`navprobe::ProbeRoute`, TbRunNavProbe.cpp), which asks
@@ -22,8 +24,8 @@ good), and keeps it while the member or its read is temporarily unreadable (`Fel
 `FarBringPending` waits for it too.
 
 `tools/test_dungeon_run_policy.cpp` proves the pure half: `TestMemberWayReadProofTable` (every core answer kind times every
-probe answer), `TestFellProvenTable` (every NavWay kind times copy, height and age), `TestFellThroughOnlyAProofIsBrought`
-(every kind through the real handoff and dispatch), `TestWayCacheTable` (a transport drops the cached read), `TestMemberWayWaterAndFallingAreNoProof` (in water or falling), `TestConfirmOffMeshTable` (the two-read rule), `TestUnreachableRequeueClearsTheFallTag`, `TestFellThroughTruncatedWayBackIsNoFall`,
+probe answer), `TestFellProvenTable` (every NavWay kind times copy, height and age), `TestFellDeepBelowHandoffAndDispatchTable`
+(every kind through the real handoff and dispatch), `TestWayCacheTable` (a transport drops the cached read), `TestMemberWayWaterAndFallingAreNoProof` (in water or falling), `TestConfirmOffMeshTable` (the two-read rule), `TestUnreachableRequeueClearsTheFallTag`, `TestFellDeepBelowMeshedFloorIsBroughtAfterTheWindow` (the live meshed-floor fall: the window, then the bring, no pause),
 `TestFellThroughMemberIsBroughtOutsideARegroup`, `TestFellThroughHandoffRevalidatedBeforeTheBring`,
 `TestFellThroughUnknownReadAtExpiryStaysPending` (the bounded pending route check: unknown at expiry, then a proof or a
 walk, and the grace's end) and `TestFellThroughUnreadWayBackIsBounded`.
@@ -51,7 +53,7 @@ class FellThroughReadsAWayBack(unittest.TestCase):
         facts = text("forever/src/host/run/TbRunFacts.cpp")
         call = block(facts, "// A member this far below the lead bot may have fallen through the floor",
             "m.inCombat = e.inCombat;")
-        self.assertIn("sameMap && !e.isLead && m.dz < -DungeonRun::kFellThroughDzYd", call)
+        self.assertIn("sameMap && !e.isLead && m.dz < -DungeonRun::kFellDeepDzYd", call)
         self.assertIn("ReadMemberWayBack(c, bot, lead, m);", call)
         read = block(facts, "void ReadMemberWayBack(", "// ---- creature -> plain observation ----")
         # One read a member, cached: the same cadence the other per-bot reads use ...
@@ -144,7 +146,7 @@ class FellThroughReadsAWayBack(unittest.TestCase):
         policy = text("runtime/DungeonRunPolicy.h")
         handoff = block(policy, "// dispatch gate holds it while a slot is unread.",
             "it = r.summonWalks.erase(it);")
-        self.assertIn("bool const fell = FellProven(*m) && !OnPlannedWalk(r, it->first);", handoff)
+        self.assertIn("bool const fell = (FellProven(*m) || FellDeepBelow(*m)) && !OnPlannedWalk(r, it->first);", handoff)
         self.assertIn("r.regroup || fell", handoff)
         for gate in ("f.players.empty()", "!f.raid.on", "f.reviveRouteReturn"):
             self.assertIn(gate, handoff)
@@ -184,6 +186,27 @@ class FellThroughReadsAWayBack(unittest.TestCase):
         self.assertIn("if (r.farBringFell.count(m.name) && !FellProven(m))", tick)
         run = block(policy, "std::unordered_set<std::string> farBringDue;", "std::unordered_set<std::string> farBringUnreachable;")
         self.assertIn("std::unordered_set<std::string> farBringFell;", run)
+
+    def test_a_deep_dry_member_is_brought_on_depth_after_the_window(self):
+        policy = text("runtime/DungeonRunPolicy.h")
+        self.assertIn("constexpr float kFellDeepDzYd = 15.0f;", policy)
+        deep = block(policy, "inline bool FellDeepBelow(", "// The member is still one of the party's bots")
+        # The depth rescue's own facts: on the lead bot's map and copy, this far below, dry, out of combat, free to move,
+        # and no fresh complete route back (a ramp or stairs is walked, never brought).
+        self.assertIn("FellOnLeadCopy(m)", deep)
+        self.assertIn("m.dz < -kFellDeepDzYd", deep)
+        for gate in ("m.inCombat", "m.attackers != 0", "m.inWater", "m.frozen", "m.held"):
+            self.assertIn(gate, deep)
+        self.assertIn("m.pathLeadKind == NavWay::Reaches && m.pathLeadAgeMs <= kFellWayFreshMs", deep)
+        # The bring goes out on that depth only after the window, and still never on the first read.
+        tick = block(policy, "inline bool FarBringTick(", "// The owner's wait rule:")
+        self.assertIn("bool const deep = FellDeepBelow(m);", tick)
+        self.assertIn("r.runMs - clock.first->second < kFellWayGraceMs", tick)
+        self.assertIn("if (!deep)", tick)
+        # The glue reads the way back at that same depth and fills the water fact the rescue reads.
+        facts = text("forever/src/host/run/TbRunFacts.cpp")
+        self.assertIn("m.dz < -DungeonRun::kFellDeepDzYd", facts)
+        self.assertIn("m.inWater = inWater;", facts)
 
 
 if __name__ == "__main__":
