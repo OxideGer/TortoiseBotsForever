@@ -412,6 +412,21 @@ inline bool TakesBoardDown(Phase from, Transition const& t)
     return from == Phase::Listed && t.next != Phase::Listed;
 }
 
+// Both paths into TakenOver (the join hook's PlayerApplied and the prune pass's PlayerInGroup) carry the same act, and the same
+// precondition: the player is in the world, in the listing's own group and leads it after the transfer. Anything less leaves
+// the listing Listed and records nothing, so a party is never tracked for teardown without its player leading it.
+struct TakeoverFacts
+{
+    bool inWorld = true;
+    bool inListingGroup = true;   // a member of the group whose GUID is the listing's
+    bool leads = true;            // after the leadership transfer was made
+};
+
+inline bool TakeoverMayBegin(TakeoverFacts const& facts)
+{
+    return facts.inWorld && facts.inListingGroup && facts.leads;
+}
+
 // What a pass over a Listed party reads. `members*` and the group facts count only while the leader leads the listing's group.
 struct ListedFacts
 {

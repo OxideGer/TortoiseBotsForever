@@ -101,13 +101,12 @@ class Wiring(unittest.TestCase):
 
     def test_join_puts_the_player_in_and_makes_him_leader(self):
         self.assertIn("group->AddMember(applicant)", self.hooks)
-        self.assertIn("group->ChangeLeader(applicant->GetGUID());", self.hooks)
-        self.assertIn("BeginTakeover(itr, applicant->GetGUID());", self.hooks)
+        self.assertIn("if (!TakeOverParty(itr, group, applicant))", self.hooks)
         begin = self.hooks.index("void BeginTakeover(")
         takeover = self.hooks[begin:self.hooks.index("// The tick over a Listed party", begin)]
         self.assertIn("HandOver(itr->second, player);", takeover)
         self.assertIn("BotMgr::Instance().SetMaster(member, player);", self.hooks)
-        self.assertIn("group->SetLfgRoles(applicant->GetGUID(),", self.hooks)
+        self.assertIn("group->SetLfgRoles(player->GetGUID(),", self.hooks)
         self.assertIn("itr->second.player = player;", takeover)
         self.assertIn('case Event::PlayerLeftParty: return "the player left the group";', self.hooks)
 
@@ -267,7 +266,7 @@ class Wiring(unittest.TestCase):
             self.assertIn(call, self.hooks, call)
         listed = self.listed_pass()
         self.assertIn("act == Act::Takeover", listed)
-        self.assertIn("BeginTakeover(itr++, player);", listed)
+        self.assertIn("TakeOverParty(itr, group, ObjectAccessor::FindPlayer(player))", listed)
         taken = self.taken_over_pass()
         self.assertIn("step.act == Act::ReleaseDeparted", taken)
         self.assertIn("EndByTable(listing, Phase::TakenOver, event);", taken)
@@ -311,6 +310,30 @@ class Wiring(unittest.TestCase):
         retry = self.hooks[self.hooks.index("void RetryPendingReleases()"):self.hooks.index("// Followers first")]
         self.assertIn("s.keptParties.erase(itr)", retry)
         self.assertIn("S().keptParties.clear();", self.hooks[self.hooks.index("void OnShutdown() override"):])
+
+    def test_every_path_into_taken_over_transfers_leadership_first(self):
+        # r8: the hook and the prune pass share ONE takeover operation. It checks the player is in the world and in the
+        # listing's own group, makes him leader, and confirms it BEFORE the bots are rebound, the board entry goes or the
+        # party is recorded; BeginTakeover has no other caller.
+        self.assertEqual(self.hooks.count("BeginTakeover("), 2)   # its definition and TakeOverParty, the only caller
+        self.assertEqual(self.hooks.count("TakeOverParty("), 3)   # definition, the join hook, the prune pass
+        start = self.hooks.index("bool TakeOverParty(")
+        body = self.hooks[start:self.hooks.index("// The tick over a Listed party", start)]
+        self.assertIn("if (!TakeoverMayBegin(facts))", body)
+        for fragment in ("player->IsInWorld()", "group->GetGUID() == itr->second.group", "group->IsMember(player->GetGUID())",
+                         "group->ChangeLeader(player->GetGUID());"):
+            self.assertIn(fragment, body, fragment)
+        changed = body.index("group->ChangeLeader(")
+        confirmed = body.index("facts.leads = group->IsLeader(player->GetGUID());", changed)
+        begun = body.index("BeginTakeover(itr, player->GetGUID());")
+        self.assertLess(changed, confirmed)
+        self.assertLess(confirmed, begun)
+        self.assertLess(body.index("TakeoverMayBegin(facts)"), begun)
+        self.assertNotIn("ChangeLeader", self.hooks[self.hooks.index("bool OnGroupFinderJoinRequest"):])
+        # The prune pass leaves the listing Listed (and in its map) when the takeover did not complete.
+        listed = self.listed_pass()
+        self.assertIn("auto const next = std::next(itr);", listed)
+        self.assertIn("itr = next;", listed)
 
     def test_the_join_hook_checks_the_listings_group(self):
         self.assertIn("group->GetGUID() == listing.group && group->IsLeader(leaderGuid)", self.hooks)

@@ -236,6 +236,24 @@ int main()
                 CHECK(phase != Phase::Ended || t.next == Phase::Ended);   // terminal
             }
 
+        // Both paths into TakenOver are the same transition, and it needs the player in the world, in the listing's group and
+        // leading it once the transfer was made: a fallback join that bypassed the hook never records a party it does not lead.
+        CHECK(gf::Step(Phase::Listed, Event::PlayerApplied).next == gf::Step(Phase::Listed, Event::PlayerInGroup).next);
+        CHECK(gf::Step(Phase::Listed, Event::PlayerApplied).act == gf::Step(Phase::Listed, Event::PlayerInGroup).act);
+        CHECK(gf::Step(Phase::Listed, Event::PlayerInGroup).act == Act::Takeover);
+        {
+            gf::TakeoverFacts takeover;
+            CHECK(gf::TakeoverMayBegin(takeover));
+            gf::TakeoverFacts notLeading = takeover;
+            notLeading.leads = false;
+            CHECK(!gf::TakeoverMayBegin(notLeading));
+            gf::TakeoverFacts elsewhere = takeover;
+            elsewhere.inListingGroup = false;
+            CHECK(!gf::TakeoverMayBegin(elsewhere));
+            gf::TakeoverFacts betweenWorlds = takeover;
+            betweenWorlds.inWorld = false;
+            CHECK(!gf::TakeoverMayBegin(betweenWorlds));
+        }
         // The board entry goes in the very transition that leaves Listed, for every event, and nowhere else (a leader between
         // worlds still has an entry the board shows: ending the listing then must take it down too).
         for (Event event : events)

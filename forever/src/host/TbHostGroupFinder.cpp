@@ -426,6 +426,30 @@ void BeginTakeover(std::map<std::uint64_t, Listing>::iterator itr, ObjectGuid pl
     s.takenOver[taken.group.GetCounter()] = std::move(taken);
 }
 
+// The one takeover operation behind every path into TakenOver (the join hook and the prune pass that finds a player the hook
+// did not take): the player must be in the world and a member of the listing's own group, and must lead it once the transfer is
+// made. Only then are the bots rebound, the board entry taken down and the party recorded; a transfer that did not stick leaves
+// the listing Listed and nothing recorded, so no party is ever tracked for teardown without its player leading it.
+bool TakeOverParty(std::map<std::uint64_t, Listing>::iterator itr, Group* group, Player* player)
+{
+    TakeoverFacts facts;
+    facts.inWorld = player && player->IsInWorld();
+    facts.inListingGroup = facts.inWorld && group && group->GetGUID() == itr->second.group &&
+        group->IsMember(player->GetGUID());
+    facts.leads = false;
+    if (facts.inWorld && facts.inListingGroup)
+    {
+        group->SetLfgRoles(player->GetGUID(), lfgfill::CoreRoleBits(RoleOfPlayer(player)) | lfgfill::CoreRoleLeader);
+        if (!group->IsLeader(player->GetGUID()))
+            group->ChangeLeader(player->GetGUID());
+        facts.leads = group->IsLeader(player->GetGUID());
+    }
+    if (!TakeoverMayBegin(facts))
+        return false;
+    BeginTakeover(itr, player->GetGUID());
+    return true;
+}
+
 // The tick over a Listed party: classify, then carry out the table's transition.
 void PruneListed(std::map<std::uint64_t, Listing>::iterator& itr)
 {
@@ -460,8 +484,10 @@ void PruneListed(std::map<std::uint64_t, Listing>::iterator& itr)
     if (step.act == Act::Takeover)
     {
         std::string const who = BotName(player);
-        BeginTakeover(itr++, player);
-        LogLine(who + " is in the bot-led group and leads it");
+        auto const next = std::next(itr);   // a taken-over listing leaves this map
+        if (TakeOverParty(itr, group, ObjectAccessor::FindPlayer(player)))
+            LogLine(who + " is in the bot-led group and leads it");
+        itr = next;   // not done (the player is between worlds, say): still Listed, the next pass tries again
         return;
     }
     if (step.next == Phase::Ended)
@@ -851,13 +877,16 @@ public:
         if (!group->AddMember(applicant))
             return false;
 
-        group->SetLfgRoles(applicant->GetGUID(), lfgfill::CoreRoleBits(RoleOfPlayer(applicant)) | lfgfill::CoreRoleLeader);
-        group->ChangeLeader(applicant->GetGUID());
         std::string const who = applicant->GetName();
         std::uint32_t const activity = itr->second.activityId;
         // The bot's key goes with the board entry: that bot is a free bot again and may lead a new listing, which a
         // leftover entry would hide from applies and pruning. The party is tracked by its group instead.
-        BeginTakeover(itr, applicant->GetGUID());
+        if (!TakeOverParty(itr, group, applicant))
+        {
+            // He is in the group but does not lead it: the listing stays Listed and the next prune pass takes him over.
+            LogLine(who + " joined the bot-led activity " + std::to_string(activity) + " but the leadership did not pass");
+            return true;
+        }
         LogLine(who + " joined the bot-led activity " + std::to_string(activity) + " and leads it");
         return true;
     }
