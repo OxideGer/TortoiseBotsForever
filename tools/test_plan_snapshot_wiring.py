@@ -72,7 +72,8 @@ class PlanSnapshotWiring(unittest.TestCase):
                     rel = os.path.relpath(os.path.join(dirpath, name), ROOT)
                     if rel in skip:
                         continue
-                    self.assertNotRegex(read(rel), r"(?<![\w:])(ai::)?GetDungeonPlans\(\)", rel)
+                    code = re.sub(r"//[^\n]*", "", read(rel))   # a comment may name the world-thread view
+                    self.assertNotRegex(code, r"(?<![\w:])(ai::)?GetDungeonPlans\(\)", rel)
 
 
 if __name__ == "__main__":
