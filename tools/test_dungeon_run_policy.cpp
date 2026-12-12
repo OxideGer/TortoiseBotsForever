@@ -37126,7 +37126,7 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
     // #1248 (Stratholme step 142): a runner whose last read stood at 0 % hp is dead, not fled: the Crimson Guardsman despawns on
     // death to summon Timmy. Gone (or Unknown) after that read is accounted for: the row clears and names it, no hold and no
     // flee pause. The same unit gone at 40 % still holds as before.
-    for (OwnUnitState lost : {OwnUnitState::Gone, OwnUnitState::Unknown})
+    for (OwnUnitState lost : {OwnUnitState::Gone})
     {
         Run r = Start(&plan);
         fought(r, 8, true);
@@ -37153,6 +37153,13 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
         CHECK(StepFightUnreadHolds(h, gone));
         Tick(h, after);
         CHECK(h.step == 0 && h.state == State::Running && h.stepOwnFought.count(0x101));
+        // Unknown (not resolved, no proof of a death) at a 0 % read (truncated: 0.4 % reads 0) still holds.
+        Run u = Start(&plan);
+        fought(u, 8, true);
+        u.stepFightLast[0x101].health = 0;
+        OwnUnitFact unknown = gone;
+        unknown.state = OwnUnitState::Unknown;
+        CHECK(StepFightUnreadHolds(u, unknown));
     }
     // A fled summon that leaves the map is never held.
     {
@@ -43833,7 +43840,7 @@ static void TestPatrolWaitIsTheLapReadFromThePath()
 }
 
 // #1028: a non-boss stand pull whose patroller never came into shot PAUSES (a patrol is exactly what walks into the party
-// later) unless AiPlayerbot.DungeonRunStandPullPlainFallback keeps the old plain pull; a resume pulls it plain. A row with
+// later) unless AiPlayerbot.DungeonRunStandPullPlainFallback keeps the old plain pull; a resume pulls it plain (a row without the flag). A row with
 // kPlanFlagStandPullNoWalk pauses once at EVERY fallback (no ranged opener, never came into shot, a static unit out of shot,
 // another patrol that never left), whatever the key says. #1248: a NoWalk row's resume gives the gate back (one more lap at the
 // stand, then the same pause again), never a plain pull of the patroller wherever it walks its lap.
@@ -43884,7 +43891,7 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         CHECK(!TickUntilOrder(r, f, 5 * kTickMs, waited).empty() && r.state == State::Running && r.step == 1);
     }
     // 2. The key on keeps the old plain pull (no pause): covered by TestPatrolStandPullNeverInShotFallsBackOnForever.
-    // 3. A NoWalk row, no ranged opener: one pause naming the unit, then the plain pull.
+    // 3. A NoWalk row, no ranged opener: one pause naming the unit; a resume pauses again (a lap changes nothing), never a plain pull.
     {
         DungeonPlan plan = noWalkPlan();
         Run r = Start(&plan, 1);
@@ -43893,7 +43900,7 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         Tick(r, f);
         CHECK(r.state == State::Paused);
         CHECK(r.note == "stand pull: " + unit + " cannot be shot from the stand (the tank has no ranged opener: its shot is "
-            "0.0 yd); .bot run resume waits another lap at the stand for it");
+            "0.0 yd); give the tank a ranged opener, or pull it yourself, then .bot run resume, or .bot run skip");
         std::string const why = r.note;
         CHECK(Resume(r));
         bool pulled = true;
@@ -43918,7 +43925,7 @@ static void TestStandPullPausesInsteadOfAPlainPull()
             Tick(r, f);
         CHECK(r.state == State::Paused);
         CHECK(r.note == "stand pull: " + unit + " cannot be shot from the stand (it never came into shot (29.0 yd) or sight in "
-            "90 s); .bot run resume waits another lap at the stand for it");
+            "90 s); .bot run resume waits another lap at the stand for it, or .bot run skip");
         std::string const why = r.note;
         CHECK(Resume(r));
         CHECK(!r.standPullNoWalkAsked && r.standPullMs == 0); // #1248: the gate is back, not spent
@@ -43956,7 +43963,7 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         std::uint32_t waited = 0;
         CHECK(TickUntilOrder(r, in, 10 * kTickMs, waited) == "pullback 9" && r.state == State::Running);
     }
-    // 5. A NoWalk row, a unit that walks no patrol out of shot: one pause, then the plain pull.
+    // 5. A NoWalk row, a unit that walks no patrol out of shot: one pause; a resume judges it again and pauses again.
     {
         DungeonPlan plan = noWalkPlan();
         Run r = Start(&plan, 1);
@@ -43965,14 +43972,14 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         Tick(r, f);
         CHECK(r.state == State::Paused);
         CHECK(r.note == "stand pull: " + unit + " 60.0 yd cannot be shot from the stand (they walk no patrol and stand out of the "
-            "29.0 yd shot or out of sight); .bot run resume waits another lap at the stand for it");
+            "29.0 yd shot or out of sight); pull them yourself, then .bot run resume, or .bot run skip");
         std::string const why = r.note;
         CHECK(Resume(r));
         bool pulled = true;
         lap(r, f, 10, pulled);
         CHECK(!pulled && r.state == State::Paused && r.note == why); // #1248: judged again from the stand: the same pause
     }
-    // 6. A NoWalk row held by another patrol that never left: one pause after its bound, then the plain pull.
+    // 6. A NoWalk row held by another patrol that never left: one pause after its bound; a resume waits the bound again, no plain pull.
     {
         DungeonPlan plan = noWalkPlan();
         Run r = Start(&plan, 1);
@@ -43983,7 +43990,7 @@ static void TestStandPullPausesInsteadOfAPlainPull()
             Tick(r, f);
         CHECK(r.state == State::Paused);
         CHECK(r.note == "stand pull: " + unit + " cannot be shot from the stand (it is out of shot and patrol 11368 "
-            "0x0000000000000014 never left in 180 s); .bot run resume waits another lap at the stand for it");
+            "0x0000000000000014 never left in 180 s); .bot run resume waits another lap at the stand for it, or .bot run skip");
         std::string const why = r.note;
         CHECK(Resume(r));
         bool pulled = true;
@@ -44020,7 +44027,7 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         CHECK(r.note.find("cannot be shot from the stand (the gate's wait of 600 s ended with it not shot)") != std::string::npos);
     }
     // 6b. A NoWalk row whose counter reaches the gate's ceiling without a fallback of the gate's own (a blocker's hold that
-    // ends with the ceiling): one pause before the plain pull; a row without the flag goes on as before.
+    // ends with the ceiling): one pause; its resume waits another lap and pauses again; a row without the flag goes on as before.
     {
         DungeonPlan plan = noWalkPlan();
         Run r = Start(&plan, 1);
@@ -44030,7 +44037,7 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         Tick(r, f);
         CHECK(r.state == State::Paused);
         CHECK(r.note == "stand pull: " + unit + " cannot be shot from the stand (the gate's wait of 600 s ended with it not "
-            "shot); .bot run resume waits another lap at the stand for it");
+            "shot); .bot run resume waits another lap at the stand for it, or .bot run skip");
         CHECK(Resume(r));
         bool pulled = true;
         lap(r, f, 300, pulled); // #1248: the gate is back: the patroller out of shot is waited for, never pulled plain
@@ -44283,7 +44290,7 @@ static void TestLongLapReviewCases()
         {
             CHECK(order.empty() && r.state == State::Paused && r.step == 1);
             CHECK(r.note.find("stand pull: ") == 0 && r.note.find("cannot be shot from the stand (its point is out of sight of the stand "
-                "and nothing of it came into shot in 600 s); .bot run resume waits another lap at the stand for it") != std::string::npos);
+                "and nothing of it came into shot in 600 s); .bot run resume waits another lap at the stand for it, or .bot run skip") != std::string::npos);
             CHECK(Resume(r));
             Tick(r, f);
             // #1248: the resume waits at the stand for the point to come into sight (the gate is back), never the approach walk.
@@ -46945,7 +46952,7 @@ static void TestStandPullOwnGroupAwayHoldsOnForever()
         }
         CHECK(order.empty() && r.state == State::Paused && r.step == 1 && r.pulls == 0);
         CHECK(r.note == (k ? "stand pull: 11464 0x0000000000000044 cannot be shot from the stand (its formation 0x000000000000003e "
-                             "stayed out of sight of the stand for 180 s); .bot run resume waits another lap at the stand for it"
+                             "stayed out of sight of the stand for 180 s); .bot run resume waits another lap at the stand for it, or .bot run skip"
                            : "stand pull: patroller 11464 0x0000000000000044 never came into shot after 180 s (its formation "
                              "0x000000000000003e stayed out of sight of the stand); .bot run resume pulls it as a plain pull, or "
                              ".bot run skip"));
