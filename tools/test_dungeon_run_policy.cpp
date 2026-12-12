@@ -62900,8 +62900,8 @@ static void TestFleeTowardAnUnpulledPackIsNoChase()
 
 // Maraudon orange step 69 (live run maro-s1-0718): a full-rest row's party was jumped, the tank stood out of combat
 // (no stay, no order) for 110 s while a vine casting from its camp and two Sisters killed four members. On a rest row
-// the tank takes the mob that hits a party member within 25 yd (a caster from its camp is left to the party: no unit list is
-// read on a rest row, so the tank is not walked into a pack); a pack that does not hit the party is
+// the tank takes the mob that hits a party member within 25 yd (a caster standing at a pack the plan has not pulled is left to the
+// party, so the tank is not walked into it); a pack that does not hit the party is
 // no pick, and a runner at 3 % is never chased into its pack.
 static DungeonPlan RestFullPlan()
 {
@@ -62965,22 +62965,50 @@ static void TestRestRowFightTankTakesTheMobOnTheParty()
         f.partyAttackers[0].distLead = kRestGuardYd - 1.0f;
         CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
     }
-    // A caster hitting from its camp (a vine; idle hostiles beside it, whether the host read them or not: campIdle 2 or 0) is
-    // not walked to: the tank is not drawn into the pack. Within a step of the tank it is taken.
-    for (std::uint32_t idle : {0u, 2u})
+    // A vine casting at the priest 16 yd from the tank: taken when it stands away from every pack the plan has not pulled
+    // (the later pull row 20 yd off), left alone at its unpulled camp (the pull row's point 2 yd off, or within kGuardCampYd of it).
+    for (float packX : {30.0f, 12.0f, 25.0f}) // 20 yd off (taken), 2 yd off and 15 yd off (the camp's reach: left alone)
     {
-        Run r = Start(&plan);
+        DungeonPlan camp = RestFullPlan();
+        camp.steps.push_back(PullStep(packX, {12220}));
+        Run r = Start(&camp);
         Facts f = RestFightParty();
         CHECK(Tick(r, f) == "rest");
-        UnitFact caster = Hitter(8, 12220, 14.0f, true);
+        UnitFact caster = Hitter(8, 12220, 16.0f, true);
         caster.castingAtRange = true;
-        caster.campIdle = idle;
+        caster.x = 10.0f;
+        caster.y = 0.0f;
+        caster.z = 0.0f;
         f.anyInCombat = true;
         f.partyAttackers = {caster};
-        CHECK(GuardTarget(r, f) == nullptr);
-        for (int i = 0; i < 5; ++i)
-            CHECK(Tick(r, f, kGuardWaitMs).find("attack 8") == std::string::npos);
-        f.partyAttackers[0].distLead = kGuardNoWalkYd - 1.0f;
+        if (packX == 30.0f)
+        {
+            CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+            CHECK(Tick(r, f) == "attack 8 Tanky");
+        }
+        else
+        {
+            CHECK(GuardTarget(r, f) == nullptr);
+            for (int i = 0; i < 5; ++i)
+                CHECK(Tick(r, f, kGuardWaitMs).find("attack 8") == std::string::npos);
+            // The same unit in melee reach of its victim is a melee mob: taken.
+            f.partyAttackers[0].castingAtRange = false;
+            CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+        }
+    }
+    // A pack the run already pulled (an earlier row) is no camp: only the rows after the current step count.
+    {
+        DungeonPlan done;
+        done.steps = {PullStep(12, {12220}), RestFullPlan().steps[0]};
+        Run r = Start(&done);
+        r.step = 1;
+        Facts f = RestFightParty();
+        UnitFact caster = Hitter(8, 12220, 16.0f, true);
+        caster.castingAtRange = true;
+        caster.x = 10.0f;
+        f.anyInCombat = true;
+        f.partyAttackers = {caster};
+        CHECK(RestWaitRow(r));
         CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
     }
     // wait_clear and wait_object rows watch too.

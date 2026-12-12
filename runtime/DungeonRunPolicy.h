@@ -28726,13 +28726,26 @@ inline bool RestWaitRow(const Run& r)
 }
 // On such a row the guard picks only a mob within this of the tank (idle at the party's rest spot) ...
 constexpr float kRestGuardYd = 25.0f;
-// ... and never a caster that hits from where it stands (castingAtRange) farther than kGuardNoWalkYd from the tank: the tank
-// would walk to its camp, and the host cannot tell whether an un-pulled pack stands by it (campIdle is not read live; no unit
-// list is read on a rest row), so the party fights it where it stands, the DPS and the healer. A mob that comes to the party
-// (melee reach, or a caster within a step) is taken as on any row.
-inline bool RestGuardLeavesAlone(const UnitFact& u)
+// ... and never a caster that hits from where it stands (castingAtRange) inside a pack the plan has not pulled yet: the tank would
+// walk into it. The host reads no unit list on a rest row (campIdle is not read live), so the plan decides: the pull and boss
+// rows after the current step, read-only, their point and radius (at least kGuardCampYd). A caster that came to the party, away
+// from every such pack, is taken (Maraudon orange step 69: the vines that killed the priest had walked to the party). A mob in
+// melee reach of its victim is taken as on any row.
+inline bool RestGuardLeavesAlone(const Run& r, const UnitFact& u)
 {
-    return u.distLead > kRestGuardYd || (u.castingAtRange && u.distLead > kGuardNoWalkYd);
+    if (u.distLead > kRestGuardYd)
+        return true;
+    if (!u.castingAtRange || !r.plan)
+        return false;
+    for (std::size_t i = r.step + 1; i < r.plan->steps.size(); ++i)
+    {
+        const PlanStep& s = r.plan->steps[i];
+        if (s.kind != PlanStepKind::Pull && s.kind != PlanStepKind::Boss)
+            continue;
+        if (ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= std::max(kGuardCampYd, s.radius))
+            return true;
+    }
+    return false;
 }
 
 // A raid's trash fight: the guard hands a loose mob to an off-tank instead of
@@ -29734,7 +29747,7 @@ inline bool GuardEligible(const UnitFact& u, float holdRadius, const Run* capped
         return false;
     if (holdRadius <= 0.0f && GuardLeavesCampAlone(u))
         return false;
-    if (holdRadius <= 0.0f && capped && RestWaitRow(*capped) && RestGuardLeavesAlone(u))
+    if (holdRadius <= 0.0f && capped && RestWaitRow(*capped) && RestGuardLeavesAlone(*capped, u))
         return false;
     if (holdRadius > 0.0f && (u.distSpot < 0.0f || u.distSpot > holdRadius))
         return false;
