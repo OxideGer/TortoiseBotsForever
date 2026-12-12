@@ -4,6 +4,7 @@
 #include "Value.h"
 #include "AiObject.h"
 #include "AiObject.h"
+#include "QueueProvenance.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/playerbotDefs.h"
@@ -13,6 +14,7 @@ class Unit;
 namespace ai
 {
     class NextAction;
+    class Trigger;
     template<class T> class Value;
 }
 
@@ -97,6 +99,12 @@ namespace ai
         virtual NextAction** getPrerequisites() { return NULL; }
         virtual NextAction** getAlternatives() { return NULL; }
         virtual NextAction** getContinuers() { return NULL; }
+        // The engine queues a node's alternatives after an impossible or failed
+        // action, and execution can refuse a cast that passed the probe (a
+        // moving bot without a real player master needs a turn first). An
+        // action whose fallback would break a rule in that state stands it down
+        // here (the raid Howl never walks the Hamstring alternative).
+        virtual bool isAlternativeAllowed() { return true; }
         virtual ActionThreatType getThreatType() { return ActionThreatType::ACTION_THREAT_NONE; }
         virtual ActionThreatType GetThreatType() { return getThreatType(); }
         void Update() {}  //Nonfunctional see AiObjectContext::Update() to enable.
@@ -224,10 +232,10 @@ namespace ai
 	class ActionBasket
 	{
 	public:
-        ActionBasket(ActionNode* action, float relevance, bool skipPrerequisites, const Event& event) :
-          action(action), relevance(relevance), skipPrerequisites(skipPrerequisites), event(event) {
-            created = time(0);
-        }
+        ActionBasket(ActionNode* action, float relevance, bool skipPrerequisites, const Event& event,
+                     Origin origin, uint32_t createdMs, uint32_t createdTick, Trigger* source = nullptr) :
+          action(action), relevance(relevance), skipPrerequisites(skipPrerequisites), event(event),
+          origin(origin), source(source), createdMs(createdMs), createdTick(createdTick), lastSeenTick(createdTick) {}
         virtual ~ActionBasket(void) {}
 	public:
 		float getRelevance() {return relevance;}
@@ -241,13 +249,25 @@ namespace ai
         void AmendRelevance(float k) {relevance *= k; }
         void setRelevance(float relevance) { this->relevance = relevance; }
         void setEvent(Event event) { this->event = event; }
-        bool isExpired(time_t secs) { return time(0) - created >= secs; }
+        Origin getOrigin() const { return origin; }
+        Trigger* getSource() const { return source; }
+        uint32_t getCreatedTick() const { return createdTick; }
+        uint32_t getLastSeenTick() const { return lastSeenTick; }
+        // A higher-relevance request owns the entry's provenance, as if it had been pushed first.
+        void setOrigin(Origin origin, Trigger* source) { this->origin = origin; this->source = source; }
+        // A fresh request re-observes the entry, but expiry stays the original entry's hard cap.
+        void setLastSeenTick(uint32_t tick) { if (tick > lastSeenTick) lastSeenTick = tick; }
+        bool isExpired(uint32_t nowMs, uint32_t msecs) const { return BasketExpired(createdMs, nowMs, msecs); }
 	private:
 		ActionNode* action;
 		float relevance;
         bool skipPrerequisites;
         Event event;
-        time_t created;
+        Origin origin;
+        Trigger* source;              // Trigger origin only; NULL otherwise
+        uint32_t createdMs;           // expiry clock (WorldTimer::getMSTime())
+        uint32_t createdTick;         // engine tick when first queued
+        uint32_t lastSeenTick;        // last tick a fresh request re-observed it
 	};
 }
 
