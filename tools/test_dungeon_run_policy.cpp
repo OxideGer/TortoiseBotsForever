@@ -65276,7 +65276,7 @@ static void TestRecordKillAcrossAStepChangeInTheFightIsCountedOnce()
 static void TestFightEndNamesAFledLowUnit()
 {
     DungeonPlan plan;
-    plan.steps = {PullStep(10, {4511}), Step(PlanStepKind::Move, 30)};
+    plan.steps = {PullStep(10, {4511, 4519}), Step(PlanStepKind::Move, 30)};
     Run r = Start(&plan);
     r.restDue = false;
     Facts f = Party(0);
