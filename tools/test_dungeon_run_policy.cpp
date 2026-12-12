@@ -37095,6 +37095,7 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
         // 0x101 dies just before its wait ends and 0x202 is lost now (it was dead above only as a test device: revive it)
         r.stepOwnFought.insert(0x202);
         r.stepFightLast[0x202] = Held(0x202, 6234, 9);
+        r.fightShape.killed.erase(0x202); // the device's Dead read recorded a death: the revive takes it back (#1248)
         Facts next = after;
         OwnUnitFact gone2;
         gone2.guid = 0x202;
