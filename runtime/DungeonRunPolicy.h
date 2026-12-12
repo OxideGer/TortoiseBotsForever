@@ -1433,6 +1433,11 @@ struct UnitFact
     std::uint32_t health = 0;
     std::uint32_t maxHealth = 0;
     bool partyHits = false;
+    // The party bots and pets that have it as their victim, by handle, sorted (the engaged read; empty: none, or not read).
+    // The water release (WaterReleaseRevoked) compares it between reads: an attacker that is not in the last read's list (a
+    // new bot, a pet, a member that joined or retargeted) is new combat, which partyHits alone cannot show once any bot
+    // already targeted the unit.
+    std::vector<std::uint64_t> partyHitters;
     // A pull row's units, a stand-pull row's patrollers and Facts::standPatrols: the formation it walks in (its
     // creature group's original leader guid; a unit in no group: its own guid). 0: not read.
     std::uint64_t formation = 0;
@@ -4640,6 +4645,7 @@ struct Run
         std::uint32_t health = 0;       // its hp at the last tick it held (any lower read revokes the release)
         std::uint32_t maxHealth = 0;
         bool partyHits = false;         // a party bot or pet had it as its victim at the release (a new one is new combat)
+        std::vector<std::uint64_t> partyHitters; // ... which ones, at the last tick it held (a new or returning one is new combat)
         std::uint32_t dead = 0;         // the party's dead at the last tick it held (a rise revokes the release)
         float depthBelowLead = 0.0f;    // how far under the lead bot it stood at the release (notes)
     };
@@ -33184,6 +33190,7 @@ struct WaterUnitNow
     bool belowLead = false;     // more than kDeepUnitYd under the lead bot
     bool hitsParty = false;     // a party bot or pet is its victim
     bool partyHits = false;     // a party bot or pet has it as its victim
+    std::vector<std::uint64_t> partyHitters; // sorted handles of those bots and pets
     std::uint32_t health = 0;
     std::uint32_t maxHealth = 0;
     std::uint32_t dead = 0;     // the party's dead
@@ -33201,6 +33208,8 @@ inline WaterUnitNow WaterUnitNowOf(const Facts& f, const UnitFact& u)
     n.belowLead = u.z < f.leadZ - kDeepUnitYd;
     n.hitsParty = u.hitsParty;
     n.partyHits = u.partyHits;
+    n.partyHitters = u.partyHitters;
+    std::sort(n.partyHitters.begin(), n.partyHitters.end());
     n.health = u.health;
     n.maxHealth = u.maxHealth;
     n.dead = f.dead;
@@ -33228,6 +33237,10 @@ inline const char* WaterReleaseRevoked(const Run::WaterRelease& rec, const Water
         return "it hits a party member";
     if (now.partyHits && !rec.partyHits)
         return "the party started on it";
+    // A bot or pet in this read's list that was not in the last one (a new attacker, a returning one, one that joined after
+    // the release) is new combat, whatever the count of attackers.
+    if (!std::includes(rec.partyHitters.begin(), rec.partyHitters.end(), now.partyHitters.begin(), now.partyHitters.end()))
+        return "a new party bot or pet is on it";
     if (now.dead > rec.dead)
         return "a party member died";
     return nullptr;
@@ -33277,6 +33290,7 @@ inline void WaterReleaseTick(Run& r, const Facts& f)
             continue;
         }
         it->second.health = unit->health;
+        it->second.partyHitters = WaterUnitNowOf(f, *unit).partyHitters; // the last read's attackers: one that stopped and returns is new
         it->second.dead = std::min<std::uint32_t>(it->second.dead, f.dead);
         ++it;
     }
@@ -33292,6 +33306,10 @@ inline bool UnitLetGoOrReleased(const Run& r, const Facts& f, const UnitFact& u)
 // The read's every engaged unit is let go or water-released, at least one of them by a release.
 inline bool WaterReleasedFight(const Run& r, const Facts& f)
 {
+    // A water release only ever touches the trash fight ceiling: never a boss or event step, nor a boss or hold unit engaged
+    // (the same guard as UnattackableFightLetGo), whatever release a step before carried in.
+    if (!UnattackableLetGoStep(r) || EngagedPlanBossOrHold(r, f))
+        return false;
     if (!f.anyInCombat || !f.engagedRead || f.engagedUnits.empty())
         return false;
     bool released = false;
@@ -33359,6 +33377,8 @@ inline bool WaterReleaseBegin(Run& r, const Facts& f)
         rec.health = u->health;
         rec.maxHealth = u->maxHealth;
         rec.partyHits = u->partyHits;
+        rec.partyHitters = u->partyHitters;
+        std::sort(rec.partyHitters.begin(), rec.partyHitters.end());
         rec.dead = f.dead;
         rec.depthBelowLead = f.leadZ - u->z;
         r.waterReleased[u->guid] = rec;

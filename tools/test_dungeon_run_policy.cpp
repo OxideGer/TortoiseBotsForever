@@ -4032,6 +4032,37 @@ static void TestWaterReleaseDecisionTable()
     Facts noSurface = f;
     noSurface.pointLiquidSurfaceZ = nullptr;
     CHECK(!holds(noSurface, fish, rec));
+    // Codex r4 medium: who targets it, not only whether anybody does. A bot already on it at the release; another bot or pet (or a
+    // member that joined later) starting on it keeps the boolean and changes the list: new combat. An attacker that stopped
+    // and returns is new too (the list is the last tick's).
+    UnitFact oneOn = fish;
+    oneOn.partyHits = true;
+    oneOn.partyHitters = {11};
+    Run::WaterRelease recOne = WaterRecOf(oneOn);
+    recOne.partyHitters = {11};
+    CHECK(holds(f, oneOn, recOne));
+    UnitFact twoOn = oneOn;
+    twoOn.partyHitters = {22, 11}; // unsorted on purpose: the read is sorted by the decision
+    CHECK(!holds(f, twoOn, recOne));
+    UnitFact swapped = oneOn;
+    swapped.partyHitters = {22}; // same count, another attacker
+    CHECK(!holds(f, swapped, recOne));
+    UnitFact stopped = oneOn;
+    stopped.partyHits = false;
+    stopped.partyHitters.clear();
+    CHECK(holds(f, stopped, recOne));
+    DungeonPlan trackPlan;
+    trackPlan.steps = {Step(PlanStepKind::Move, 40), Step(PlanStepKind::Move, 80)};
+    Run tracked = WaterCeilingRun(&trackPlan);
+    tracked.waterReleased[fish.guid] = recOne;
+    Facts stoppedRead = f;
+    stoppedRead.engagedUnits = {stopped};
+    WaterReleaseTick(tracked, stoppedRead); // the attacker stops: the baseline follows the read
+    CHECK(tracked.waterReleased.count(fish.guid) == 1 && tracked.waterReleased.at(fish.guid).partyHitters.empty());
+    Facts oneOnRead = f;
+    oneOnRead.engagedUnits = {oneOn};
+    WaterReleaseTick(tracked, oneOnRead); // it returns: new combat
+    CHECK(tracked.waterReleased.empty() && tracked.waterRevoked.count(fish.guid) == 1);
     // The records follow the read tick by tick (WaterReleaseTick): hp is carried forward, the dead count down, and a
     // revoked, absent or combat-ended unit is dropped; an unread tick judges nothing.
     DungeonPlan plan;
@@ -4343,6 +4374,61 @@ static void TestWaterReleaseTicksAndCarries()
             Tick(run, f); // the add is gone
             CHECK(run.state == State::Running && run.fighting && !run.unattackableFight && run.waterReleased.empty());
         }
+    }
+    // Codex r4 medium, full ticks: a bot is on the fish at the release; a second one starts on it on the grace's last tick.
+    {
+        Facts withOne = f;
+        UnitFact one = fish;
+        one.partyHits = true;
+        one.partyHitters = {11};
+        withOne.engagedUnits = {one};
+        Run run = Start(&plan);
+        run.fighting = true;
+        run.fightMs = kFightCapMs + 5000;
+        run.fightHpMs = kFightProgressWindowMs + 1000;
+        for (std::uint32_t i = 1; i < graceTicks; ++i)
+            Tick(run, withOne);
+        CHECK(run.waterReleased.count(fish.guid) == 1);
+        UnitFact two = one;
+        two.partyHitters = {11, 22};
+        Facts withTwo = f;
+        withTwo.engagedUnits = {two};
+        Tick(run, withTwo);
+        CHECK(!run.unattackableFight && run.waterReleased.empty() && run.waterRevoked.count(fish.guid) == 1);
+    }
+    // Codex r4 high: a release made on a trash step never touches a boss or an event step it is carried into: the step's own fight
+    // ceiling, with its rules, runs as before.
+    {
+        DungeonPlan bossAfter;
+        PlanStep bossStep = Step(PlanStepKind::Boss, 80);
+        bossStep.entry = 4830;
+        bossAfter.steps = {Step(PlanStepKind::Move, 40), bossStep};
+        Run run = Start(&bossAfter);
+        run.fighting = true;
+        run.fightMs = kFightCapMs + 5000;
+        run.fightHpMs = kFightProgressWindowMs + 1000;
+        for (std::uint32_t i = 0; i < graceTicks; ++i)
+            Tick(run, f);
+        CHECK(run.unattackableFight && run.waterReleased.count(fish.guid) == 1);
+        NextStep(run, "step done");
+        CHECK(run.step == 1 && !WaterReleasedFight(run, f) && !UnattackableFightLetGo(run, f));
+        Tick(run, f);
+        CHECK(!run.unattackableFight);
+        // ... and the ceiling's own timeout is not bypassed on it: past the boss cap with no loss, it pauses.
+        Run past = run;
+        past.state = State::Running;
+        past.fighting = true;
+        past.fightMs = kBossFightCapMs + 5000;
+        past.fightHpMs = kFightProgressWindowMs + 1000;
+        Tick(past, f);
+        CHECK(past.state == State::Paused);
+        DungeonPlan eventAfter;
+        PlanStep holdStep = Step(PlanStepKind::Hold);
+        holdStep.radius = 30;
+        eventAfter.steps = {holdStep};
+        Run ev = Start(&eventAfter);
+        ev.waterReleased[fish.guid] = WaterRecOf(fish);
+        CHECK(InEvent(ev) && !WaterReleasedFight(ev, f) && !UnattackableFightLetGo(ev, f));
     }
     // The combat ending ends the release: a new combat with the same fish is a fight again (not counted before the
     // ceiling), and a unit that joins a released fight counts.
