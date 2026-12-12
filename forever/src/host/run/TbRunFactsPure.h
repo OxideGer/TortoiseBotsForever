@@ -1191,6 +1191,9 @@ inline void ReadLeadGround(Facts& f, float leadZ, LeadGround const& g)
     bool const onSurface = DungeonRun::LeadOnSurface(leadZ, g.onTransport, g.surfaceFound, g.surfaceZ);
     f.leadFloorZ = DungeonRun::LeadFloorZ(g.mapFloorZ, g.probeFound, g.probeZ);
     f.leadOffFloor = g.mmapLoaded && DungeonRun::LeadOffFloor(leadZ, g.mapFloorZ, g.probeFound, g.probeZ, g.inWater, onSurface);
+    // No navmesh, or no height at all (the floor fell back to the lead's own Z): leadOffFloor false is then "not judged", not "on its floor".
+    // Water and a transport are judged states (the lead bot is not hovering), so they stay valid readings.
+    f.leadFloorUnread = !g.mmapLoaded || (!g.surfaceFound && !g.probeFound && !g.inWater && !g.onTransport);
 }
 
 // ---- the lead and the guard reads ----

@@ -17,6 +17,7 @@
 #include "host/TbTactics.h"
 #include "host/cmd/TbCmdBinding.h"
 #include "host/run/TbRun.h"
+#include "ai/playerbot/DungeonPlanMgr.h"
 #include "host/run/TbRunBindingPure.h"
 #include "host/run/TbRunDirectJoin.h"
 #include "host/run/TbRunFacts.h"
@@ -269,7 +270,10 @@ bool WadeOrder(Party const& ctx)
 bool SwimOrder(Party const& ctx)
 {
     bool const liveStep = ctx.runRec && ctx.runRec->run.plan && ctx.runRec->run.step < ctx.runRec->run.plan->steps.size();
-    return DungeonRun::MoveMaySwim(ctx.fromRun, liveStep, sPlayerbotAIConfig.dungeonRunSwim);
+    // TBF #1032: the swim mode of the run's map (the knob, or a plan row flagged as deep water), so a flagged row never meets the dry rule.
+    // The same resolver as the facts and the breath watch (ai::DungeonRunSwimOn), so a plan reload cannot split them.
+    bool const swimOn = liveStep && ai::DungeonRunSwimOn(ctx.runRec->run.plan->map);
+    return DungeonRun::MoveMaySwim(ctx.fromRun, liveStep, swimOn);
 }
 
 // The floor snap and the path of one mover. Differences from Turtle (said in the notes): the snap reads no liquid (a water point is not kept in the
@@ -1055,8 +1059,22 @@ OrderAnswer DoRescue(Party const& ctx, ResolvedParty const& party, od::Parsed co
     // height the lead bot lands on (SkipLandingDry); with the swim mode on a landing may be in non-damaging liquid
     // (SkipLandingSwim). The order's coordinates are rounded to 0.1 yd and a wider search can find another floor, so the same
     // checks are made here on the coordinates the teleport goes to.
-    float const floor = p.skip ? GetHeightCompat(map, p.x, p.y, p.z, true, 4.0f) : GetHeightCompat(map, p.x, p.y, p.z);
+    // A rescue that is no approach skip (a plan point, or a party member's spot) lands on exactly the position the policy read for
+    // hostiles and liquid, (x, y, z) of the order: never a height re-derived here, which can be another floor of the same column
+    // (a platform, a lower level). Only the approach skip judges its own floor-adjusted landing, below.
+    float const floor = p.skip ? GetHeightCompat(map, p.x, p.y, p.z, true, 4.0f) : INVALID_HEIGHT;
     float const ground = floor > INVALID_HEIGHT ? floor : p.z;
+    if (!p.skip)
+    {
+        bool const swim = SwimOrder(ctx);
+        float const landingZ = p.z + 0.5f;
+        bool const wetPoint = liquid::PointRefusedOnMap(map, p.x, p.y, p.z);
+        bool const wetLanding = liquid::PointRefusedOnMap(map, p.x, p.y, landingZ);
+        bool const swimPoint = swim && liquid::SwimPointOnMap(map, p.x, p.y, p.z) != liquid::SwimWay::Refused;
+        bool const swimLanding = swim && liquid::SwimPointOnMap(map, p.x, p.y, landingZ) != liquid::SwimWay::Refused;
+        if (!DungeonRun::TeleportLandingLiquidOk(swim, wetPoint, wetLanding, swimPoint, swimLanding))
+            return Refuse("landing", "The rescue's landing is in liquid.");
+    }
     if (p.skip)
     {
         bool const onFloor = floor > INVALID_HEIGHT && floor >= p.z - DungeonRun::kSkipFloorBelowYd &&
