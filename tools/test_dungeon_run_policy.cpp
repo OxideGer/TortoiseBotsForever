@@ -43964,6 +43964,28 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         std::uint32_t waited = 0;
         CHECK(TickUntilOrder(r, in, 10 * kTickMs, waited) == "pullback 9" && r.state == State::Running);
     }
+    // 4b. #1248 (Codex r3): with the straggler pull ON, a no-walk row never sends the tank to the patroller's loop either: the lap
+    // that ran out pauses, and a resume gives another lap, never an interception off the stand.
+    {
+        DungeonPlan plan = noWalkPlan();
+        Run r = Start(&plan, 1);
+        Facts f = forever(true);
+        f.stragglerPull = true;
+        f.leadIsTank = true;
+        f.units.front().entry = 11368;
+        f.units.front().cycleMs = 60000;
+        f.units.front().loop = {ai::ApproachPoint{-12240.0f, -1490.0f, kPatrolPullFloorZ},
+            ai::ApproachPoint{-12220.0f, -1480.0f, kPatrolPullFloorZ}};
+        f.standPatrols = {f.units.front()};
+        bool pulled = true;
+        lap(r, f, 400, pulled);
+        CHECK(!pulled && r.stragglerGuid == 0 && r.stragglerPathWanted == 0);
+        CHECK(r.state == State::Paused && r.note.find("cannot be shot from the stand (it did not come within 29.0 yd of the stand") != std::string::npos);
+        CHECK(Resume(r));
+        CHECK(!r.standPullNoWalkAsked && r.standPullMs == 0);
+        lap(r, f, 400, pulled);
+        CHECK(!pulled && r.stragglerGuid == 0 && r.stragglerPathWanted == 0 && r.state == State::Paused);
+    }
     // 5. A NoWalk row, a unit that walks no patrol out of shot: one pause; a resume judges it again and pauses again.
     {
         DungeonPlan plan = noWalkPlan();

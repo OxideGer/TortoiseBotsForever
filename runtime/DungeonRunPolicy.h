@@ -24555,6 +24555,15 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
             " yd of the stand with no other patrol within " + Num(clearYd) + " yd in " + std::to_string(waitMs / 1000) + " s" +
             waitTail;
         std::string const advice = ": pull it, then .bot run resume (the step then pulls as a plain pull), or .bot run skip";
+        // #1248 (Codex r3): a kPlanFlagStandPullNoWalk row never leaves its stand, so no straggler interception goes out to the
+        // patroller's loop either: the lap that ran out pauses (the gate spent: a resume gives it another lap, StandPullResumeLap).
+        if (StandPullNoWalk(s))
+        {
+            MarkStandPullSpent(r);
+            Pause(r, StandPullCannotShootLine(what, "it did not come within " + Num(inShot) + " yd of the stand in " +
+                std::to_string(waitMs / 1000) + " s" + waitTail));
+            return nullptr;
+        }
         if (canPull)
         {
             r.stragglerPause = base;
@@ -38118,7 +38127,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.fightFought = false;
                 r.fightFullRead = f.engagedRead;
                 r.fightStartHealthPct = f.minHealthPct;
+                // The step's recorded deaths outlive the fight shape: StepFightUnreadHolds accounts a gone runner by its guid in
+                // `killed`, and a second fight on the same step must not erase that proof (#1248); ResetStep clears it with the step.
+                std::set<std::uint64_t> keptKilled = std::move(r.fightShape.killed);
                 r.fightShape = Run::FightShape();
+                r.fightShape.killed = std::move(keptKilled);
                 r.fightShapeReady = false;
                 r.fightAliveAtStart.clear();
                 if (f.stepFightRead)
