@@ -44,7 +44,7 @@
 #include <utility>
 
 using namespace ai;
-using TortoiseBots::MissingReagent;
+using namespace TortoiseBots::MissingReagent;
 
 namespace
 {
