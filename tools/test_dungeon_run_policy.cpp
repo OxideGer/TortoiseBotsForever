@@ -45611,10 +45611,10 @@ static void TestStandLeashIdleUnitCcAndChaseSlackAndStoppedPack()
     CHECK(!ai::StandLeashUnitIsIdle(false, true, false, false));   // in combat
     CHECK(!ai::StandLeashUnitIsIdle(false, false, true, false));   // sapped / polymorphed by us
     CHECK(!ai::StandLeashUnitIsIdle(false, false, false, true));   // evading
-    // Opus F2: the core chase's line is read with the slack: a pack 20 yd off the line with radius 10 holds it (10 + 12 > 20), a pack
-    // 30 yd off does not.
+    // Opus F2: the core chase's route is read with the slack: a pack 14 yd off it with radius 10 holds it (10 + 6 > 14), a pack 30 yd off
+    // does not.
     ai::StandPullWalkPoint const line[2] = { {0.0f, 0.0f, 0.0f}, {40.0f, 0.0f, 0.0f} };
-    ai::StandPullIdlePack const near20{20.0f, 20.0f, 10.0f + ai::kStandLeashChaseSlackYd, 0.0f};
+    ai::StandPullIdlePack const near20{20.0f, 14.0f, 10.0f + ai::kStandLeashChaseSlackYd, 0.0f};
     ai::StandPullIdlePack const far30{20.0f, 30.0f, 10.0f + ai::kStandLeashChaseSlackYd, 0.0f};
     CHECK(ai::StandPullSupportWalkPassesIdlePack(line, 2, near20));
     CHECK(!ai::StandPullSupportWalkPassesIdlePack(line, 2, far30));
@@ -45843,23 +45843,34 @@ static void TestStandLeashWindowEndsWhenThePackArrives()
     Facts fight = f;
     fight.anyInCombat = true;
     fight.engagedRead = true;
-    // 15 s of fight with the pack still walking in (1.5 yd/s from 40 yd, 17.5 yd out at the end: the sludges' walk in): still the window.
-    for (std::uint32_t ms = 0; ms < 15000; ms += kTickMs)
+    fight.leadX = sx; fight.leadY = sy; fight.leadZ = sz; // the lead bot holds the stand: this test is not about the roam grace
+    // 8 s of fight with the pack still walking in (1.5 yd/s from 40 yd, 28 yd out at the end: the sludges' walk in): still the window (the
+    // whole test stays under the tank's 20 s give-up, which would release the members).
+    for (std::uint32_t ms = 0; ms < 8000; ms += kTickMs)
     {
         fight.engagedUnits = {unitAt(40.0f - 1.5f * static_cast<float>(ms) / 1000.0f)};
         StandLeashTick(r, fight, kTickMs);
     }
     CHECK(StandLeashFor(r).on && !StandLeashFor(r).packArrived);
     CHECK(ai::StandLeashPhaseOf(StandLeashFor(r), true) == ai::StandLeashPhase::Window);
-    // dmn-r11 (Opus F3): the same pack stopped at 17.5 yd (casters at their range): the window ends after kStandPullStoppedMs.
-    fight.engagedUnits = {unitAt(17.5f)};
+    // dmn-r11 (Codex r12 medium): a caster stopped at 17.5 yd beside a melee unit still walking in: the window stays open ...
+    r.standLeashProgress.clear();
+    UnitFact caster = unitAt(17.5f);
+    caster.guid = 0x501;
+    for (std::uint32_t ms = 0; ms < 4000; ms += kTickMs)
+    {
+        fight.engagedUnits = {caster, unitAt(40.0f - 1.5f * static_cast<float>(ms) / 1000.0f)};
+        StandLeashTick(r, fight, kTickMs);
+    }
+    CHECK(!StandLeashFor(r).packArrived);
+    // ... and once the melee unit stops too (casters at their range, terrain), the window ends after kStandPullStoppedMs.
+    fight.engagedUnits = {caster, unitAt(34.0f)};
     for (std::uint32_t ms = 0; ms < ai::kStandPullStoppedMs + 3 * kTickMs && !StandLeashFor(r).packArrived; ms += kTickMs)
         StandLeashTick(r, fight, kTickMs);
     CHECK(StandLeashFor(r).packArrived);
     CHECK(ai::StandLeashPhaseOf(StandLeashFor(r), true) == ai::StandLeashPhase::Fight);
     r.standLeashArrived = false; // the rest of this test reads the latch from the chase edge
-    r.standLeashBestYd = -1.0f;
-    r.standLeashStoppedMs = 0;
+    r.standLeashProgress.clear();
     fight.engagedUnits = {unitAt(60.0f)};
     StandLeashTick(r, fight, kTickMs);
     // The first unit within the chase edge: the pack is at the stand.

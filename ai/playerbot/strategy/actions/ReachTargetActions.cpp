@@ -388,9 +388,10 @@ static float StandPullIdlePackRadius(PlayerbotAI* ai, Player* bot, ObjectGuid co
     Creature* const creature = unit->ToCreature();
     if (!creature)
         return 0.0f;
-    // dmn-r11 (Opus F1): idle is no victim, not in combat, not crowd-controlled by us (the pull's sheep / sap beside the stand), not evading.
-    if (!ai::StandLeashUnitIsIdle(unit->GetVictim() != nullptr, unit->IsInCombat(),
-            ai::FindNonCcTargetStrategy::IsCrowdControlled(ai, unit), creature->IsInEvadeMode()))
+    // dmn-r11 (Opus F1): idle is no victim, not in combat, not crowd-controlled by us (the pull's sheep / sap beside the stand), not
+    // evading. The cheap reads come first; the aura lookups of the crowd-control read only for a unit that passed them.
+    if (!ai::StandLeashUnitIsIdle(unit->GetVictim() != nullptr, unit->IsInCombat(), false, creature->IsInEvadeMode()) ||
+        !ai::StandLeashUnitIsIdle(false, false, ai::FindNonCcTargetStrategy::IsCrowdControlled(ai, unit), false))
         return 0.0f;
     float const radius = creature->GetAttackDistance(bot);
     return radius > 0.0f ? radius : 0.0f;
@@ -490,18 +491,29 @@ bool ai::StandLeashHoldsMember(PlayerbotAI* ai, Player* bot)
 
 bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot, WorldObject* target)
 {
-    // The core chase / follow cannot state its route: it is held when an idle pack stands near the straight line from the member to its
-    // target (the aggro radius widened by kStandLeashChaseSlackYd for the navmesh's bends), not for an idle unit anywhere in the read.
-    // A target that is not known asks the whole read (an idle unit in it, no route stated).
+    // The core chase / follow cannot state its route: it is held when an idle pack's aggro radius (widened by kStandLeashChaseSlackYd)
+    // meets the navmesh path from the member to its target (the straight line where the mesh gives none; Codex r12: a switchback leaves the
+    // straight corridor), not for an idle unit anywhere in the read. A target that is not known asks the whole read (an idle unit in it,
+    // no route stated).
     if (!target)
         return StandLeashRouteUnstated(ai, bot, StandLeashSource::HostileReach);
     StandPullLeash leash;
     StandLeashMoveFacts f;
     if (!StandLeashFacts(ai, bot, StandLeashSource::HostileReach, leash, f))
         return false;
-    std::vector<WorldPosition> route;
-    route.emplace_back(bot);
-    route.emplace_back(target);
+    bool crosses = false;
+    StandLeashScanIdlePacks(ai, bot, nullptr, f.idlePackInRead, crosses); // one cheap read: no idle unit, no path to compute
+    if (!f.idlePackInRead)
+        return false;
+    WorldPosition const from(bot);
+    WorldPosition const to(target);
+    std::vector<WorldPosition> route = from.GetPathTo(to, bot);
+    if (route.size() < 2)
+    {
+        route.clear();
+        route.push_back(from);
+        route.push_back(to);
+    }
     StandLeashScanIdlePacks(ai, bot, &route, f.idlePackInRead, f.routeCrossesIdlePack, kStandLeashChaseSlackYd);
     f.routeStated = true;
     return StandLeashRouteHeld(leash, f);
@@ -640,13 +652,28 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
     // chase or follow generator (whoever started it) ends here, on every engine tick; only that generator ends.
     MotionMaster& chaseMm = *bot->GetMotionMaster();
     auto const generator = chaseMm.GetCurrentMovementGeneratorType();
-    if (generator == CHASE_MOTION_TYPE || generator == FOLLOW_MOTION_TYPE)
+    if ((generator == CHASE_MOTION_TYPE || generator == FOLLOW_MOTION_TYPE) && bot->GetMap() && bot->GetMap()->IsDungeon() &&
+        StandLeashHoldsMember(ai, bot)) // a stand pull is a dungeon's: the one run-table read comes only for a chasing or following bot
     {
         Unit* const generated = sServerFacade.GetChaseTarget(bot);
-        bool held = StandLeashCoreChaseHeld(ai, bot, generated);
-        if (!held && generator == FOLLOW_MOTION_TYPE && generated && generated->IsInWorld() && generated->GetMapId() == bot->GetMapId())
+        bool held = false;
+        if (generator == FOLLOW_MOTION_TYPE && generated && generated->IsInWorld() && generated->GetMapId() == bot->GetMapId())
             held = StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow, generated->GetPositionX(), generated->GetPositionY(),
                 generated->GetPositionZ()).move != StandLeashMove::Allow;
+        if (!held)
+        {
+            // The route read walks the navmesh: once per kStandLeashChaseReadMs per member, not every tick.
+            static thread_local std::unordered_map<uint64, uint32> chaseReadMs;
+            uint32 const nowMs = WorldTimer::getMSTime();
+            uint32& last = chaseReadMs[TortoiseBots::guid::Key(bot->GetGUID())];
+            if (nowMs - last >= kStandLeashChaseReadMs)
+            {
+                last = nowMs;
+                held = StandLeashCoreChaseHeld(ai, bot, generated);
+            }
+            if (chaseReadMs.size() > 4096)
+                chaseReadMs.clear();
+        }
         if (held)
         {
             chaseMm.Clear();

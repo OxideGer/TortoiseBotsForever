@@ -3320,6 +3320,17 @@ bool MovementAction::Follow(Unit* target, float distance, float angle)
 
     // dmn-r11 (Codex r11 high 1, Opus F4): the native follow plans its own route like the core chase: under the stand pull's leash, with an
     // idle pack near its line to the target, no native follow starts or goes on: the guarded walk to the follow slot takes its place.
+    // The follow's own edge rule sits here, not only in FollowAction::Execute: every caller of Follow() (the flee to the master among them)
+    // meets it, so the supervision does not end a follow its caller starts again every tick.
+    if (target->IsInWorld() && target->GetMapId() == bot->GetMapId())
+    {
+        StandLeashMoveVerdict const followVerdict = ai::StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow,
+            target->GetPositionX(), target->GetPositionY(), target->GetPositionZ());
+        if (followVerdict.move == StandLeashMove::Hold)
+            return false;
+        if (followVerdict.move == StandLeashMove::ToEdge)
+            return MoveTo(bot->GetMapId(), followVerdict.x, followVerdict.y, followVerdict.z);
+    }
     if (ai::StandLeashCoreChaseHeld(ai, bot, target))
         return StandLeashGuardedChase(target, distance, StandLeashSource::Follow);
 
@@ -4035,20 +4046,26 @@ bool MovementAction::StandLeashGuardedChase(WorldObject* obj, float distance, St
         mm.Clear(MOTION_SLOT_DEFAULT);
         mm.MoveIdle(); // only the generator ends; the guarded walk below starts its own spline
     }
-    float const radii = BoundingRadius(obj) + BoundingRadius(bot);
-    float const reach = (distance > 0.0f ? distance : sPlayerbotAIConfig.meleeDistance) + radii;
-    if (bot->GetDistance(obj) <= reach)
+    // dmn-r11 (Opus N1): the core's GetDistance already subtracts both combat reaches (it is an edge distance): no radius is added again.
+    // A melee chase is in reach when the core says so (IsWithinMeleeRange); a ranged one at its distance, in 3D.
+    Unit* const chasedUnit = dynamic_cast<Unit*>(obj);
+    bool const inReach = distance > 0.0f ? bot->GetDistance(obj) <= distance
+                                         : (chasedUnit ? bot->IsWithinMeleeRange(chasedUnit) : bot->GetDistance(obj) <= sPlayerbotAIConfig.meleeDistance);
+    if (inReach)
     {
         leashChaseGoalOn = false;
         return true; // in reach (3D): nothing to walk, and nothing to start
     }
-    float const dist2d = sServerFacade.GetDistance2d(bot, obj);
-    float const standoff = reach * 0.8f;
+    // The goal stands `standoff` from the target's centre toward the bot (the direction from the centres, not from the edge distance).
+    float const centreDx = bot->GetPositionX() - obj->GetPositionX();
+    float const centreDy = bot->GetPositionY() - obj->GetPositionY();
+    float const centre2d = std::sqrt(centreDx * centreDx + centreDy * centreDy);
+    float const standoff = (distance > 0.0f ? distance : sPlayerbotAIConfig.meleeDistance) * 0.8f + BoundingRadius(obj) + BoundingRadius(bot);
     float goalX = obj->GetPositionX(), goalY = obj->GetPositionY();
-    if (dist2d > 0.5f)
+    if (centre2d > 0.5f)
     {
-        goalX += (bot->GetPositionX() - obj->GetPositionX()) / dist2d * standoff;
-        goalY += (bot->GetPositionY() - obj->GetPositionY()) / dist2d * standoff;
+        goalX += centreDx / centre2d * standoff;
+        goalY += centreDy / centre2d * standoff;
     }
     float const goalZ = obj->GetPositionZ();
     if (leashChaseGoalOn && !bot->IsStopped())

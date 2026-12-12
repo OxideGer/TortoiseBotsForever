@@ -696,17 +696,39 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
     def test_idle_pack_excludes_crowd_controlled_and_engaged_units(self):
         # Opus F1
         fn = body(REACH, "static float StandPullIdlePackRadius(")
-        self.assertIn("ai::StandLeashUnitIsIdle(unit->GetVictim() != nullptr, unit->IsInCombat(),", fn)
-        self.assertIn("FindNonCcTargetStrategy::IsCrowdControlled(ai, unit), creature->IsInEvadeMode()", fn)
+        self.assertIn("ai::StandLeashUnitIsIdle(unit->GetVictim() != nullptr, unit->IsInCombat(), false, creature->IsInEvadeMode())", fn)
+        self.assertIn("FindNonCcTargetStrategy::IsCrowdControlled(ai, unit)", fn)
+        # N3: the cheap reads come before the aura lookups
+        self.assertLess(fn.index("unit->IsInCombat()"), fn.index("FindNonCcTargetStrategy::IsCrowdControlled"))
 
     def test_pack_that_stops_short_ends_the_window(self):
-        # Opus F3
+        # Opus F3, Codex r12 medium: every engaged unit is tracked on its own; the window ends only when ALL of them are stopped.
         fn = body(RUN_POLICY, "inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)")
-        stop = fn.index("ai::StandLeashPackStoppedTick(nearestEngaged, r.standLeashBestYd, r.standLeashStoppedMs, dt)")
+        self.assertIn("if (!ai::StandLeashPackStoppedTick(d, p.bestYd, p.stoppedMs, dt))\n                allStopped = false;", fn)
+        stop = fn.index("if (haveEngaged && allStopped && !r.standLeashArrived)")
         self.assertGreater(stop, fn.index("if (nearest <= ai::kStandPullChaseYd)"))
         self.assertLess(stop, fn.index("if (r.standLeashReleased)"))
-        self.assertIn("r.standLeashArrived = true;", fn[stop:stop + 300])
+        self.assertIn("r.standLeashArrived = true;", fn[stop:stop + 200])
         self.assertNotIn("return;", fn[stop:fn.index("if (r.standLeashReleased)")])   # the tank give-up clock below still runs
+
+    def test_guarded_chase_reach_is_not_counted_twice(self):
+        # Opus N1: GetDistance is an edge distance already.
+        fn = body(self.MOVE, "bool MovementAction::StandLeashGuardedChase(", "\n}\n")
+        self.assertIn("bot->IsWithinMeleeRange(chasedUnit)", fn)
+        self.assertNotIn("reach = ", fn)
+        self.assertNotIn("<= reach", fn)
+
+    def test_follow_edge_rule_is_inside_follow_and_chase_read_is_throttled(self):
+        # Opus N2, N3
+        follow = body(self.MOVE, "bool MovementAction::Follow(Unit* target, float distance, float angle)", "\n}\n")
+        edge = follow.index("StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow,")
+        self.assertLess(edge, follow.index("StandLeashCoreChaseHeld(ai, bot, target)"))
+        sup = body(REACH, "void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)")
+        self.assertIn("StandLeashHoldsMember(ai, bot)) // a stand pull is a dungeon's", sup)
+        self.assertIn("nowMs - last >= kStandLeashChaseReadMs", sup)
+        held = body(REACH, "bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot, WorldObject* target)", "\n}\n")
+        self.assertIn("from.GetPathTo(to, bot)", held)                       # Codex r12 high: the navmesh route, not the straight line
+        self.assertLess(held.index("if (!f.idlePackInRead)"), held.index("GetPathTo"))   # no path computed without an idle unit
 
 
 if __name__ == "__main__":

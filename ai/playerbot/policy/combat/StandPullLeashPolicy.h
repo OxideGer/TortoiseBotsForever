@@ -198,17 +198,20 @@ namespace ai
         return !hasVictim && !inCombat && !crowdControlled && !evading;
     }
 
-    // dmn-r11 (Opus F2): the core chase or follow plans its own route (the navmesh may bend it round a wall), so the gate reads the straight
-    // line from the member to its target with every idle pack's aggro radius widened by this slack: only a pack near that line holds the
-    // core chase; one elsewhere in the 60 yd read does not.
-    constexpr float kStandLeashChaseSlackYd = 12.0f;
+    // dmn-r11 (Opus F2, Codex r12 high): the core chase or follow plans its own route, which the gate cannot read from the generator: it reads
+    // the navmesh path from the member to its target (the straight line where none exists) with every idle pack's aggro radius widened by
+    // this slack: only a pack near that route holds the core chase; one elsewhere in the 60 yd read does not.
+    constexpr float kStandLeashChaseSlackYd = 6.0f;
+    constexpr std::uint32_t kStandLeashChaseReadMs = 250; // the supervision reads a running chase's route (a navmesh walk) this often per member
 
     // dmn-r11 (Codex r11 high 2): a launched guarded route is read again against the live idle packs this often, spline id or not (a
     // patrol walks into a later segment after the launch).
     constexpr std::uint32_t kStandLeashRouteRecheckMs = 500;
 
     // dmn-r11 (Opus F3): the pack that stops short of the stand (casters at their range, terrain) is at the stand for the window's sake:
-    // its nearest engaged unit made no progress of kStandPullApproachYd for kStandPullStoppedMs. `bestYd` < 0: no read yet. True: stopped.
+    // EVERY engaged unit made no progress of kStandPullApproachYd for kStandPullStoppedMs (Codex r12: one stationary caster does not end the
+    // window while a melee unit still walks in; the caller ticks each unit and ends the window when all are stopped). `bestYd` < 0: no read
+    // yet. True: this unit stopped.
     constexpr std::uint32_t kStandPullStoppedMs = 2000;
     constexpr float kStandPullApproachYd = 1.0f;
     inline bool StandLeashPackStoppedTick(float nearestYd, float& bestYd, std::uint32_t& stoppedMs, std::uint32_t dt)
