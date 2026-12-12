@@ -837,7 +837,7 @@ constexpr std::uint32_t kEventPartnerWaitMs = 60000;
 // Stone Steward 4860 walks a lane whose north end only is in the step's 10 yd
 // radius, so the step said "pack cleared" in 0 s in r8, r9 and r10, and where
 // the patrol was decided whether it came alone or into the Keeper's fight.
-constexpr std::uint32_t kPatrolWaitMs = 60000;    // ... waited for this long at most (a shorter timeout_s of the step caps it)
+constexpr std::uint32_t kPatrolWaitMs = 60000;    // ... waited for this long at most (a shorter timeout_s of the step, or kPatrolLapMaxWaitMs, caps it)
 static_assert(RunTuning{}.patrolWaitMs == kPatrolWaitMs, "TortoiseBots.Run.PatrolWaitSec default is kPatrolWaitMs");
 constexpr float kPatrolSeeYd = 30.0f;             // the glue reads patrollers of the step's entries this far outside its radius
 // A pull row also holds on an exact-matched spawn of its unit rows that its fight never engaged (a pack standing behind
@@ -24795,7 +24795,8 @@ inline bool WaitForPatroller(Run& r, const Facts& f, const PlanStep& s, std::uin
     }
     if (!p)
         return false;
-    std::uint32_t const capMs = s.timeoutS && s.timeoutS * 1000u < Tuning().patrolWaitMs ? s.timeoutS * 1000u : Tuning().patrolWaitMs;
+    std::uint32_t const capMs = std::min(s.timeoutS && s.timeoutS * 1000u < Tuning().patrolWaitMs ? s.timeoutS * 1000u
+        : Tuning().patrolWaitMs, Tuning().patrolLapMaxWaitMs);
     std::string const what = std::to_string(p->entry) + " " + GuidArg(p->guid);
     if (r.patrolWaitMs >= capMs)
     {

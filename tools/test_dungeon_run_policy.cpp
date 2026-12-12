@@ -70326,6 +70326,71 @@ static void TestRunTuningPatrolWait()
     WaitOut(0, 60); // the next run reads the restored default
 }
 
+// The hard ceiling bounds the ordinary patrol wait too: 60 s of ceiling ends a 600 s wait, it never raises a shorter
+// wait or a shorter row timeout, and a reload that lowers the ceiling ends a wait already running.
+static void TestRunTuningPatrolWaitCeiling()
+{
+    {
+        TuningGuard guard;
+        RunTuning tuned = Tuning();
+        tuned.patrolWaitMs = 600000;
+        tuned.patrolLapMaxWaitMs = 60000;
+        SetTuning(tuned);
+        WaitOut(0, 60);
+    }
+    {
+        TuningGuard guard;
+        RunTuning tuned = Tuning();
+        tuned.patrolWaitMs = 30000;
+        tuned.patrolLapMaxWaitMs = 1800000;
+        SetTuning(tuned);
+        WaitOut(0, 30);
+        WaitOut(20, 20); // the shorter row timeout still wins
+    }
+    {
+        TuningGuard guard;
+        DungeonPlan plan = StewardPlan(0);
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.patrollers = {Patroller(0x6b51, 4860, 34.0f, 22.0f)};
+        for (std::uint32_t i = 0; i < 30; ++i)
+        {
+            Tick(r, f);
+            CHECK(r.step == 0);
+        }
+        RunTuning tuned = Tuning();
+        tuned.patrolWaitMs = 600000;
+        tuned.patrolLapMaxWaitMs = 30000;
+        SetTuning(tuned);
+        Tick(r, f);
+        CHECK(r.step == 1 && r.state == State::Running);
+        CHECK(r.note == "pack cleared; the patroller 4860 0x0000000000006b51 did not come within 30 s");
+    }
+    CHECK(IsDefault(Tuning()));
+}
+
+// The rest lines' text: six integers, read signed so a negative clamps to 1 and never wraps to 100.
+static void TestRunTuningRestLinesText()
+{
+    ParsedRestLines parsed = ParseRestLines("80 50 35 90 80 60");
+    CHECK(parsed.ok && !parsed.clamped && parsed.lines == RestLines{});
+    parsed = ParseRestLines("-1 50 35 90 80 60");
+    CHECK(parsed.ok && parsed.clamped);
+    CHECK(parsed.lines.startHealth == 1); // never 100
+    CHECK(parsed.lines.endHealth == 90);
+    parsed = ParseRestLines("0 50 35 150 80 60");
+    CHECK(parsed.ok && parsed.clamped);
+    CHECK(parsed.lines.startHealth == 1 && parsed.lines.endHealth == 100);
+    parsed = ParseRestLines("90 50 35 40 80 60"); // an end under its start is raised to it
+    CHECK(parsed.ok && parsed.clamped && parsed.lines.endHealth == 90);
+    for (char const* text : {"80 50 35 90 80", "80 50 35 90 80 60 70", "80 50 35 90 80 60 junk", "80 50 35 90 80 6.5",
+             "80 50 35 90 80 x"})
+    {
+        parsed = ParseRestLines(text);
+        CHECK(!parsed.ok); // not exactly six numbers: the fallback is kept
+    }
+}
+
 // The water depth: a unit 6 yd under the surface is deep at the shipped 5 yd, not at 8 yd. The lead bot stands at
 // the surface, so the unit is under it too (a unit above the lead is never deep).
 static void TestRunTuningDeepUnit()
@@ -70353,6 +70418,8 @@ int main()
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
     TestRunTuningPatrolWait();
+    TestRunTuningPatrolWaitCeiling();
+    TestRunTuningRestLinesText();
     TestRunTuningDeepUnit();
     TestPullManaGateHoldsThePull();
     TestRestLetGoClearsThePullManaHold();

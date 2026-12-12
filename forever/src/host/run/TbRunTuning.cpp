@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <cstdint>
-#include <sstream>
 #include <string>
 
 namespace TortoiseBots
@@ -20,6 +19,7 @@ namespace run
 namespace tuning
 {
 
+using DungeonRun::ParsedRestLines;
 using DungeonRun::RestLines;
 using DungeonRun::RunTuning;
 using DungeonRun::SetTuning;
@@ -47,18 +47,14 @@ std::string RestLinesText(RestLines const& lines)
         std::to_string(lines.endHealerMana) + " " + std::to_string(lines.endMana);
 }
 
-// The six lines ("start health, start healer mana, start mana, end health, end healer mana, end mana"), each percent
-// clamped to 1-100 and an end line raised to its start line (an end under its start never rests). A text that is not
-// six numbers keeps the fallback and is named in the log line.
+// The six lines ("start health, start healer mana, start mana, end health, end healer mana, end mana"), parsed and
+// clamped by the run's own ParseRestLines: a text that is not exactly six numbers keeps the fallback and is named in
+// the log line.
 void ReadRestLines(char const* key, RestLines const& fallback, RestLines& out, std::string& clamped)
 {
     std::string const text = sConfigMgr->GetStringDefault(key, RestLinesText(fallback));
-    std::uint32_t raw[6] = {};
-    std::istringstream in(text);
-    std::size_t got = 0;
-    while (got < 6 && (in >> raw[got]))
-        ++got;
-    if (got != 6)
+    ParsedRestLines const parsed = DungeonRun::ParseRestLines(text);
+    if (!parsed.ok)
     {
         if (!clamped.empty())
             clamped += ", ";
@@ -66,23 +62,13 @@ void ReadRestLines(char const* key, RestLines const& fallback, RestLines& out, s
         out = fallback;
         return;
     }
-    std::uint32_t pct[6] = {};
-    for (std::size_t i = 0; i < 6; ++i)
-        pct[i] = std::clamp<std::uint32_t>(raw[i], 1u, 100u);
-    RestLines lines{pct[0], pct[1], pct[2], pct[3], pct[4], pct[5]};
-    lines.endHealth = std::max(lines.endHealth, lines.startHealth);
-    lines.endHealerMana = std::max(lines.endHealerMana, lines.startHealerMana);
-    lines.endMana = std::max(lines.endMana, lines.startMana);
-    bool const changed = pct[0] != raw[0] || pct[1] != raw[1] || pct[2] != raw[2] || pct[3] != raw[3] ||
-        pct[4] != raw[4] || pct[5] != raw[5] || lines.endHealth != pct[3] ||
-        lines.endHealerMana != pct[4] || lines.endMana != pct[5];
-    if (changed)
+    if (parsed.clamped)
     {
         if (!clamped.empty())
             clamped += ", ";
         clamped += std::string(key) + "=\"" + text + "\" (each 1-100, an end at least its start)";
     }
-    out = lines;
+    out = parsed.lines;
 }
 
 // A key in seconds, kept in milliseconds like the run's own clocks.

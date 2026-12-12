@@ -9,7 +9,10 @@
 // static_assert beside each constant fails the build when the two drift. The constants stay the documentation of the
 // value the run ships with; only their uses read this struct.
 
+#include <algorithm>
 #include <cstdint>
+#include <sstream>
+#include <string>
 
 namespace TortoiseBots
 {
@@ -33,6 +36,45 @@ constexpr bool operator==(RestLines const& a, RestLines const& b)
 constexpr bool operator!=(RestLines const& a, RestLines const& b)
 {
     return !(a == b);
+}
+
+// A `RestLines` or `LightRestLines` config text: exactly six integers and nothing else (`TortoiseBots.Run.RestLines`).
+// ok is false for any other text (too few, a word, a fraction, a seventh number): the caller keeps the fallback. Each
+// value is read signed, so a negative is clamped to 1 and never wraps to 100; clamped is true when a value was out of
+// 1-100 or an end line was raised to its start line.
+struct ParsedRestLines
+{
+    bool ok = false;
+    bool clamped = false;
+    RestLines lines{};
+};
+
+inline ParsedRestLines ParseRestLines(std::string const& text)
+{
+    ParsedRestLines parsed;
+    std::int64_t raw[6] = {};
+    std::istringstream in(text);
+    std::size_t got = 0;
+    while (got < 6 && (in >> raw[got]))
+        ++got;
+    std::string extra;
+    if (got != 6 || (in.clear(), in >> extra))
+        return parsed;
+    std::int64_t pct[6] = {};
+    for (std::size_t i = 0; i < 6; ++i)
+        pct[i] = std::clamp<std::int64_t>(raw[i], 1, 100);
+    RestLines lines{static_cast<std::uint32_t>(pct[0]), static_cast<std::uint32_t>(pct[1]),
+        static_cast<std::uint32_t>(pct[2]), static_cast<std::uint32_t>(pct[3]), static_cast<std::uint32_t>(pct[4]),
+        static_cast<std::uint32_t>(pct[5])};
+    lines.endHealth = std::max(lines.endHealth, lines.startHealth);
+    lines.endHealerMana = std::max(lines.endHealerMana, lines.startHealerMana);
+    lines.endMana = std::max(lines.endMana, lines.startMana);
+    parsed.ok = true;
+    parsed.clamped = pct[0] != raw[0] || pct[1] != raw[1] || pct[2] != raw[2] || pct[3] != raw[3] ||
+        pct[4] != raw[4] || pct[5] != raw[5] || lines.endHealth != static_cast<std::uint32_t>(pct[3]) ||
+        lines.endHealerMana != static_cast<std::uint32_t>(pct[4]) || lines.endMana != static_cast<std::uint32_t>(pct[5]);
+    parsed.lines = lines;
+    return parsed;
 }
 
 struct RunTuning
