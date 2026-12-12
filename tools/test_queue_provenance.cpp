@@ -89,14 +89,12 @@ int main()
 
         // Queue::Push merge: entry B queued by trigger T, the continuer merges in.
         Origin entry = Origin::Trigger;
-        bool seen = false;           // not refreshed by a continuer on its own
-        if (ChainTakesEntry(entry, Origin::Continuer)) { entry = Origin::Continuer; seen = true; }
+        if (ChainTakesEntry(entry, Origin::Continuer)) entry = Origin::Continuer;
         CHECK(entry == Origin::Continuer);
         // Next tick: T inactive, entry carried from an earlier tick.
         CHECK(BasketSurvivesRevalidation(entry, false, false));
         // Before the fix the entry kept its trigger origin and was dropped.
         CHECK(!BasketSurvivesRevalidation(Origin::Trigger, false, false));
-        (void)seen;
 
         // A default entry is taken over too; chain and order entries are left alone.
         CHECK(ChainTakesEntry(Origin::Default, Origin::Again));

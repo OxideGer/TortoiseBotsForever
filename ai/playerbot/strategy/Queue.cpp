@@ -81,9 +81,13 @@ void Queue::Push(ActionBasket *action)
             // takes the entry over whatever the relevance: a lower-relevance continuer that lost above would leave
             // the entry on its trigger origin, and the next tick's revalidation drops it once that trigger is quiet
             // (stand pull: "pull start" clears its own condition, the chained "pull action" was dropped unrun). The
-            // action a chain asked for stays until its normal expiry.
+            // action a chain asked for stays until its normal expiry. The entry also takes the chain's relevance and
+            // event: it is the chain's request now, so it must not keep the quiet trigger's higher rank and run ahead
+            // of the work that ended it (a pull-end cleanup queued at that rank would lose a tie to the older entry).
             else if (ChainTakesEntry(basket->getOrigin(), action->getOrigin()))
             {
+                basket->setRelevance(action->getRelevance());
+                basket->setEvent(action->getEvent());
                 basket->setOrigin(action->getOrigin(), action->getSource());
                 basket->setLastSeenTick(action->getCreatedTick());
             }
