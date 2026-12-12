@@ -14519,6 +14519,9 @@ static void TestRezHoldStaysThroughTheStandRowReturn()
         full.rezBodyHeld = {"Ann"};
         Facts f = Party(0.0f);
         f.walkBackRescue = true;
+        f.dead = 1;
+        f.alive = 4;
+        f.deadNames = {"Ann"};
         f.members = {Mem("Ann", 3.0f), Mem("Bo", 4.0f), Mem("Di", 5.0f)};
         f.maxMemberYd = 5.0f;
         LeaveBodiesByALivePack(f, {"Ann"});
