@@ -70326,11 +70326,12 @@ static void TestRunTuningPatrolWait()
     WaitOut(0, 60); // the next run reads the restored default
 }
 
-// The water depth: a unit 6 yd under the surface is deep at the shipped 5 yd, not at 8 yd.
+// The water depth: a unit 6 yd under the surface is deep at the shipped 5 yd, not at 8 yd. The lead bot stands at
+// the surface, so the unit is under it too (a unit above the lead is never deep).
 static void TestRunTuningDeepUnit()
 {
     Facts f = Party(0);
-    f.leadZ = -20.0f;
+    f.leadZ = 0.0f;
     f.pointLiquidSurfaceZ = [](float, float, float) { return 0.0f; };
     UnitFact u = Unit(0x7001, 4851, 10.0f);
     u.z = -6.0f;
