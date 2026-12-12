@@ -14099,6 +14099,7 @@ static void TestWipeReturnSaysWhyItRefused()
     f.units = {Unit(7, 2529, 5)};
     f.engagedUnits = {Unit(7, 2529, 5)};
     r.wipeFightAfterUp = true;
+    r.wipeDeadSeen = true;
     bool waits = false;
     CHECK(!WipeReturnRescue(r, f, &waits));
     CHECK(waits);
@@ -15689,6 +15690,55 @@ static void TestStandArrivalPrecedesTheRecoveryRest_1248()
             at.minHealthPct = 30;
             CHECK(Tick(r, at) == "rest");
         }
+    }
+}
+
+// #1248 (Codex r9, named row): a return that armed on a death-free resume beside the pack has no revival behind it, so a
+// patrol that engages afterwards is the run's own fight, never an entrance fight whose members may be teleported out one
+// at a time. With a death seen (the revived party walking into the graveyard's pack) it still is the entrance fight.
+static void TestDeathFreeResumeFightIsNeverAnEntranceFight_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Rest, 60.0f), PullStep(90.0f, {1})};
+    for (bool dead : {false, true})
+    {
+        Run r = Start(&plan, 2);
+        r.startStep = 0;
+        r.checkpoint = 0;
+        r.routeKnown = true;
+        r.wipeReturnDue = true;
+        r.wipeFightAfterUp = true;
+        r.wipeDeadSeen = dead;
+        Facts f = StandRow1104Up(60.0f);
+        f.anyInCombat = true;
+        f.leadInCombat = true;
+        f.engagedRead = true;
+        f.engagedUnits = {Unit(9, 3863, 5)}; // no unit of the step's own read
+        CHECK(WipeGraveyardFight(r, f) == dead);
+    }
+}
+
+// #1248 (Codex r9, named row): a return to a coordinate-bearing REST stand lands only inside the stand-arrival radius
+// (kHoldReturnYd), not the wider landed radius: 9 yd off the stand is not at it, so the return still sends the party.
+static void TestReturnLandsOnlyInsideTheStandRadius_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0.0f), Step(PlanStepKind::Move, 20.0f), Step(PlanStepKind::Rest, 60.0f),
+        PullStep(100.0f, {1})};
+    plan.steps[3].radius = 5.0f;
+    for (float yd : {9.0f, 5.0f})
+    {
+        Run r = Start(&plan, 3);
+        r.startStep = 0;
+        r.checkpoint = 1;
+        r.routeKnown = true;
+        r.wipeReturnDue = true;
+        Facts f = StandRow1104Up(60.0f - yd);
+        f.seen = false;
+        RescueReadClear(f, r);
+        WipeReturnCheck const c = WipeReturnWhy(r, f);
+        CHECK(c.target == 2);
+        CHECK(c.landed == (yd < kHoldReturnYd));
     }
 }
 
@@ -67893,6 +67943,8 @@ int main()
     TestStandReturnFallbackMustReachTheRestStand_1248();
     TestStandArrivalPausesWhenTheStandIsNeverReached_1248();
     TestStandArrivalPrecedesTheRecoveryRest_1248();
+    TestDeathFreeResumeFightIsNeverAnEntranceFight_1248();
+    TestReturnLandsOnlyInsideTheStandRadius_1248();
     TestStandArrivalIsOwedWithoutTheTeleportReturn_1248();
     TestRefusedStandWithTheLeadAtTheFallbackNeverPulls_1248();
     TestPlacedRunRefusedRestStandNeverRepulls_1248();

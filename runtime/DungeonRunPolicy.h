@@ -4306,6 +4306,9 @@ struct Run
     // a fight outlived the party, while a member was still down (that one is not a post-revive fight).
     bool wipeFightAfterUp = false;
     bool wipeFightBeforeUp = false;
+    // #1248 (Codex r9): a dead member was seen since the regroup opened: the positive evidence of a revival (a return that
+    // armed on a death-free resume beside the pack has none, so its fight is never an entrance fight).
+    bool wipeDeadSeen = false;
     // WipeGhostReturn: a released member still down after kWipeGhostRunBackMs, which the glue raises where it stands
     // and teleports to the lead bot (bots only, the revive+tele path), the run time of its last try and the tries.
     std::vector<std::string> ghostRescues;
@@ -8606,6 +8609,7 @@ inline void BeginRegroup(Run& r)
     r.wipeUpMs = 0;
     r.wipeFightAfterUp = false;
     r.wipeFightBeforeUp = false;
+    r.wipeDeadSeen = false;
     // A new regroup judges its own ghosts; a far body's rescue queued on this very tick (FarGhostRaise runs before the regroup
     // opens) keeps its try, so the cap and the spacing count every attempt.
     for (auto it = r.ghostRescueTries.begin(); it != r.ghostRescueTries.end();)
@@ -21136,7 +21140,9 @@ inline bool StepOwnsEngagedUnit(const Facts& f, const UnitFact& u)
 // an unread engaged set is no answer (fail closed).
 inline bool WipeGraveyardFight(const Run& r, const Facts& f)
 {
-    if (!WipeReturnInFlight(r) || !f.players.empty() || f.dead != 0 || r.wipeFightBeforeUp || !r.wipeFightAfterUp)
+    // #1248 (Codex r9): no dead member ever seen means no revival: a fight beside the pack of a death-free resume is the run's own.
+    if (!WipeReturnInFlight(r) || !f.players.empty() || f.dead != 0 || r.wipeFightBeforeUp || !r.wipeFightAfterUp ||
+        !r.wipeDeadSeen)
         return false;
     // #1104: the entrance fight is a full wipe's (the party revived at the graveyard walks into its pack). A stand-row
     // near wipe's party stands beside the pack that killed it: a fight it is in is the run's own, and no teleport of the
@@ -21577,7 +21583,12 @@ inline WipeReturnCheck WipeReturnWhy(Run& r, const Facts& f)
     // plan's pack data does not know can stand there, and the shortcut used to land the party beside it. A held point
     // is no landing: the search steps back to the earlier reached points (the rescue's landing guard).
     const PlanStep& p = r.plan->steps[out.target];
-    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z) <= kWipeReturnLandedYd)
+    // #1248 (Codex r9): the selected stand is reached inside the stand-arrival radius (StandArrivalGate's kHoldReturnYd), not the
+    // wider landed radius: a party 9 yd off a rest stand would otherwise settle there, rest and pull from the wrong spot.
+    std::size_t const landStand = WipeReturnStandRowIdx(r);
+    float const landedYd = (landStand != static_cast<std::size_t>(-1) &&
+        (out.target == landStand || out.target == ReturnStandWalkPoint(r))) ? kHoldReturnYd : kWipeReturnLandedYd;
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z) <= landedYd)
     {
         const std::vector<StandPackReach>* const read = RescueLiveReach(f, p.x, p.y, p.z);
         if (read && !LiveHostileNearPoint(*read, p.x, p.y, p.z))
@@ -37615,6 +37626,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // The full wipe's return and the fight the revived party walks into at the entrance (WipeGraveyardFight): a fight
     // first seen with every member up started after the revive and is not the wipe's; one seen with a member still
     // down outlived the party (a pet on something from before) and is no entrance fight.
+    if (f.dead > 0)
+        r.wipeDeadSeen = true;
     if (WipeReturnInFlight(r) && (f.anyInCombat || f.leadInCombat))
     {
         if (f.dead == 0)
