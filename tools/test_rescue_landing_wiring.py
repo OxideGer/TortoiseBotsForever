@@ -6,7 +6,6 @@ same column (a platform, a lower level) was then never read. Only an approach sk
 python3 tools/test_rescue_landing_wiring.py
 """
 import os
-import re
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -32,11 +31,13 @@ class RescueLandingWiring(unittest.TestCase):
 
     def test_a_plain_rescue_checks_its_own_landing_for_liquid(self):
         body = self.body()
-        m = re.search(r"if \(!p\.skip\)\s*\{(.*?)\n    \}", body, re.S)
-        self.assertIsNotNone(m)
-        self.assertIn("float const landingZ = p.z + 0.5f;", m.group(1))
-        self.assertIn("TeleportLandingLiquidOk(swim, wetPoint, wetLanding, swimPoint, swimLanding)", m.group(1))
-        self.assertIn('Refuse("landing"', m.group(1))
+        # The plain rescue's landing is the order's own height plus 0.5; only an approach skip lands on its floor-adjusted one.
+        self.assertIn("float const landingZ = p.skip ? ground + DungeonRun::kSkipFloorAboveYd : p.z + 0.5f;", body)
+        # Both kinds are judged by the policy's one rescue-spot verdict, on the landing this executor teleports to.
+        self.assertIn("DungeonRun::RescueSpotJudge(p.skip ? floor > INVALID_HEIGHT : true, p.skip ? floor : p.z, p.z, wetPoint, "
+                      "wetLanding, swim,", body)
+        self.assertIn("!= DungeonRun::RescueSpotVerdict::Ok)", body)
+        self.assertIn('Refuse("landing"', body)
 
 
 if __name__ == "__main__":

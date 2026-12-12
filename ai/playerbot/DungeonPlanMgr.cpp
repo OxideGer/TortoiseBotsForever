@@ -32,8 +32,9 @@ std::shared_ptr<DungeonPlanTable const> ai::DungeonPlanSnapshot()
 
 bool ai::DungeonRunSwimOn(std::uint32_t mapId)
 {
-    // No plan table is read: map threads call this while a reload may replace and free the table (DungeonPlanReloadPolicy.h).
-    return SwimModeOn(sPlayerbotAIConfig.dungeonRunSwim, mapId);
+    // The map threads call this every AI tick: only the published accepted marks, never the plan table (a reload on the
+    // world thread swaps it without any lock).
+    return PublishedSwimModeOn(sPlayerbotAIConfig.dungeonRunSwim, mapId);
 }
 
 namespace

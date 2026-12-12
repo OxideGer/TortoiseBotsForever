@@ -24,9 +24,9 @@ namespace ai
     // startup (one pass over each) and seals the table. A second call does nothing.
     void LoadDungeonPlans();
 
-    // TBF #1032: the swim mode for `mapId` (DungeonRun::SwimModeOn): AiPlayerbot.DungeonRunSwim, or the map has a plan row flagged
-    // as deep water (sticky until a restart: a plan reload that drops the last flag leaves a live run's mode on). Cheap and lock-free
-    // (atomic reads of the mark list, no plan table): the breath watch calls it every AI tick from a map thread.
+    // TBF #1032: the swim mode for `mapId` (ai::PublishedSwimModeOn): AiPlayerbot.DungeonRunSwim, or the map has a plan row flagged
+    // as deep water (sticky until a restart: a plan reload that drops the last flag leaves a live run's mode on). Cheap (one atomic
+    // handle load and one small lookup) and safe on a map thread: it never reads the plan table, so a reload cannot race it.
     bool DungeonRunSwimOn(std::uint32_t mapId);
 
     struct PlanReloadReport

@@ -3,7 +3,8 @@
 The live Blackfathom Deeps run of 12-07 ran with the knob at its default 0: the flagged move at step 17 met the dry liquid rule
 and the breath watch was off. Every site that decided "swim mode on" now asks ai::DungeonRunSwimOn(mapId) (the knob, or the map's
 plan carries a row flagged kPlanFlagSwimOk); the pure halves are in tools/test_dungeon_run_policy.cpp
-(TestSwimFlaggedRowTurnsTheSwimModeOnWithTheKnobOff). Run: python3 tools/test_swim_mode_map_wiring.py
+(TestSwimFlaggedRowTurnsTheSwimModeOnWithTheKnobOff, TestSwimMapsArePublishedAsAnAtomicSnapshot). Run:
+python3 tools/test_swim_mode_map_wiring.py
 """
 import os
 import re
@@ -59,14 +60,13 @@ class SwimModeMapWiring(unittest.TestCase):
         self.assertIn("swimMaps_.insert(entry.second.map);", body)
         self.assertIn("return Sealed() && swimMaps_.count(map) != 0;", body)
         mgr = read("ai/playerbot/DungeonPlanMgr.cpp")
+        # The map-thread entry reads the published accepted snapshot only: a plan reload on the world thread swaps the
+        # table with no lock, so any table read there is a data race.
+        self.assertIn("return PublishedSwimModeOn(sPlayerbotAIConfig.dungeonRunSwim, mapId);", mgr)
+        entry = re.search(r"bool ai::DungeonRunSwimOn\(std::uint32_t mapId\)\s*\{(.*?)\n\}", mgr, re.S)
+        self.assertIsNotNone(entry)
+        self.assertNotIn("GetDungeonPlans", entry.group(1))
         self.assertIn("return knob || SwimPlanMapNoted(map) || table.MapHasSwimRows(map);", body)
-        # The map-thread lookup reads no plan table (Codex 12-12: a reload frees the table it would read).
-        self.assertIn("return knob || SwimPlanMapNoted(map);", body)
-        fn = re.search(r"bool ai::DungeonRunSwimOn\(std::uint32_t mapId\)\s*\{(.*?)\n\}", mgr, re.S)
-        self.assertIsNotNone(fn)
-        self.assertIn("SwimModeOn(sPlayerbotAIConfig.dungeonRunSwim, mapId);", fn.group(1))
-        self.assertNotIn("GetDungeonPlans", fn.group(1))
-        self.assertNotIn("Snapshot", fn.group(1))
         # Published for the startup table and a committed reload only, never at a candidate's seal.
         self.assertNotIn("NoteSwimPlanMap(entry.second.map);", body)
         self.assertIn("NoteSwimPlanMap(map);", body)
