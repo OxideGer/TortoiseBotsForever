@@ -16774,7 +16774,9 @@ static void TestFellDeepUnreadClockCountsOnlyInconclusiveReads()
             CHECK(!fired);
     }
     CHECK(r.state == State::Paused);
-    CHECK(ticks == int(kFellWayGraceMs / kTickMs));
+    // That clock starts on the first inconclusive read itself, so the pause cannot come before the grace: one tick of
+    // granularity at most, and never the seconds of valid reading before it.
+    CHECK(ticks >= int(kFellWayGraceMs / kTickMs) && ticks <= int(kFellWayGraceMs / kTickMs) + 1);
     CHECK(r.note.find("no read answered for") != std::string::npos);
 }
 
