@@ -16516,13 +16516,9 @@ inline bool StandPullNoLosCheck(Run& r, const Facts& f, const UnitFact& u, bool 
     float const fromStand = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z);
     if (fromStand > kHoldReturnYd)
         return false; // off the stand by more than a step: the walk back comes first
-    // The tank sees it from where it stands within the few steps the row allows: the shot goes out from there. The sight is the tick's
-    // own read (UnitFact::losLead), never an earlier attempt's: a unit that moved is judged where it stands now.
-    if (u.losLead && fromStand <= kStandPullStepOffYd)
-    {
-        r.standStepOffGuid = 0; // no walk is owed any more: the tank sees it from here
-        return false;
-    }
+    // The tank sees it from where it stands within the few steps the row allows (UnitFact::losLead): the shot can go out from there. The
+    // sight is the tick's own read, never an earlier attempt's: a unit that moved is judged where it stands now.
+    bool const sighted = u.losLead && fromStand <= kStandPullStepOffYd;
     float const stepOffYd = u.stepOffKnown ? ai::PlanDistance(u.stepOffX, u.stepOffY, u.stepOffZ, st->x, st->y, st->z) : -1.0f;
     bool const withinStepOff = u.stepOffKnown && stepOffYd <= kStandPullStepOffYd;
     float const toPoint = u.stepOffKnown ? ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.stepOffX, u.stepOffY, u.stepOffZ) : -1.0f;
@@ -16539,6 +16535,11 @@ inline bool StandPullNoLosCheck(Run& r, const Facts& f, const UnitFact& u, bool 
     // pause keeps the check off; an allowed read that another rule deferred is no authorization for a later, different read.
     if (r.standNoLosPaused.count(u.guid))
         return false;
+    if (sighted && !f.standPullLosPause)
+    {
+        r.standStepOffGuid = 0; // no walk is owed any more: the tank sees it from here
+        return false;
+    }
     auto const pauseFor = [&](std::string const& why)
     {
         r.standNoLosPaused.insert(u.guid);
