@@ -76,6 +76,30 @@ class ReviveReturnWiring(unittest.TestCase):
         # the refusal is read at the selected stand's own point, never at the move waypoint the walk ends on
         self.assertIn("const PlanStep& stand = r.plan->steps[refusedStandIdx];", policy)
 
+    def test_every_way_to_a_pull_goes_through_the_refused_stand_gate(self):
+        import re
+        policy = text("runtime/DungeonRunPolicy.h")
+        # one guard, two callers: WalkBack's arrival and TickBody's pull or boss row dispatch
+        self.assertEqual(policy.count("inline bool StandRefusalGate("), 1)
+        calls = [m.start() for m in re.finditer(r"StandRefusalGate\(r, f, dt\)", policy)]
+        self.assertEqual(len(calls), 2)
+
+        def enclosing(at):
+            return re.findall(r"\ninline [^\n(]*?(\w+)\(", policy[:at])[-1]
+
+        self.assertEqual(sorted(enclosing(c) for c in calls), ["TickBody", "WalkBack"])
+        # the dispatch guard sits before the only calls of FightStep (a pull or boss row's only entry)
+        dispatch = [c for c in calls if enclosing(c) == "TickBody"][0]
+        fight = [m.start() for m in re.finditer(r"FightStep\(r, f, \*s,", policy)]
+        self.assertEqual(len(fight), 2)
+        self.assertTrue(all(dispatch < at and enclosing(at) == "TickBody" for at in fight))
+        self.assertIn("r.phase != Phase::AwaitPull &&", policy[dispatch - 200:dispatch])
+        # every function that starts a pull on a unit: none other than the known callers (a new one must be
+        # reviewed against the gate before it is added here)
+        pulls = {enclosing(m.start()) for m in re.finditer(r"PullUnit\(r, f,", policy)}
+        self.assertEqual(pulls, {"WalkBack", "PackResidueTick", "StandPullAwayWait", "StepFightHoldTick", "FightStep",
+                                 "MoveStep", "HoldStep"})
+
     def test_the_stranded_rescue_targets_the_stand_row(self):
         policy = text("runtime/DungeonRunPolicy.h")
         at = policy.index("if (IsPathRefusal(answer) && StrandedLead(r, answer))")

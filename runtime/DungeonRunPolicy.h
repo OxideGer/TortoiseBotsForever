@@ -22728,6 +22728,54 @@ inline bool DirectLosWalkBackEnd(Run& r)
     return true;
 }
 
+// #1248: the ONE guard for a refused stand. A stand the return refused (live hostiles hold it, or it lies in liquid;
+// Run::standRefused) is never passed by an arrival, a shortcut or a walk that ends: every way the run can go on to the
+// pull or boss row it was refused for goes through here (WalkBack's arrival at the stand, and the row's own dispatch in
+// TickBody before FightStep, the only place a pull or boss row starts a pull). It reads the selected stand at its OWN
+// point: no read yet is a wait (no order this tick; a read that never answers pauses), a read still holding it pauses with
+// the return's refusal, a clear read lifts the refusal. True: the tick ends here (waiting or paused); false: nothing is
+// refused (or it was just lifted) and the caller goes on.
+inline bool StandRefusalGate(Run& r, const Facts& f, std::uint32_t dt)
+{
+    std::size_t const refusedStandIdx = WipeReturnStandRowIdx(r);
+    if (!r.standRefused || !r.plan || refusedStandIdx == static_cast<std::size_t>(-1) ||
+        refusedStandIdx >= r.plan->steps.size())
+        return false;
+    const PlanStep& stand = r.plan->steps[refusedStandIdx];
+    if (RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr)
+    {
+        // The read's own wait: a stand the glue never answers for must not hold the walk back (and the run) in
+        // this tick for ever. Started fresh when this walk back is the one asking (another flow's pending read of
+        // another point is no wait of the stand's), cleared by the answer below.
+        if (!r.rescueScanWanted ||
+            ai::PlanDistance(r.rescueScanX, r.rescueScanY, r.rescueScanZ, stand.x, stand.y, stand.z) > kArriveYd)
+            r.rescueScanMs = 0;
+        r.rescueScanMs += dt;
+        if (r.rescueScanMs >= kRescueScanWaitMs)
+        {
+            Pause(r, "wipe return refused: the stand of step " + std::to_string(refusedStandIdx + 1) +
+                " did not answer its live read (the party does not walk back into it)");
+            r.rescueScanWanted = false;
+            return true;
+        }
+        RequestRescueScan(r, refusedStandIdx);
+        r.note = "walk back: reading the stand of step " + std::to_string(refusedStandIdx + 1) +
+            " for live hostiles before walking to it";
+        return true;
+    }
+    r.rescueScanMs = 0; // the stand's read answered
+    if (StandPointRefused(f, stand))
+    {
+        Pause(r, "wipe return refused: the stand of step " + std::to_string(refusedStandIdx + 1) +
+            " is still held (the party does not walk back into it)");
+        r.rescueScanWanted = false;
+        return true;
+    }
+    r.standRefused = false;
+    r.rescueScanWanted = false;
+    return false;
+}
+
 inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
 {
     if (!r.walkBack)
@@ -22753,53 +22801,15 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
     }
     while (r.walkBackIdx < r.step && !IsRunMovePoint(r, r.walkBackIdx))
         ++r.walkBackIdx;
-    // #1104 follow-up: the walk back came to the stand of a stand-row return the return refused (standRefused). The
-    // read that refused it was for the stand; a read of an earlier point since says nothing about the stand, and a walk
-    // straight through it pulls what is in reach. It reads the stand again first: no order this tick, then the walk
-    // when the read is clear, the return's refusal (a pause) when it is still held or its read never answers.
-    // The read is of the selected stand's own point (a rest or hold row's spot is not the move waypoint the walk ends at).
-    // A stand with no walk point of the run's own (a rest or hold row right before a pull the run was placed on) is gated
-    // where the walk completes: arriving at an earlier fallback never counts as having passed the refused stand.
-    std::size_t const refusedStandIdx = WipeReturnStandRowIdx(r);
+    // A stand the return refused is gated where the walk reaches it (the stand's own walk point), or, for a stand with no
+    // walk point of the run's own (a rest or hold row right before a pull the run was placed on), where the walk completes:
+    // arriving at an earlier fallback never counts as having passed it. Every other way to the pull goes through the same
+    // guard in TickBody's row dispatch (StandRefusalGate).
     std::size_t const standWalkPoint = ReturnStandWalkPoint(r);
-    if (r.standRefused && r.plan && refusedStandIdx != static_cast<std::size_t>(-1) &&
-        refusedStandIdx < r.plan->steps.size() &&
-        (r.walkBackIdx == standWalkPoint ||
-            (standWalkPoint == static_cast<std::size_t>(-1) && r.walkBackIdx >= r.step)))
-    {
-        const PlanStep& stand = r.plan->steps[refusedStandIdx];
-        if (RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr)
-        {
-            // The read's own wait: a stand the glue never answers for must not hold the walk back (and the run) in
-            // this tick for ever. Started fresh when this walk back is the one asking (another flow's pending read of
-            // another point is no wait of the stand's), cleared by the answer below.
-            if (!r.rescueScanWanted ||
-                ai::PlanDistance(r.rescueScanX, r.rescueScanY, r.rescueScanZ, stand.x, stand.y, stand.z) > kArriveYd)
-                r.rescueScanMs = 0;
-            r.rescueScanMs += dt;
-            if (r.rescueScanMs >= kRescueScanWaitMs)
-            {
-                Pause(r, "wipe return refused: the stand of step " + std::to_string(refusedStandIdx + 1) +
-                    " did not answer its live read (the party does not walk back into it)");
-                r.rescueScanWanted = false;
-                return true;
-            }
-            RequestRescueScan(r, refusedStandIdx);
-            r.note = "walk back: reading the stand of step " + std::to_string(refusedStandIdx + 1) +
-                " for live hostiles before walking to it";
-            return true;
-        }
-        r.rescueScanMs = 0; // the stand's read answered
-        if (StandPointRefused(f, stand))
-        {
-            Pause(r, "wipe return refused: the stand of step " + std::to_string(refusedStandIdx + 1) +
-                " is still held (the party does not walk back into it)");
-            r.rescueScanWanted = false;
-            return true;
-        }
-        r.standRefused = false;
-        r.rescueScanWanted = false;
-    }
+    if (r.standRefused && (r.walkBackIdx == standWalkPoint ||
+            (standWalkPoint == static_cast<std::size_t>(-1) && r.walkBackIdx >= r.step)) &&
+        StandRefusalGate(r, f, dt))
+        return true;
     if (r.walkBackIdx >= r.step)
     {
         if (r.directLosWalk && r.plan && r.step < r.plan->steps.size())
@@ -39571,6 +39581,12 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (s->kind != PlanStepKind::Move)
         r.fightForwardDue = false;
     else if (FightForwardTick(r, f))
+        return order;
+    // #1248: a pull or boss row starts no pull past a stand the return refused, whatever brought the run here (a walk that
+    // ended, an arrival shortcut, a regroup that needed no walk): the stand is read at its own point first (held: pause,
+    // clear: lift). A pull already out or a fight on is the fight's own.
+    if ((s->kind == PlanStepKind::Pull || s->kind == PlanStepKind::Boss) && r.phase != Phase::AwaitPull &&
+        !f.anyInCombat && !f.leadInCombat && StandRefusalGate(r, f, dt))
         return order;
     switch (s->kind)
     {

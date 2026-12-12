@@ -15487,6 +15487,73 @@ static void TestRefusedRestStandFallbackIncludesTheMoveBefore_1248()
     CHECK(e.to == ReturnTo::Fallback && e.idx == 0);
 }
 
+// #1248 (Codex r5, structural): no way onto the pull row passes a refused stand unread. The run stands on the row with the
+// refusal set and the party anywhere (here at the fallback, 20 yd from the stand): the row's dispatch reads the stand at
+// its own point before any pull, pauses while it is held and lifts the refusal on a clear read.
+static void TestRefusedStandGatesTheRowDispatch_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f), Step(PlanStepKind::Move, 50.0f),
+        PullStep(80.0f, {1})};
+    for (PlanStepKind const kind : {PlanStepKind::Pull, PlanStepKind::Boss})
+    {
+        if (kind == PlanStepKind::Boss)
+            plan.steps[3] = Step(PlanStepKind::Boss, 80.0f);
+        Run r = Start(&plan, 3);
+        r.checkpoint = 2;
+        r.routeKnown = true;
+        r.standRefused = true;
+        Facts at = StandRow1104Up(30.0f);
+        at.rescueRead = false;
+        CHECK(Tick(r, at).empty());
+        CHECK(r.standRefused && r.rescueScanWanted && r.rescueScanX == 50.0f);
+        CHECK(r.state == State::Running && r.phase != Phase::AwaitPull);
+        Run c = r;
+        CHECK(Tick(r, ReadHeldAt(at, 50.0f)).empty());
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("wipe return refused: the stand of step 3 is still held") == 0);
+        Facts clear = at;
+        clear.rescueRead = true;
+        clear.rescueReadX = 50.0f;
+        clear.rescueReadY = 0.0f;
+        clear.rescueReadZ = 0.0f;
+        clear.rescueReach.clear();
+        Tick(c, clear);
+        CHECK(!c.standRefused); // lifted; what the row does next is its own (no pull-refusal pause)
+        CHECK(c.note.find("wipe return refused") == std::string::npos);
+    }
+}
+
+// #1248 (Codex r5, named row): the lead bot is already at the fallback when the refused return falls back to the walk back
+// (the arrival shortcut schedules no walk): the pull row still reads the stand first and pauses while it is held.
+static void TestRefusedStandWithTheLeadAtTheFallbackNeverPulls_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f), Step(PlanStepKind::Move, 50.0f),
+        PullStep(80.0f, {1})};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.strandDue && r.strandWipe && r.wipeReturnStandRow && r.strandIdx == 2);
+    // The stand is held and a member on another map stops the rescue before it moved; the lead bot stands at the
+    // fallback point (x 30) already.
+    Facts held = ReadHeldAt(up, 50.0f);
+    held.members[0].yd = 1000.0f;
+    held.leadX = 30.0f;
+    CHECK(Tick(r, held).empty());
+    CHECK(r.standRefused && r.state == State::Running);
+    Facts at = StandRow1104Up(30.0f);
+    at.rescueRead = false;
+    for (int i = 0; i < 6 && !r.rescueScanWanted && r.state == State::Running; ++i)
+        CHECK(Tick(r, at).empty());
+    CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f); // the stand is read before any pull
+    CHECK(Tick(r, ReadHeldAt(at, 50.0f)).empty());
+    CHECK(r.state == State::Paused);
+}
+
 // #1248: the one return decision (DecideReturnTarget): every input combination. Named rows: a full wipe keeps the
 // selected stand even with the party standing at it (Codex 1); a refused stand never stays, at the stand or off it
 // (Codex 2), with a fallback it goes there and without one it pauses; a plain return (no stand row) decides nothing.
@@ -67648,6 +67715,8 @@ int main()
     TestPlainPullRefusedStandSurvivesResume_1248();
     TestRefusedStandUnderThePartyNeverStays_1248();
     TestRefusedRestStandIsReadAtItsOwnPoint_1248();
+    TestRefusedStandGatesTheRowDispatch_1248();
+    TestRefusedStandWithTheLeadAtTheFallbackNeverPulls_1248();
     TestPlacedRunRefusedRestStandNeverRepulls_1248();
     TestRefusedRestStandFallbackIncludesTheMoveBefore_1248();
     TestOrdinaryPullRefusedStandFallsBackToAnEarlierPoint_1248();
