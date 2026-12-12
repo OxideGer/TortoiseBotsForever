@@ -15415,6 +15415,41 @@ static void TestPlacedRunRefusedRestStandNeverRepulls_1248()
     CHECK(Tick(r, at).empty());
     CHECK(r.walkBack && r.walkBackIdx == 1); // the move before the refused rest row
     CHECK(r.state == State::Running);
+    // Arriving at the fallback is not passing the stand: the walk's end reads the stand at its own point first. A stand
+    // still held pauses (no pull goes out); a stand that read clear lifts the refusal and the walk ends.
+    auto arriveAtTheFallback = [](Run& run, const Facts& base) -> Facts
+    {
+        Facts arrived = base;
+        arrived.leadX = 30.0f;
+        for (MemberFact& m : arrived.members)
+        {
+            m.x = 30.0f;
+            m.yd = 2.0f;
+        }
+        arrived.maxMemberYd = 2;
+        arrived.rescueRead = false;
+        arrived.rescueReach.clear();
+        for (int i = 0; i < 6 && !run.rescueScanWanted && run.state == State::Running; ++i)
+            CHECK(Tick(run, arrived).find("50.0") == std::string::npos);
+        return arrived;
+    };
+    Run c = r; // the same state, for the clear read
+    Facts arrived = arriveAtTheFallback(r, at);
+    CHECK(r.standRefused && r.rescueScanWanted && r.rescueScanX == 50.0f);
+    CHECK(r.state == State::Running && r.walkBack);
+    CHECK(Tick(r, ReadHeldAt(arrived, 50.0f)).empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("wipe return refused: the stand of step 3 is still held") == 0);
+    Facts arrived2 = arriveAtTheFallback(c, at);
+    CHECK(c.standRefused && c.rescueScanWanted && c.rescueScanX == 50.0f);
+    Facts clear = arrived2;
+    clear.rescueRead = true;
+    clear.rescueReadX = 50.0f;
+    clear.rescueReadY = 0.0f;
+    clear.rescueReadZ = 0.0f;
+    clear.rescueReach.clear();
+    Tick(c, clear);
+    CHECK(!c.standRefused && c.state == State::Running);
     // With no earlier point at all the run pauses instead.
     DungeonPlan bare;
     bare.steps = {Step(PlanStepKind::Rest, 50.0f), PullStep(80.0f, {1})};

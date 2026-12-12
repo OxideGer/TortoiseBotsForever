@@ -22758,9 +22758,14 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
     // straight through it pulls what is in reach. It reads the stand again first: no order this tick, then the walk
     // when the read is clear, the return's refusal (a pause) when it is still held or its read never answers.
     // The read is of the selected stand's own point (a rest or hold row's spot is not the move waypoint the walk ends at).
+    // A stand with no walk point of the run's own (a rest or hold row right before a pull the run was placed on) is gated
+    // where the walk completes: arriving at an earlier fallback never counts as having passed the refused stand.
     std::size_t const refusedStandIdx = WipeReturnStandRowIdx(r);
+    std::size_t const standWalkPoint = ReturnStandWalkPoint(r);
     if (r.standRefused && r.plan && refusedStandIdx != static_cast<std::size_t>(-1) &&
-        refusedStandIdx < r.plan->steps.size() && r.walkBackIdx == ReturnStandWalkPoint(r))
+        refusedStandIdx < r.plan->steps.size() &&
+        (r.walkBackIdx == standWalkPoint ||
+            (standWalkPoint == static_cast<std::size_t>(-1) && r.walkBackIdx >= r.step)))
     {
         const PlanStep& stand = r.plan->steps[refusedStandIdx];
         if (RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr)
