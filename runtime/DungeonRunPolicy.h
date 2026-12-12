@@ -346,6 +346,15 @@ struct StandPackReach
     float reachYd = 0.0f;                // its aggro reach (the aggro estimate's rule, the party's level)
 };
 
+// A dead member's body and the live units the glue read around it (Facts::rezBodies): no revive and no resurrection
+// raises the member while a live, unpulled unit of the read holds the body (RezBodyHolds).
+struct RezBodyRead
+{
+    std::string name;                    // the dead member
+    float x = 0.0f, y = 0.0f, z = 0.0f;  // where its body lies
+    std::vector<StandPackReach> packs;   // the live hostiles the glue read around it
+};
+
 // Point-to-segment distance in 3D: a stand beside a loop's leg is as close to the patrol as one beside a waypoint.
 inline float StandClearSegmentYd(float ax, float ay, float az, float bx, float by, float bz, float px, float py,
     float pz)
@@ -1228,6 +1237,13 @@ constexpr std::uint32_t kReviveBringMemberCombatMs = 120000;
 // `bring` teleports of one member for one revive: the third time pauses naming it (kReviveBringMemberCombatMs bounds the
 // member's own fight). These are not the far bring's, so they count neither toward its step cap nor a step's budget.
 constexpr std::uint32_t kReviveBringTries = 2;
+// A dead member's body this close to a live, unpulled pack (or the unit's own aggro reach plus kLiveHostileMarginYd when
+// that is more: the same clearance the run's walks and stands keep): no revive and no resurrection raises the member
+// there, the deaths loop otherwise (Maraudon purple: a mage raised on its own body 9.9 yd from a live trickster camp
+// died there four times). The run raises it at a safe spot instead where its rules allow (the far-body rescue's
+// teleport), and otherwise waits for the pack, then pauses naming it.
+constexpr float kRezBodyClearYd = 22.0f;
+constexpr std::size_t kRezBodyScanMax = 5; // ... the dead bodies one read covers (a party's; a bigger list is a wipe's)
 constexpr float kRegroupWalkYdPerS = 3.0f;        // the regroup's gather ceiling allows this pace (fights on the way)
 constexpr std::uint32_t kRegroupGatherMaxMs = 180000; // ... from the farthest walker, up to this long
 
@@ -2357,6 +2373,11 @@ struct Facts
     // that read (the 120 s cap bounds the wait); a read that puts a pack by the body or the way to it stops it.
     bool corpseRead = false;
     std::vector<StandPackReach> corpseReach;
+    // The dead members' bodies and the live packs around them (Run::rezBodyScanWanted): one grid scan a body, up to
+    // kRezBodyScanMax, while someone is dead and the party is not all down. A revive or a resurrection never raises a
+    // member a live, unpulled pack can reach (kRezBodyClearYd). rezBodiesRead false: not read (no body is held).
+    bool rezBodiesRead = false;
+    std::vector<RezBodyRead> rezBodies;
     std::vector<ai::ApproachPoint> fetchSpots;
     // AiPlayerbot.DungeonRunFightForward (default 1): FightForwardTick may leave the moves to a close pack out.
     bool fightForward = true;
@@ -3747,6 +3768,11 @@ struct Run
     // answered it with a path refusal (the body cannot be walked to): the hold is then over and the revive goes out.
     std::string rezNudgeOrder;
     bool rezBodyUnreachable = false;
+    // The dead whose bodies a live, unpulled pack holds (Facts::rezBodies, SyncRezBodyHeld): the run's revive leaves
+    // them down and a resurrection offered to one is declined, until the pack is cleared. rezBodyScanWanted asks the
+    // glue for this tick's read (one grid scan a body, kRezBodyScanMax bodies).
+    std::vector<std::string> rezBodyHeld;
+    bool rezBodyScanWanted = false;
     void RestartRegroupClock()
     {
         regroupMs = 0;
@@ -5512,6 +5538,7 @@ inline void Pause(Run& r, const std::string& why)
     r.exactProved = static_cast<std::size_t>(-1); // ... so an exact point is proved again after a resume
     r.state = State::Paused;
     r.corpseScanWanted = false; // a paused run holds no read
+    r.rezBodyScanWanted = false;
     r.note = why;
     r.restWalkDue = false; // a resume regroups and walks afresh
     r.pausedByPlayer = false; // PausePlayer sets it after
@@ -19898,6 +19925,123 @@ inline bool LiveHostileNearPoint(const std::vector<StandPackReach>& reach, float
     return false;
 }
 
+// The units this fight pulled are its own, not another pack's (defined with the corpse walk's read below).
+inline bool FightPackPulled(const Run& r, const Facts& f, std::uint64_t guid);
+
+// The nearest live, unpulled unit of the read around a body that holds it: the unit's own aggro reach plus
+// kLiveHostileMarginYd, kRezBodyClearYd at least (the clearance the run's walks and stands keep). Its distance to the
+// body in `yd`; 0: no unit of the read holds the body.
+inline const StandPackReach* RezBodyPack(const Run& r, const Facts& f, const RezBodyRead& body, float& yd)
+{
+    const StandPackReach* held = nullptr;
+    yd = 0.0f;
+    for (const StandPackReach& unit : body.packs)
+    {
+        if (FightPackPulled(r, f, unit.guid))
+            continue;
+        float const dist = ai::PlanDistance(body.x, body.y, body.z, unit.x, unit.y, unit.z);
+        if (dist > std::max(kRezBodyClearYd, unit.reachYd + kLiveHostileMarginYd))
+            continue;
+        if (!held || dist < yd)
+        {
+            held = &unit;
+            yd = dist;
+        }
+    }
+    return held;
+}
+
+// The dead member `name`'s body as the glue read it (0: not read).
+inline const RezBodyRead* RezBodyOf(const Facts& f, const std::string& name)
+{
+    for (const RezBodyRead& body : f.rezBodies)
+        if (body.name == name)
+            return &body;
+    return nullptr;
+}
+
+// The live pack that holds `name`'s body: no revive and no resurrection raises the member there (Run::rezBodyHeld).
+inline const StandPackReach* RezBodyHolds(const Run& r, const Facts& f, const std::string& name, float& yd)
+{
+    const RezBodyRead* const body = RezBodyOf(f, name);
+    return body ? RezBodyPack(r, f, *body, yd) : nullptr;
+}
+
+// The dead members this tick's read found in a live pack's reach: the glue's `revive party` leaves them down and a
+// resurrection offered to one of them is declined, until the pack is cleared. A body the read did not cover stays out
+// of the list (the old way: the read answers the tick after a death, before any out-of-combat revive goes out).
+inline void SyncRezBodyHeld(Run& r, const Facts& f)
+{
+    r.rezBodyHeld.clear();
+    if (!f.rezBodiesRead)
+        return;
+    for (const std::string& name : f.deadNames)
+    {
+        float yd = 0.0f;
+        if (!name.empty() && RezBodyHolds(r, f, name, yd))
+            r.rezBodyHeld.push_back(name);
+    }
+}
+
+// One held body as the wait and pause notes name it: the member, its pack's entry and place.
+inline std::string RezBodyText(const Run& r, const Facts& f, const std::string& name)
+{
+    float yd = 0.0f;
+    const StandPackReach* const pack = RezBodyHolds(r, f, name, yd);
+    if (!pack)
+        return name;
+    return name + " lies " + Num(yd) + " yd from a live pack (" + std::to_string(pack->entry) + ") at " + Num(pack->x) +
+        " " + Num(pack->y) + " " + Num(pack->z);
+}
+
+// Every held body, for the note that has no single member to name.
+inline std::string RezBodyHeldText(const Run& r, const Facts& f)
+{
+    std::string text;
+    for (const std::string& name : r.rezBodyHeld)
+    {
+        std::string const one = RezBodyText(r, f, name);
+        if (one != name)
+            text += (text.empty() ? "" : "; ") + one;
+    }
+    return text;
+}
+
+// Every dead member the party's revive would raise (a body, not a ghost: `revive party` leaves a ghost to its own run
+// back, and an absent member is out of the world) lies in a live pack's reach: the revive has nothing to do this tick.
+inline bool ReviveBodyHeldAll(const Run& r, const Facts& f)
+{
+    bool any = false;
+    for (const std::string& name : f.deadNames)
+    {
+        if (name.empty() || std::find(f.ghostNames.begin(), f.ghostNames.end(), name) != f.ghostNames.end() ||
+            std::find(f.absentNames.begin(), f.absentNames.end(), name) != f.absentNames.end())
+            continue;
+        any = true;
+        if (std::find(r.rezBodyHeld.begin(), r.rezBodyHeld.end(), name) == r.rezBodyHeld.end())
+            return false;
+    }
+    return any;
+}
+
+// The body the rez hold would raise first lies in a live pack's reach: the hold would only send the resurrector to a
+// body the raise would kill again.
+inline bool RezTargetBodyHeld(const Run& r, const Facts& f)
+{
+    int const target = TortoiseBots::RezHold::PickTarget(f.rezMembers);
+    if (target < 0 || static_cast<std::size_t>(target) >= f.rezMembers.size())
+        return false;
+    std::string const& name = f.rezMembers[static_cast<std::size_t>(target)].name;
+    return !name.empty() && std::find(r.rezBodyHeld.begin(), r.rezBodyHeld.end(), name) != r.rezBodyHeld.end();
+}
+
+// Whether this tick asks the glue for the dead's bodies' own read (Run::rezBodyScanWanted): someone is dead and the
+// party is not all down (a full wipe's return raises at the entrance, never at the bodies).
+inline bool RezBodyScanDue(const Run& r, const Facts& f)
+{
+    return r.state == State::Running && f.dead > 0 && f.alive > 0 && !r.wipeReturnOwed && !r.wipeReturnDue;
+}
+
 // Whether a stand-scan unit is one of the pull step's own pack. The scan runs round the stand while the step's unit
 // read (Facts::units) runs round the lead within 120 yd, so a lead bot stranded farther away has no own units read at
 // all (the landings this skip exists for): the own pack is told from the scan itself. The entry alone is not enough,
@@ -20715,6 +20859,8 @@ inline bool WipeGhostReturn(Run& r, const Facts& f)
 // - Only a dead member (Facts::deadNames: a body, or a ghost) with a placed body (Facts::rezMembers) farther than
 //   kReviveBringOutYd from the lead bot, a living lead bot, no real player in the party, and AiPlayerbot.DungeonRunReviveRouteReturn
 //   on (off: the old revive and corpse run).
+// - A body a live, unpulled pack still holds (Run::rezBodyHeld) is taken as well, however near the lead bot it lies:
+//   reviving it there is the death loop, and the teleport raises it at the lead bot, the run's safe spot.
 // - One try a kReviveSummonWaitMs, kStrandTries tries a bot (Run::ghostRescuedAt / ghostRescueTries, shared with the
 //   wipe return); a member seen alive again starts over. The raise is the teleport's own (a refused teleport leaves the
 //   body where it lay), so a try that does not hold is tried again.
@@ -20765,9 +20911,12 @@ inline std::vector<std::string> FarRescueOwned(const Run& r, const Facts& f)
         for (auto const& body : f.rezMembers)
             if (body.dead && body.placed && body.name == name)
                 corpseYd = body.corpseYd;
+        // A body a live, unpulled pack holds is raised at the lead bot wherever it lies (the run's safe spot): a revive
+        // at the body or a resurrection there would only die again (Run::rezBodyHeld).
+        bool const held = listed(r.rezBodyHeld, name);
         // The sentinel (ReadRezRoster gives 1000): the body lies in another copy of the dungeon, which no teleport of the lead's
         // instance reaches: the body is left alone.
-        if (corpseYd <= kReviveBringOutYd || corpseYd >= kFarGhostSentinelYd)
+        if (!held && (corpseYd <= kReviveBringOutYd || corpseYd >= kFarGhostSentinelYd))
             continue;
         if (!FarRescueTriesLeft(r, name))
             continue; // the raise did not hold: the old way goes on
@@ -37131,6 +37280,15 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.returnHold.clear();
     UpdateSummonOutcomes(r, f);
     NoteDeadSeen(r, f);
+    // The dead members' bodies: a revive or a resurrection never raises one a live, unpulled pack still holds
+    // (SyncRezBodyHeld, from the glue's read of the request set here). The read is asked from the death's own tick, so
+    // it has answered before the out-of-combat regroup that revives. A full wipe's return raises every member at the
+    // entrance, never at its body: nothing there is held.
+    if (r.wipeReturnOwed || r.wipeReturnDue)
+        r.rezBodyHeld.clear();
+    else
+        SyncRezBodyHeld(r, f);
+    r.rezBodyScanWanted = RezBodyScanDue(r, f);
     DriftUpdate(r, f);
     if (MemberDeathLoopTick(r, f, combatForRounds))
         return order;
@@ -37432,10 +37590,14 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         }
         if (f.dead > 0 || !f.leadAlive)
         {
+            // A body a live, unpulled pack still holds is never raised there (Run::rezBodyHeld): the party's
+            // resurrection would die at once, so the hold does not wait for one, and the revive leaves that body down
+            // (the glue's DoReviveParty) while the far-body rescue raises it at the lead bot where its rules allow.
+            bool const heldTarget = RezTargetBodyHeld(r, f);
             // A living priest, paladin or shaman raises the dead where they
             // lie: `revive party` (a release and a corpse run) waits for it.
             // A nudge the module answered as unwalkable (OrderRefused) ends the wait: the revive goes out now.
-            if (f.rezHold && !r.rezBodyUnreachable && !wipeReturnReleases)
+            if (f.rezHold && !r.rezBodyUnreachable && !wipeReturnReleases && !heldTarget)
             {
                 // The rez hold decides (RezHoldPolicy.h): hold for a resurrection,
                 // wait for the resurrector's mana, or fall through to the revive.
@@ -37517,14 +37679,21 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 }
             }
             else if (f.rezzer && !r.reviveSent && !r.rezBodyUnreachable && r.regroupMs < kPartyRezWaitMs &&
-                !wipeReturnReleases)
+                !wipeReturnReleases && !heldTarget)
             {
                 r.note = "regroup: " + WaitNote(r, f) + ", a resurrection in the party first";
                 SummonRevived(r, f, order);
                 return order;
             }
-            r.note = "regroup: " + WaitNote(r, f) + ", reviving";
-            if (!r.reviveSent || r.regroupMs % 60000 < dt)
+            // Every dead member the revive would raise lies in a live pack's reach (the read's own names): nothing to
+            // order there, the run waits for the pack to be cleared or the party to move the fight out of its reach.
+            bool const heldAll = ReviveBodyHeldAll(r, f);
+            if (heldAll)
+                r.note = "regroup: " + WaitNote(r, f) + ": " + RezBodyHeldText(r, f) +
+                    ", so no revive there (waiting for the pack to be cleared or moved)";
+            else
+                r.note = "regroup: " + WaitNote(r, f) + ", reviving";
+            if (!heldAll && (!r.reviveSent || r.regroupMs % 60000 < dt))
             {
                 if (!r.reviveSent && f.rezHold)
                     r.reviveBaseMs = r.regroupMs; // the hold's time is not taken from the corpse run
@@ -37536,11 +37705,19 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 order = "revive party";
                 RevivePartySent(r, f);
             }
-            else
+            else if (!heldAll)
                 SummonRevived(r, f, order); // one already up far away: before its corpse run
             if (r.regroupMs > kRegroupReviveMs + r.reviveBaseMs)
-                Pause(r, "regroup: " + std::to_string(f.dead) + " still dead after " +
-                    std::to_string(kRegroupReviveMs / 1000) + " s (cmd revive <bot>, then .bot run resume)");
+            {
+                // A body a live pack holds is no "still dead after": the pause names the pack the member lies by.
+                if (!r.rezBodyHeld.empty())
+                    Pause(r, "regroup: " + RezBodyHeldText(r, f) +
+                        ": no revive there while the pack is alive and not pulled (clear it, or move the party out of "
+                        "its reach), then .bot run resume");
+                else
+                    Pause(r, "regroup: " + std::to_string(f.dead) + " still dead after " +
+                        std::to_string(kRegroupReviveMs / 1000) + " s (cmd revive <bot>, then .bot run resume)");
+            }
             return order;
         }
         if (!PartyGathered(f) && !f.anyInCombat && !r.gatherWaived)

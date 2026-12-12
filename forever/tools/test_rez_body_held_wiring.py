@@ -1,0 +1,64 @@
+"""Wiring pins for the run's revive held-body rule: a member is never revived (or given a resurrection) on a body a
+live, unpulled pack still holds.
+
+tools/test_dungeon_run_policy.cpp (TestReviveNeverOnABodyNextToALivePack) proves the rule and the decision table. The
+pins here prove the host glue no standalone test can run: the policy asks for the bodies' read in the tick, the glue
+answers it, the run publishes the names to the order and res paths, and both of those leave such a body down.
+
+Run: python3 -m unittest forever/tools/test_rez_body_held_wiring.py
+"""
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def text(rel):
+    return (ROOT / rel).read_text()
+
+
+class RezBodyHeldWiring(unittest.TestCase):
+    def test_the_policy_asks_for_the_read_before_any_revive(self):
+        policy = text("runtime/DungeonRunPolicy.h")
+        sync = policy.index("    SyncRezBodyHeld(r, f);")
+        self.assertLess(sync, policy.index("if (MemberDeathLoopTick(r, f, combatForRounds))", sync))
+        self.assertIn("    r.rezBodyScanWanted = RezBodyScanDue(r, f);", policy)
+        # the regroup's revive sends nothing while every body it would raise is held
+        self.assertIn("bool const heldAll = ReviveBodyHeldAll(r, f);", policy)
+        self.assertIn("if (!heldAll && (!r.reviveSent || r.regroupMs % 60000 < dt))", policy)
+        # the pause names the pack, never the generic "still dead after"
+        self.assertIn(": no revive there while the pack is alive and not pulled", policy)
+        # the rez hold stands down for a held target
+        self.assertIn("bool const heldTarget = RezTargetBodyHeld(r, f);", policy)
+        # a held body, however near, is the far-body rescue's (raised at the lead bot, the safe spot)
+        self.assertIn("bool const held = listed(r.rezBodyHeld, name);", policy)
+
+    def test_the_glue_answers_the_read(self):
+        facts = text("forever/src/host/run/TbRunFacts.cpp")
+        self.assertIn("    if (rec.run.rezBodyScanWanted)\n        ReadRezBodyFacts(c, f);", facts)
+        body = facts[facts.index("void ReadRezBodyFacts("):facts.index("fx::Config ReadConfig()")]
+        self.assertIn("DungeonRun::kRezBodyScanMax", body)
+        self.assertIn("!m.dead || !m.placed || m.corpseYd >= DungeonRun::kFarGhostSentinelYd", body)
+        self.assertIn("if (p.inert)\n                continue;", body)
+        self.assertIn("DungeonRun::kCorpseScanYd", body)
+        self.assertIn("    f.rezBodiesRead = true;", body)
+
+    def test_the_run_publishes_the_held_names(self):
+        glue = text("forever/src/host/run/TbRun.cpp")
+        self.assertIn("    rec.rezBodyHeld = run.rezBodyHeld;", glue)
+        self.assertLess(glue.index("rec.rezBodyHeld ="), glue.index("ApplyGhostRescues(rec, nowMs);"))
+
+    def test_a_held_body_is_left_down_and_its_resurrection_declined(self):
+        orders = text("forever/src/host/run/TbRunOrders.cpp")
+        held = orders[orders.index("bool RezBodyHeldByRun("):orders.index("// `revive party`: every dead bot releases")]
+        self.assertIn("ctx.runRec->rezBodyHeld", held)
+        self.assertNotIn("GetDistance", held)  # one rule: the policy's own read, no second geometry here
+        hooks = text("forever/src/host/TbOrders.cpp")
+        decline = hooks[hooks.index("run::RunRec* const heldRec = RunOf(bot);"):hooks.index('sLog.outString("TortoiseBots: %s declined the resurrection offered by %s: its body lies in a live pack')]
+        self.assertIn("heldRec->rezBodyHeld.begin(), heldRec->rezBodyHeld.end(), bot->GetName()", decline)
+        self.assertIn("decline.Response = 1;", decline)
+        self.assertIn("bot->GetSession()->HandleResurrectResponse(decline);", decline)
+
+
+if __name__ == "__main__":
+    unittest.main()

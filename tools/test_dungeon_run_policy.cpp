@@ -8182,6 +8182,115 @@ static void TestFewDeadReviveBeforePull()
     CHECK(!r2.regroup && r2.note.find("fighting") == 0);
 }
 
+// A dead member whose body lies next to a live, unpulled pack is never revived there (the run's `revive party`
+// raises bodies where they lie: the release inside a dungeon revives at once, in the pack that killed it), and a
+// resurrection offered to it is not taken either: it waits for the pack to be cleared or the party to move the fight
+// out of its reach, then pauses naming the pack. A body with no live pack by it revives as before, and a held body
+// far from the lead bot is raised by the far-body rescue's teleport (the run's safe spot).
+static Facts DeadPartyWithBody(const std::string& name, float bodyX, float packYd, float corpseYd = 0.0f,
+    std::uint32_t packEntry = 11791)
+{
+    Facts f = Party(0.0f);
+    f.alive = 4;
+    f.dead = 1;
+    f.deadNames = {name};
+    f.members = {Mem("Tanky", 0.0f), Mem("Ann", 3.0f), Mem("Bo", 4.0f), Mem("Di", 5.0f)};
+    f.maxMemberYd = 5.0f;
+    if (corpseYd > 0.0f)
+    {
+        TortoiseBots::RezHold::Member body;
+        body.dead = true;
+        body.name = name;
+        body.placed = true;
+        body.corpseYd = corpseYd;
+        body.bodyX = bodyX;
+        f.rezMembers = {body};
+    }
+    if (packYd < 0.0f)
+        return f; // not read: the old way (the tests above cover it)
+    f.rezBodiesRead = true;
+    RezBodyRead body;
+    body.name = name;
+    body.x = bodyX;
+    if (packYd > 0.0f)
+    {
+        StandPackReach pack;
+        pack.guid = 0x51;
+        pack.entry = packEntry;
+        pack.x = bodyX - packYd;
+        pack.reachYd = 10.0f;
+        body.packs = {pack};
+    }
+    f.rezBodies = {body};
+    return f;
+}
+
+static void TestReviveNeverOnABodyNextToALivePack()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(40, {7011})};
+    // The body 9.9 yd from a live pack (inside kRezBodyClearYd, its reach plus kLiveHostileMarginYd would be 18 yd):
+    // no revive, the note names the pack, and the wait ends in a pause naming it, never in a generic "still dead after".
+    {
+        Run r = Start(&plan);
+        Facts f = DeadPartyWithBody("Mage", 200.0f, 9.9f);
+        f.units = {Unit(21, 7011, 30)};
+        CHECK(Tick(r, f).empty()); // the regroup's first tick
+        CHECK(r.rezBodyHeld == std::vector<std::string>({"Mage"}));
+        bool named = false;
+        for (std::uint32_t ms = 0; ms < kRegroupReviveMs + 5000 && r.state == State::Running; ms += kTickMs)
+        {
+            CHECK(Tick(r, f, kTickMs).empty()); // never `revive party` on that body
+            if (r.note.find("Mage lies 9.9 yd from a live pack (11791)") != std::string::npos)
+                named = true;
+        }
+        CHECK(named);
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("Mage lies 9.9 yd from a live pack (11791)") != std::string::npos);
+        CHECK(r.note.find("no revive there while the pack is alive and not pulled") != std::string::npos);
+    }
+    // The pack is dead (the read answered, nothing alive around the body): the revive goes out as before.
+    {
+        Run r = Start(&plan);
+        Facts f = DeadPartyWithBody("Mage", 200.0f, 0.0f);
+        f.units = {Unit(21, 7011, 30)};
+        CHECK(Tick(r, f).empty());
+        CHECK(r.rezBodyHeld.empty());
+        CHECK(Tick(r, f) == "revive party");
+    }
+    // The body is safe: the pack stands 30 yd off, past the clearance (22 yd floor, 18 yd for this unit's reach).
+    {
+        Run r = Start(&plan);
+        Facts f = DeadPartyWithBody("Mage", 200.0f, 30.0f);
+        f.units = {Unit(21, 7011, 30)};
+        CHECK(Tick(r, f).empty());
+        CHECK(r.rezBodyHeld.empty());
+        CHECK(Tick(r, f) == "revive party");
+    }
+    // A live unpulled unit further than the clearance holds nothing: the body revives.
+    {
+        Run r = Start(&plan);
+        Facts f = DeadPartyWithBody("Mage", 200.0f, 22.5f);
+        f.units = {Unit(21, 7011, 30)};
+        CHECK(Tick(r, f).empty());
+        CHECK(r.rezBodyHeld.empty());
+        CHECK(Tick(r, f) == "revive party");
+    }
+    // A held body near the lead bot (inside kReviveBringOutYd) is the far-body rescue's too: it is raised by the
+    // teleport to the lead bot, the run's safe spot, never released onto its body.
+    {
+        DungeonPlan walkPlan;
+        walkPlan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f)};
+        Run r = Start(&walkPlan);
+        Facts f = DeadPartyWithBody("Mage", 20.0f, 9.9f, 20.0f);
+        f.reviveRouteReturn = true;
+        Tick(r, f, kTickMs);
+        CHECK(r.rezBodyHeld == std::vector<std::string>({"Mage"}));
+        CHECK(r.ghostRescues == std::vector<std::string>({"Mage"}));
+        CHECK(FarRescueOwned(r, f) == std::vector<std::string>({"Mage"}));
+    }
+}
+
 // Review of #1055: the 1-2 dead rule stays out of scripted events (a quiet
 // gap between waves is not the end of the fight).
 static void TestFewDeadRuleSkipsEvents()
@@ -66930,6 +67039,7 @@ int main()
     TestMemberDeathLoopEdges();
     TestDeadLeadPausesOnTheRegroupsRevive();
     TestFewDeadReviveBeforePull();
+    TestReviveNeverOnABodyNextToALivePack();
     TestFewDeadRuleSkipsEvents();
     TestRegroupFightsFirst();
     TestRegroupIgnoresRespawnNestCombat();
