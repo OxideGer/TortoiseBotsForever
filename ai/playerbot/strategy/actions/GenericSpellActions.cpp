@@ -2,8 +2,6 @@
 #include "playerbot/playerbot.h"
 
 #include <ctime>
-#include <mutex>
-#include <unordered_map>
 
 #include "host/TbGuidKey.h"
 #include "host/TbItemCast.h"
@@ -18,6 +16,7 @@
 #include "host/run/TbRunPlan.h"
 #include "playerbot/RaidTankHealing.h"
 #include "playerbot/GroupBuffPolicy.h"
+#include "playerbot/policy/item/MissingReagentPolicy.h"
 #include "playerbot/ForceRebuffPolicy.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/WandPolicy.h"
@@ -45,6 +44,7 @@
 #include <utility>
 
 using namespace ai;
+using TortoiseBots::MissingReagent;
 
 namespace
 {
@@ -113,36 +113,6 @@ uint32 const GREATER_BUFF_RETRY_COOLDOWN = 60;
 // Seconds between two "SelfBuff" telemetry rows for the same bot and spell.
 uint32 const SELF_BUFF_EVENT_INTERVAL = 10;
 
-// The last missing-reagent tell per bot and buff.
-struct ReagentTell
-{
-    time_t when = 0;
-    uint32 reagent = 0;
-};
-
-// A buff retried every tick must not repeat its missing-reagent line: one tell per
-// bot, buff and reagent, and the same reagent again only after ten minutes. Entries
-// past that window are dropped, so a logged-out bot leaves nothing behind.
-bool MissingReagentTellDue(uint64 key, uint32 reagent, time_t now)
-{
-    time_t const REPEAT_SECONDS = 600;
-    static std::mutex lock;
-    static std::unordered_map<uint64, ReagentTell> told;
-
-    std::lock_guard<std::mutex> guard(lock);
-    auto const found = told.find(key);
-    if (found != told.end() && found->second.reagent == reagent && now - found->second.when < REPEAT_SECONDS)
-        return false;
-    for (auto old = told.begin(); old != told.end();)
-    {
-        if (now - old->second.when >= REPEAT_SECONDS)
-            old = told.erase(old);
-        else
-            ++old;
-    }
-    told[key] = ReagentTell{ now, reagent };
-    return true;
-}
 // Mana floors live in ai::BuffManaFloor (GroupBuffPolicy.h): 40/70 pool,
 // 20/40 with a real player master.
 
@@ -945,36 +915,37 @@ bool CastBuffSpellAction::Execute(Event& event)
 {
     Unit* const target = GetTarget();
 
-    // A buff the bot can never pay for would retry forever without a word: tell the master outside combat, once for
-    // each missing reagent. The fight runs first; mid-fight the buff just fails silently.
+    // A buff the bot can never pay for would retry forever without a word: name the first missing reagent to the
+    // master out of combat, once per bot, spell and reagent, again after ten minutes or straight away when a
+    // different reagent is the short one. In combat the buff just fails silently.
     if (!ai->HasCheat(BotCheatMask::item) && !bot->IsInCombat())
     {
         SpellInfo const* buffInfo = sSpellMgr->GetSpellInfo(GetSpellID(), DIFFICULTY_NONE);
         // The core waives the reagent cost for some casts (preparation, Reagent Economy perk): then the cast runs as usual.
         if (buffInfo && !bot->CanNoReagentCast(buffInfo))
         {
+            ReagentNeed needs[MAX_SPELL_REAGENTS];
+            std::size_t count = 0;
             for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
             {
                 if (buffInfo->ReagentCount[i] <= 0 || buffInfo->Reagent[i] <= 0)
                     continue;
-                if (bot->HasItemCount(uint32(buffInfo->Reagent[i]), uint32(buffInfo->ReagentCount[i])))
-                    continue;
+                uint32 const itemId = uint32(buffInfo->Reagent[i]);
+                needs[count++] = ReagentNeed{ itemId, uint32(buffInfo->ReagentCount[i]), bot->GetItemCount(itemId) };
+            }
+            ReagentNeed const missing = FirstMissing(needs, count);
+            if (IsMissing(missing))
+            {
                 if (Player* master = ai->GetMaster())
-                {
-                    uint32 const reagent = uint32(buffInfo->Reagent[i]);
-                    uint64 const key = (uint64(bot->GetGUID().GetCounter()) << 32) | GetSpellID();
-                    if (MissingReagentTellDue(key, reagent, time(nullptr)))
-                    {
-                        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(reagent);
-                        if (proto)
+                    if (SharedTellThrottle().Due(bot->GetGUID().GetCounter(), GetSpellID(), missing.itemId,
+                            time(nullptr)))
+                        if (ItemTemplate const* proto = sObjectMgr->GetItemTemplate(missing.itemId))
                         {
                             std::ostringstream out;
                             out << "I cannot keep up " << ChatHelper::formatSpell(buffInfo) << ": missing "
-                                << ChatHelper::formatItem(proto);
+                                << DescribeNeed(missing, ChatHelper::formatItem(proto).c_str());
                             ai->TellPlayerNoFacing(master, out.str(), PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, true, true);
                         }
-                    }
-                }
                 return false;
             }
         }

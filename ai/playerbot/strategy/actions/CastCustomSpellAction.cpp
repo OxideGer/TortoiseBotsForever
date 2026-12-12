@@ -3,6 +3,7 @@
 
 #include "playerbot/CastRequestPolicy.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/policy/item/MissingReagentPolicy.h"
 #include "playerbot/strategy/ItemVisitors.h"
 #include "forever/src/host/TbSpellTargetingPure.h"
 
@@ -11,6 +12,7 @@
 #include <algorithm>
 
 using namespace ai;
+using TortoiseBots::MissingReagent;
 
 namespace
 {
@@ -48,37 +50,40 @@ namespace
         return false;
     }
 
-    // The first reagent the bot's bags cannot pay for, or 0 when the cast is affordable (or needs nothing). Totems
-    // are presence checks, not counts, so they never name a reagent here; their failure reads as a plain refusal.
-    uint32 FirstMissingReagent(Player* bot, SpellInfo const* info)
+    // The first reagent the bot's bags cannot pay for, or an empty need when the cast is affordable (or needs
+    // nothing). Totems are presence checks, not counts, so they never name a reagent here; their failure reads as a
+    // plain refusal.
+    ReagentNeed FirstMissingReagent(Player* bot, SpellInfo const* info)
     {
         if (!bot || !info)
-            return 0;
+            return ReagentNeed();
         // Ask the core's own question: a waiver (preparation, Reagent Economy perk) means no reagent is consumed.
         if (bot->CanNoReagentCast(info))
-            return 0;
+            return ReagentNeed();
+        ReagentNeed needs[MAX_SPELL_REAGENTS];
+        std::size_t count = 0;
         for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
         {
             if (info->ReagentCount[i] <= 0 || info->Reagent[i] <= 0)
                 continue;
-            if (!bot->HasItemCount(uint32(info->Reagent[i]), uint32(info->ReagentCount[i])))
-                return uint32(info->Reagent[i]);
+            uint32 const itemId = uint32(info->Reagent[i]);
+            needs[count++] = ReagentNeed{ itemId, uint32(info->ReagentCount[i]), bot->GetItemCount(itemId) };
         }
-        return 0;
+        return FirstMissing(needs, count);
     }
 
     // One whisper naming what the failed cast needs: the requester asked for this spell, so it is an answer, not upkeep.
-    void TellMissingReagent(PlayerbotAI* ai, Player* requester, uint32 spellId, uint32 reagentId)
+    void TellMissingReagent(PlayerbotAI* ai, Player* requester, uint32 spellId, ReagentNeed const& missing)
     {
-        if (!ai || !requester || !reagentId)
+        if (!ai || !requester || !IsMissing(missing))
             return;
-        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(reagentId);
+        ItemTemplate const* proto = sObjectMgr->GetItemTemplate(missing.itemId);
         if (!proto)
             return;
         SpellInfo const* info = sSpellMgr->GetSpellInfo(spellId, DIFFICULTY_NONE);
         std::string const spellName = info ? ChatHelper::formatSpell(info) : std::to_string(spellId);
         std::ostringstream out;
-        out << "I cannot cast " << spellName << ": missing " << ChatHelper::formatItem(proto);
+        out << "I cannot cast " << spellName << ": missing " << DescribeNeed(missing, ChatHelper::formatItem(proto).c_str());
         ai->TellPlayerNoFacing(requester, out.str(), PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, true, true);
     }
 

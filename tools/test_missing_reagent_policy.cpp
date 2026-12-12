@@ -1,6 +1,7 @@
 // Standalone test for the missing-reagent answer
 // (ai/playerbot/policy/item/MissingReagentPolicy.h): which reagent a
-// stocked-out cast names, and how the one-line tells read.
+// stocked-out cast names, how the one-line tells read, and how often a tell may
+// repeat for the same bot, spell and reagent.
 //
 // Build and run:
 //   g++ -std=c++17 -Wall -Wextra -pedantic tools/test_missing_reagent_policy.cpp -o /tmp/test_missing_reagent_policy
@@ -53,12 +54,37 @@ static void TestDescribe()
     CHECK(DescribeNeed(unnamed, "") == "reagent");
 }
 
+static void TestTellThrottle()
+{
+    TellThrottle throttle;
+    std::time_t const start = 100000;
+
+    // One line now, silence for the rest of the window, then it may speak again.
+    CHECK(throttle.Due(7, 100, 17020, start));
+    CHECK(!throttle.Due(7, 100, 17020, start + 1));
+    CHECK(!throttle.Due(7, 100, 17020, start + TellThrottle::REPEAT_SECONDS - 1));
+    CHECK(throttle.Due(7, 100, 17020, start + TellThrottle::REPEAT_SECONDS));
+    CHECK(throttle.Size() == 1);
+
+    // Another reagent, another spell or another bot is a line of its own.
+    std::time_t const later = start + TellThrottle::REPEAT_SECONDS;
+    CHECK(throttle.Due(7, 100, 17031, later));
+    CHECK(throttle.Due(7, 101, 17020, later));
+    CHECK(throttle.Due(8, 100, 17020, later));
+    CHECK(throttle.Size() == 4);
+
+    // A line past the window is dropped on the next ask, so nothing outlives its window.
+    CHECK(throttle.Due(9, 100, 17020, later + TellThrottle::REPEAT_SECONDS));
+    CHECK(throttle.Size() == 1);
+}
+
 int main()
 {
     TestCovered();
     TestFirstShortWins();
     TestZeroNeedIgnored();
     TestDescribe();
+    TestTellThrottle();
     std::printf("OK: %d checks\n", checks);
     return 0;
 }
