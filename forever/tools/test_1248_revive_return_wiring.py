@@ -109,6 +109,16 @@ class ReviveReturnWiring(unittest.TestCase):
         self.assertEqual(pulls, {"WalkBack", "PackResidueTick", "StandPullAwayWait", "StepFightHoldTick", "FightStep",
                                  "MoveStep", "HoldStep"})
 
+    def test_the_stand_arrival_is_owed_without_the_teleport_return(self):
+        policy = text("runtime/DungeonRunPolicy.h")
+        self.assertIn("if (standRowReturn && !r.wipeReturnDue)\n            r.standArrivalOwed = true;", policy)
+        self.assertIn("!WipeReturnDecided(r) && !WipeReturnApplies(f) && PullOffStandAtRow(r, f)", policy)
+        # no move order onto a stand nobody read
+        gate = policy[policy.index("inline bool StandArrivalGate("):]
+        gate = gate[:gate.index("inline bool StandPullGuard(")]
+        self.assertLess(gate.index("RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr"),
+                        gate.index("order = MoveOrder(stand.x, stand.y, stand.z, false);"))
+
     def test_the_stranded_rescue_targets_the_stand_row(self):
         policy = text("runtime/DungeonRunPolicy.h")
         at = policy.index("if (IsPathRefusal(answer) && StrandedLead(r, answer))")

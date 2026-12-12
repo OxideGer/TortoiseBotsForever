@@ -4276,6 +4276,7 @@ struct Run
     // hold stand, or never starts, does not count (StandArrivalGate). The step's own: cleared with the step.
     bool standArrivalOwed = false;
     std::uint32_t standArrivalMs = 0;
+    bool standArrivalSendDue = false; // the stand's move order is due and waits for a live read of the stand
     // The time the full wipe's party has been all alive during its regroup (WipeGhostReturn): kWipeReturnStartMs
     // runs on it, so the return's 60 s starts with the last member up, never while a ghost runs back.
     std::uint32_t wipeUpMs = 0;
@@ -5667,6 +5668,7 @@ inline void ResetStep(Run& r)
     r.standRefused = false;
     r.standArrivalOwed = false;
     r.standArrivalMs = 0;
+    r.standArrivalSendDue = false;
     EnterPhase(r, Phase::Begin);
     r.stepIdleMs = 0;
     r.restDue = true;
@@ -21094,12 +21096,9 @@ inline bool WipeReturnKeepsBodies(const Run& r)
 // again, unless it already stands there. A `.tb run resume` is the case: it used to rest and re-pull from where the
 // party stood (live Sunken Temple step 2933: the second wipe pulled Jammal'an and Ogom). The return's own gates
 // (WipeReturnApplies: bots only, no raid, the rescue on) keep a real player's party on its own way back.
-inline bool PullReturnToStandDue(const Run& r, const Facts& f)
+inline bool PullOffStandAtRow(const Run& r, const Facts& f)
 {
-    // A stand the return already refused (live hostiles hold it, or it is in liquid) is the walk back's: its own
-    // fresh read pauses with the refusal instead of sending the party to an earlier point (#1104, TestStandPull-
-    // RefusedStandSurvivesResume). It never lets the party pull from where it stands (StartWalkBack, WalkBack).
-    if (!WipeReturnApplies(f) || !f.leadAlive)
+    if (!f.leadAlive)
         return false;
     std::size_t const stand = WipeReturnStandRowIdx(r);
     if (stand == static_cast<std::size_t>(-1) || !r.plan || stand >= r.plan->steps.size())
@@ -21110,6 +21109,14 @@ inline bool PullReturnToStandDue(const Run& r, const Facts& f)
     if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, row.x, row.y, row.z) > kSeeYd)
         return false;
     return DecideReturnFor(r, f, false, false, r.standRefused).to == ReturnTo::Stand;
+}
+
+inline bool PullReturnToStandDue(const Run& r, const Facts& f)
+{
+    // A stand the return already refused (live hostiles hold it, or it is in liquid) is the walk back's: its own
+    // fresh read pauses with the refusal instead of sending the party to an earlier point (#1104, TestStandPull-
+    // RefusedStandSurvivesResume). It never lets the party pull from where it stands (StartWalkBack, WalkBack).
+    return WipeReturnApplies(f) && PullOffStandAtRow(r, f);
 }
 
 // A unit of the current step's own read (its pack, its boss, a patroller): a fight with one is the run's, not the
@@ -22813,6 +22820,7 @@ inline bool StandArrivalGate(Run& r, const Facts& f, std::uint32_t dt, std::stri
     {
         r.standArrivalOwed = false;
         r.standArrivalMs = 0;
+        r.standArrivalSendDue = false;
         return false;
     }
     std::uint32_t const before = r.standArrivalMs;
@@ -22827,7 +22835,25 @@ inline bool StandArrivalGate(Run& r, const Facts& f, std::uint32_t dt, std::stri
     r.note = "walk back: the party goes to the stand of step " + std::to_string(idx + 1) + " (" + Num(yd) +
         " yd away) before the pull";
     if (before == 0 || before / kStandArrivalResendMs != r.standArrivalMs / kStandArrivalResendMs)
-        order = MoveOrder(stand.x, stand.y, stand.z, false);
+        r.standArrivalSendDue = true;
+    if (!r.standArrivalSendDue)
+        return true;
+    // Never a move order onto a stand nobody read: the stand's own live read first (the bounded wait above pauses when it
+    // never answers); live hostiles on it or liquid refuse it, and the refusal gate pauses naming it.
+    if (RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr)
+    {
+        RequestRescueScan(r, idx);
+        r.note = "walk back: reading the stand of step " + std::to_string(idx + 1) + " for live hostiles before walking to it";
+        return true;
+    }
+    r.rescueScanWanted = false;
+    if (StandPointRefused(f, stand))
+    {
+        r.standRefused = true; // the next tick's refusal gate reads it again and pauses while it is held
+        return true;
+    }
+    r.standArrivalSendDue = false;
+    order = MoveOrder(stand.x, stand.y, stand.z, false);
     return true;
 }
 
@@ -37976,6 +38002,11 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.wipeReturnOwed = true;
             r.wipeReturnStandRow = true;
         }
+        else if (r.walkBackDue && !WipeReturnDecided(r) && !WipeReturnApplies(f) && PullOffStandAtRow(r, f))
+        {
+            // The teleport return is not this party's (a real player, the rescue off): it still owes its arrival at the stand.
+            r.standArrivalOwed = true;
+        }
         bool const wipeReturn = WipeReturnDecided(r); // a wipe's or a resume's stand return: the rescue (below)
         // #1104: a stand-row return (PullWipeOffStand, or a resume's own) that is refused falls to the walk back to
         // the stand, never to the pause: the party of a near wipe already stands beside the pack.
@@ -38101,6 +38132,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         bool const standRowReturn = rearmed == static_cast<std::size_t>(-1) &&
             (standOwed || DecideReturnFor(r, f, fullWipeReturn, deathSpotKnown, false).to == ReturnTo::Stand);
         r.wipeReturnDue = WipeReturnApplies(f) && (fullWipeReturn || standRowReturn);
+        // #1248: the stand's arrival is owed whether or not the teleport return applies to this party (a real player, the
+        // rescue off): such a party walks back, and the pull guard holds the pull until the lead bot stands at the stand.
+        if (standRowReturn && !r.wipeReturnDue)
+            r.standArrivalOwed = true;
         r.wipeReturnStandRow = r.wipeReturnDue && !fullWipeReturn; // #1104: owed only by the stand rule
         if (r.wipeReturnDue)
             r.wipeReturnOwed = true; // #968 r4: the near-wipe's return is owed like the latch's (the regroup's revive)
