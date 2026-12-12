@@ -23,8 +23,10 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
     // not against a stale trigger's (the trigger that is still active lends again below, with its fresh event).
     if (basket->isLent() && basket->getLentTick() < action->getCreatedTick())
         basket->restoreLent();
-    // A command or explicit order takes the entry against the chain's own relevance, not the transient loan's.
-    if (basket->isLent() && (action->getOrigin() == Origin::Command || action->getOrigin() == Origin::Explicit))
+    // A command or explicit order takes the entry against the chain's own relevance, not the transient loan's, and
+    // only when it outranks it: an order that loses leaves this tick's loan standing.
+    bool const order = action->getOrigin() == Origin::Command || action->getOrigin() == Origin::Explicit;
+    if (basket->isLent() && order && basket->getOwnRelevance() < action->getRelevance())
         basket->restoreLent();
     // A chain, command or explicit request carries its own relevance and event: record them as the entry's own.
     // A borrowed request (pushed from a lent entry) records its own chain's fallback, never the borrowed rank and event.
@@ -43,9 +45,16 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
             basket->lend(action->getRelevance(), action->getEvent(), action->getCreatedTick());
         else
         {
-            basket->setRelevance(action->getRelevance());
-            basket->setEvent(action->getEvent());
-            basket->clearLent();  // a non-lending owner (chain, order) replaced the loan: its payload and rank stay
+            // A request borrowed from another lent entry only lends its rank and event for this tick: taken as the
+            // entry's own they would drop the destination's saved state for the rest of its expiry.
+            if (action->isBorrowed() && basket->isLent())
+                basket->lend(action->getRelevance(), action->getEvent(), action->getCreatedTick());
+            else
+            {
+                basket->setRelevance(action->getRelevance());
+                basket->setEvent(action->getEvent());
+                basket->clearLent();  // a non-lending owner (chain, order) replaced the loan: its payload and rank stay
+            }
         }
         // The higher-relevance request is the entry's, as if it had been pushed first (dev kept one node, the same
         // action either way). A leftover filler basket must not run its switch where the plain row asked this tick.
