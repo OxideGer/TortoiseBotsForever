@@ -673,8 +673,8 @@ unit from the stand, then `.bot run resume` (the pull then goes out as it did be
 a unit that moved while a mark, a gather or another rule held the order is judged where it stands. The key at `1` is the strict rule and pauses on any step off the stand. The gate's own
 pick, and the away-patrol re-pull (after the bounded wait the row pulls the nearest unit left where it walks), are judged the same way: a unit of the row in the tank's shot that the stand
 cannot see starts the same short walk from the gate itself, so a patrol that never comes into the stand's sight cannot spend the row's wait. The walk is that unit's, and the shot never
-goes out from more than 8 yd off the stand: a route that bows past it walks the tank on to the point (or back to the stand, when the gate picked another unit meanwhile), and the pull
-goes out only once the tank stands within the bound. An allowed step also moves the patrol clearance:
+goes out from more than 8 yd off the stand: a route that bows past it walks the tank on to the point (or back to the stand, when the gate picked another unit meanwhile or the point the
+unit moved to is past the bound), and the pull goes out only once the tank stands within the bound. An allowed step also moves the patrol clearance:
 another patrol must be clear of the stand and of the point the tank steps to, like the clearance at the stand. A unit past the tank's shot is not judged (the range, not the sight, walks the
 tank), nor is a hop or body pull, or a row without the stand-pull flag.
 </details>

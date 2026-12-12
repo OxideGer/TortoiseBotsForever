@@ -49215,8 +49215,9 @@ static void TestPatrolStandPullWaitsForAPatrolNearTheStepOffPoint()
 
 // #1057 r3: a patrol of the row in the tank's shot that the stand cannot see and whose loop never crosses the stand's sight spent the
 // row's wait and ended in the fallback's pause, although the row's own few steps off the stand would open it. The gate now starts that
-// step for it: the walk goes out, the row's wait does not tick, and the pull follows the tank's own sight from the point. A first point
-// past the bound is no gate decision: the row waits as before (the no-sight check's pause is not the gate's to give).
+// step for it: the walk goes out, the row's clock runs with it (so its wait still bounds the walk), and the pull follows the tank's own
+// sight from the point. A first point past the bound is no gate decision: the row waits as before (the no-sight check's pause is not the
+// gate's to give).
 static void TestPatrolStandPullWalksToTheStepOffForAHiddenPatrol()
 {
     DungeonPlan plan = PatrolPullPlan();
@@ -49229,7 +49230,7 @@ static void TestPatrolStandPullWalksToTheStepOffForAHiddenPatrol()
     f.units.front().stepOffY = -1497.5f;
     f.units.front().stepOffZ = kPatrolPullFloorZ;
     CHECK(Tick(r, f) == "move -12244.0 -1497.5 130.9" && r.state == State::Running);
-    CHECK(r.standStepOffGuid == 9 && r.standPullMs == 0 && r.standPullShotGuid == 0);
+    CHECK(r.standStepOffGuid == 9 && r.standPullMs == kTickMs && r.standPullShotGuid == 0);
     // From the point with its own sight: the pull goes out there, and the walk with it.
     Facts seen = f;
     seen.leadX = -12244.0f;
@@ -49283,6 +49284,54 @@ static void TestPatrolStandPullNeverShootsFromBeyondTheStandBound()
     bent.standPatrols.push_back(second);
     CHECK(Tick(changed, bent) == "move -12250.0 -1497.5 132.8" && changed.state == State::Running);
     CHECK(changed.standPullShotGuid == 0);
+}
+
+// #1057 r4: the step-off walk follows the point the glue reads on every tick, and a patrol that moves on can leave its point 20 yd out
+// after the walk began. The walk is only the row's few steps off the stand: past that bound the tank goes back to the stand and the row
+// decides from there. Fail-before (a959e070a): "move" at the 20 yd point, no bound, the row's timer frozen.
+static void TestPatrolStandPullWalksBackWhenTheStepOffMovesPastTheBound()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(18.0f, false); // in the row's shot, out of the stand's sight
+    f.units.front().losStandKnown = true;
+    f.units.front().losStand = false;
+    f.units.front().stepOffKnown = true;
+    f.units.front().stepOffX = -12244.0f; // 6 yd east of the stand
+    f.units.front().stepOffY = -1497.5f;
+    f.units.front().stepOffZ = kPatrolPullFloorZ;
+    CHECK(Tick(r, f) == "move -12244.0 -1497.5 130.9" && r.standStepOffGuid == 9);
+    // The patrol walked on: its point is 20 yd east of the stand now, and the tank is 12 yd out mid-walk.
+    Facts moved = f;
+    moved.leadX = -12238.0f;
+    moved.units.front().stepOffX = -12230.0f;
+    CHECK(Tick(r, moved) == "move -12250.0 -1497.5 132.8" && r.state == State::Running);
+    CHECK(r.standStepOffGuid == 0 && r.standPullShotGuid == 0);
+}
+
+// #1057 r4: the row's wait bounds the step off it never finishes. A tank that stands on the stand while the patrol's point keeps moving
+// spends the gate's 600 s, and the row pauses naming it, instead of holding forever. Fail-before (a959e070a): the walk returned every
+// tick before the clock, so the wait never ran out.
+static void TestPatrolStandPullStepOffWalkSpendsTheRowsWait()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(18.0f, false); // in the row's shot, out of the stand's sight
+    f.units.front().losStandKnown = true;
+    f.units.front().losStand = false;
+    f.units.front().stepOffKnown = true;
+    f.units.front().stepOffX = -12244.0f; // 6 yd east of the stand
+    f.units.front().stepOffZ = kPatrolPullFloorZ;
+    for (std::uint32_t i = 0; i <= kStandPullWaitMs / kTickMs && r.state == State::Running; ++i)
+    {
+        // The patrol walks and the tank does not: every tick reads a moved point (a fresh walk), the tank never arrives.
+        f.units.front().stepOffY = -1497.5f + static_cast<float>(i % 2);
+        Tick(r, f, kTickMs);
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(r.standPullMs >= kStandPullWaitMs);
+    CHECK(r.note.find("was not shot from the stand in 600 s") != std::string::npos);
+    CHECK(r.note.find(".bot run resume") != std::string::npos);
 }
 
 // #1016 part 3: after the stand pull's pullback the pack is engaged (a unit of it has a party member as its victim) with the tank 25 yd
@@ -71711,6 +71760,8 @@ int main()
     TestPatrolStandPullWaitsForAPatrolNearTheStepOffPoint();
     TestPatrolStandPullWalksToTheStepOffForAHiddenPatrol();
     TestPatrolStandPullNeverShootsFromBeyondTheStandBound();
+    TestPatrolStandPullWalksBackWhenTheStepOffMovesPastTheBound();
+    TestPatrolStandPullStepOffWalkSpendsTheRowsWait();
     TestStandPullTankWalksBackToTheStandOnceEngaged();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();
