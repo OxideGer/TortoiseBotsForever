@@ -181,6 +181,17 @@ namespace ai
         return !hasRealPlayerMaster;
     }
 
+    // A dungeon run's tank holds its ground at critical health instead of
+    // running: the flee takes the pack's only tank out of the party's reach
+    // and out of the healer's line, and the run then has neither a victim to
+    // hold the mobs nor a target to pull them off. It keeps its defensive
+    // cooldowns (Last Stand, Shield Wall) as outside a run. Every other role
+    // and every bot outside a running run keep the old flee.
+    inline bool ShouldHoldGroundAtCriticalHealth(bool inRunningDungeonRun, bool isTank)
+    {
+        return inRunningDungeonRun && isTank;
+    }
+
     // Pool melee hold ground (AiPlayerbot.PoolMeleeHoldGround, off by
     // default): with the key on, warriors and rogues are not granted the
     // generic "flee" combat strategy. Its panic node has no mana gate for

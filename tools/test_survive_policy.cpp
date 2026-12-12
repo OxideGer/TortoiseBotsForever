@@ -24,6 +24,7 @@ using ai::SelfDefenceOrderCarriesWalk;
 using ai::ShouldDrinkAtManaPct;
 using ai::ShouldResumeDrink;
 using ai::ShouldFleeAtCriticalHealth;
+using ai::ShouldHoldGroundAtCriticalHealth;
 using ai::ShouldGrantPoolFlee;
 using ai::ShouldGrantPoolMeleeFlee;
 using ai::ShouldIgnoreHardHostile;
@@ -58,6 +59,13 @@ int main()
     // The restored critical-health flee is pool-only: no real player master.
     CHECK(ShouldFleeAtCriticalHealth(false));
     CHECK(!ShouldFleeAtCriticalHealth(true));
+
+    // A run's tank does not panic-flee at critical health; a healer or
+    // damage bot of the run, and every bot outside a run, keep the flee.
+    CHECK(ShouldHoldGroundAtCriticalHealth(true, true));
+    CHECK(!ShouldHoldGroundAtCriticalHealth(false, true));
+    CHECK(!ShouldHoldGroundAtCriticalHealth(true, false));
+    CHECK(!ShouldHoldGroundAtCriticalHealth(false, false));
 
     // Hopeless single fight: a lone mob +6 or more above the bot counts as
     // outnumbered (lost fight however it started); players never do, and +5
