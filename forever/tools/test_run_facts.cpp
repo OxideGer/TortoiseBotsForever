@@ -394,11 +394,19 @@ public:
             // The whole formation, escorts the row does not list included (the host's FormationAllStealthed).
             bool anyAlive = false, allStealth = true;
             for (Mob const& other : mobs)
-                if (other.alive && (other.formation ? other.formation : other.handle) == o.formation)
+            {
+                if ((other.formation ? other.formation : other.handle) != o.formation)
+                    continue;
+                if (!other.spawnLoaded)
                 {
-                    anyAlive = true;
-                    allStealth = allStealth && other.stealthed && !other.inCombat;
+                    allStealth = allStealth && other.respawnPending; // no body, no respawn pending: unknown, not stealthed
+                    continue;
                 }
+                if (!other.alive)
+                    continue;
+                anyAlive = true;
+                allStealth = allStealth && other.stealthed && !other.inCombat;
+            }
             o.formationStealthed = anyAlive && allStealth;
             for (Mob const& other : mobs)
                 o.alive = o.alive || (other.alive && (other.formation ? other.formation : other.handle) == o.formation);
@@ -2036,6 +2044,24 @@ void StandPullFillChecks(std::vector<std::string>& failures)
                 w4.x = stand.x; w4.y = stand.y; w4.z = stand.z;
                 fx::ReadStepFacts(pending ? deadFacts : unreadFacts, run, lead, probe, w4);
             }
+            // A configured member of the formation that is not loaded (an escort outside the row's spawn list, no body, no respawn
+            // pending) is unknown: the loaded stealthed bodies do not make the formation stealthed. With its respawn pending it is
+            // dead and accounted for.
+            Run unloadedR, deadEscortR;
+            Facts unloadedFacts, deadEscortFacts;
+            for (bool pending : {false, true})
+            {
+                Run& run = pending ? deadEscortR : unloadedR;
+                run = Start(&pullPlan, 1);
+                ScriptWorld w5;
+                w5.Prepare(run);
+                Mob r5 = rider, b5 = bat, gone = rider;
+                r5.stealthed = b5.stealthed = true;
+                gone.handle = 96; gone.packSpawn = false; gone.spawnLoaded = false; gone.respawnPending = pending;
+                w5.mobs = {r5, b5, gone};
+                w5.x = stand.x; w5.y = stand.y; w5.z = stand.z;
+                fx::ReadStepFacts(pending ? deadEscortFacts : unloadedFacts, run, lead, probe, w5);
+            }
             Run allR, someR, combatR;
             Facts const all = readStealth(true, true, false, allR);
             Facts const some = readStealth(true, false, false, someR);
@@ -2043,6 +2069,7 @@ void StandPullFillChecks(std::vector<std::string>& failures)
             bool const listed = all.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e} && some.standPullOwnStealthed.empty() &&
                 combat.standPullOwnStealthed.empty() && f.standPullOwnStealthed.empty() && escortFacts.standPullOwnStealthed.empty() &&
                 escortFacts.standPullOwnAlive == std::vector<std::uint64_t>{0x3e} &&
+                unloadedFacts.standPullOwnStealthed.empty() && deadEscortFacts.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e} &&
                 unreadFacts.standPullOwnStealthed.empty() && deadFacts.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e};
             auto carry = [&](Facts const& read, bool seen)
             {
