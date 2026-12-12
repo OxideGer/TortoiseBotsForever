@@ -1483,7 +1483,10 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         }
         ai->ChangeStrategy("+pull back", BotState::BOT_STATE_ALL);
         if (ai::PullStrategy* strategy = ai::PullStrategy::Get(ai))
+        {
             strategy->BeginCommand(true, hadPullBack, delay, option.ranged, option.body);
+            strategy->SetCommandStationary(option.stationary); // `stand`: the shot from this spot, never a walk to a firing position
+        }
         if (!act("pull my target", Event("tb order", o.unit, owner)))
         {
             if (ai::PullStrategy* strategy = ai::PullStrategy::Get(ai))

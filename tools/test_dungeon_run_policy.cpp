@@ -36238,7 +36238,7 @@ static void TestWaitClearPullsItsReturningWalker()
         Facts f = Party(0);
         f.leadShotYd = 30.0f;
         f.waitClearSpawns = {Walker(20.0f)};
-        CHECK(Tick(r, f) == "pullback 119");
+        CHECK(Tick(r, f) == "pullback 119 stand");
         CHECK(r.waitWalkerPulls == 1);
         CHECK(r.step == 1 && r.state == State::Running && r.phase == Phase::AwaitPull);
         CHECK(Has(r.note, "its walker 13533 spawn 20054127 came back within 20.0 yd in sight with no pack beside it"));
@@ -36385,7 +36385,7 @@ static void TestWaitClearKeepsItsClockAcrossTheWalkerPull()
     f.waitClearSpawns = {walker};
     r.phase = Phase::Wait;
     r.phaseMs = 500 * 1000;                          // 500 s of the 600 s timeout already waited
-    CHECK(Tick(r, f) == "pullback 119");
+    CHECK(Tick(r, f) == "pullback 119 stand");
     CHECK(r.waitWalkerPulls == 1);
     CHECK(r.guardWaitSaved);
     // The pull ends without a fight; the walker is out of reach again, so no second pull: the wait resumes at its 500 s.
@@ -36443,7 +36443,7 @@ static void TestWaitClearCountsOnlyThePullsItSent()
         CHECK(r.waitWalkerPulls == 0);
     }
     f.maxMemberYd = 0.0f;                            // gathered: the pull goes out, and only now it counts
-    CHECK(Tick(r, f) == "pullback 119");
+    CHECK(Tick(r, f) == "pullback 119 stand");
     CHECK(r.waitWalkerPulls == 1);
     CHECK(Has(r.note, "pulled from here (1 of 3)"));
     // The pull is over and the walker comes back: two of the row's pulls are left, and their own gathers spend none.
@@ -36459,7 +36459,7 @@ static void TestWaitClearCountsOnlyThePullsItSent()
             CHECK(r.waitWalkerPulls == pull - 1);
         }
         f.maxMemberYd = 0.0f;
-        CHECK(Tick(r, f) == "pullback 119");
+        CHECK(Tick(r, f) == "pullback 119 stand");
         CHECK(r.waitWalkerPulls == pull);
     }
     CHECK(Has(r.note, "pulled from here (3 of 3)"));
@@ -36518,7 +36518,7 @@ static void TestWaitClearWalkerPullKeepsItsGather()
         CHECK(r.phaseMs >= 5 * kTickMs);             // the gather's own clock ran on (a restart would keep it at 0)
         CHECK(r.waitWalkerPullGuid == 0x77);         // and it is the same attempt
         f.maxMemberYd = 0.0f;                        // the party gathers: that attempt pulls
-        CHECK(Tick(r, f) == "pullback 119");
+        CHECK(Tick(r, f) == "pullback 119 stand");
         CHECK(r.waitWalkerPulls == 1);
         CHECK(r.phase == Phase::AwaitPull);
         CHECK(r.waitWalkerPullGuid == 0);
@@ -36724,7 +36724,7 @@ static void TestWaitClearWalkerPullRechecksTheAreaWhereItFires()
             CHECK(r.waitWalkerPullGuid == 0 && r.waitWalkerPulls == 0);
         }
         f.clearUnits.clear();                                  // the patrol is gone: a fresh attempt may pull
-        CHECK(Tick(r, f) == "pullback 119");
+        CHECK(Tick(r, f) == "pullback 119 stand");
         CHECK(r.waitWalkerPulls == 1);
     }
     // (b) A hostile at the spot from the start: no attempt begins at all (and no gather order goes out for one).
@@ -36770,7 +36770,7 @@ static void TestWaitClearWalkerPullRechecksTheAreaWhereItFires()
         CHECK(Tick(r, f).empty());
         CHECK(r.waitWalkerPulls == 0 && r.waitWalkerPullGuid == 0 && r.waitWalkerTries == 1);
         f.waitClearSpawns = {Walker(20.0f)};
-        CHECK(Tick(r, f) == "pullback 119");
+        CHECK(Tick(r, f) == "pullback 119 stand");
     }
     // (c) A persistent straggler with an eligible walker: exactly one gather order over many ticks, the same attempt all
     // along, the clock running (BEFORE: every tick sent the order again).
@@ -36864,7 +36864,7 @@ static void TestWaitClearWalkerPullDeadZoneAndRetry()
             CHECK(r.waitWalkerPullGuid == 0 && r.waitWalkerPulls == 0);
         }
         f.waitClearSpawns = {Walker(15.0f)};
-        CHECK(Tick(r, f) == "pullback 119");
+        CHECK(Tick(r, f) == "pullback 119 stand");
     }
     // CODEX r4 MEDIUM: the walker closes in while the party gathers (the order is not sent yet): the shot would turn into
     // a melee approach, so the gathered party gets no pull and the attempt ends.
@@ -36893,7 +36893,7 @@ static void TestWaitClearWalkerPullDeadZoneAndRetry()
         Facts f = Party(0);
         f.leadShotYd = 30.0f;
         f.waitClearSpawns = {Walker(20.0f)};
-        CHECK(Tick(r, f) == "pullback 119");
+        CHECK(Tick(r, f) == "pullback 119 stand");
         CHECK(r.waitWalkerPulls == 1);
         CHECK(r.phase == Phase::AwaitPull);
         for (std::uint32_t pull = 2; pull <= kWaitWalkerPulls + 1; ++pull)
@@ -36909,6 +36909,78 @@ static void TestWaitClearWalkerPullDeadZoneAndRetry()
         }
         CHECK(Tick(r, f).empty());                       // the cap: the wait only waits
         CHECK(r.waitWalkerPulls == kWaitWalkerPulls);
+    }
+}
+
+// CODEX r4 MEDIUM, lead decision: the walker pull is a stationary shot. Its order carries `stand` (the opening action fires
+// from where the tank stands and cancels the pull instead of walking or meleeing in), the flag is set around that one pull only
+// (Run::pullStationary), and a walker that drifts into the dead zone after the pull is prepared gets no order at all.
+static void TestWaitClearWalkerPullIsStationary()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep pull = Step(PlanStepKind::Pull, 0.0f, 0.0f, 0.0f);
+        pull.entries = {13533};
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = 600;
+        plan.steps = {pull, clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    auto Walker = [](float x) {
+        PackSpawnFact w = Spawn(0x77, 13533, true, "pack");
+        w.spawnId = 20054127;
+        w.walksPath = true;
+        w.posRead = true;
+        w.x = x;
+        w.y = 0.0f;
+        w.z = 0.0f;
+        w.inSight = true;
+        w.othersNear = 0;
+        w.neighborsRead = true;
+        return w;
+    };
+    // (a) The order is `pullback <guid> stand`, nothing else, and the flag is not left set.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.leadShotYd = 30.0f;
+        f.leadShotMinYd = 8.0f;
+        f.waitClearSpawns = {Walker(20.0f)};
+        std::string const order = Tick(r, f);
+        CHECK(order == "pullback 119 stand");
+        CHECK(!r.pullStationary);
+        CHECK(r.waitWalkerPulls == 1 && r.phase == Phase::AwaitPull);
+    }
+    // (b) The walker drifts into the dead zone while the party gathers: the pull is not sent, so nothing can approach;
+    // the run only waits (no order, still on the step, running).
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.leadShotYd = 30.0f;
+        f.leadShotMinYd = 8.0f;
+        f.waitClearSpawns = {Walker(20.0f)};
+        f.maxMemberYd = 30.0f;
+        CHECK(IsGatherOrder(r, Tick(r, f)));
+        f.waitClearSpawns = {Walker(6.0f)};             // inside the dead zone
+        f.maxMemberYd = 0.0f;
+        for (int i = 0; i < 3; ++i)
+        {
+            std::string const order = Tick(r, f);
+            CHECK(order.compare(0, 4, "pull") != 0);    // no pull, no pullback, no walk-in order
+            CHECK(r.state == State::Running && r.step == 1);
+            CHECK(r.waitWalkerPulls == 0);
+        }
+    }
+    // (c) A pull of the step's own pack (no walker) never carries `stand`.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        CHECK(!r.pullStationary);
     }
 }
 
@@ -67732,6 +67804,7 @@ int main()
     TestWaitClearWalkerPullKeepsItsGather();
     TestWalkerPullDecisionTable();
     TestWaitClearWalkerPullDeadZoneAndRetry();
+    TestWaitClearWalkerPullIsStationary();
     TestWaitClearWalkerPullRechecksTheAreaWhereItFires();
     TestWaitClearGuardRunnerIsFinishedPastTheLeash();
     TestGuardChaseKeepsTheWaitClock();

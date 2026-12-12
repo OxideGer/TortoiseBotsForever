@@ -76,6 +76,15 @@ namespace ai
         // The order said `body`: walk in whatever the mob does (DecideOpening's
         // automatic far/unreachable rule cannot turn it back into a ranged pull).
         bool IsCommandBodyOrder() const { return commandBodyOrder; }
+        // The order said `stand` (PullOrderOption::stationary): the opener fires from where the puller stands, and the pull
+        // never moves for it. Set after BeginCommand (which clears it) by the pullback order; ends with the command.
+        void SetCommandStationary(bool stationary) { commandStationary = stationary; }
+        bool IsCommandStationary() const { return commandActive && commandStationary; }
+        // A stationary pull whose shot cannot land from here: the live target is out of the opener's range, or the opener
+        // would be a melee `reach pull` (the weapon's dead zone, a blocker). The pull actions check this before any movement
+        // and cancel the pull (CancelStationaryPull) instead of approaching.
+        bool StationaryShotBlocked(Unit* target) const;
+        void CancelStationaryPull() { SetTarget(nullptr); }
         // How the commanded pull opens (decided on the first RequestPull):
         // wanted from range or not, and why. What the tank can actually do
         // about it is GetRangedBlocker / GetPullActionName.
@@ -111,11 +120,12 @@ namespace ai
             bool wantsRanged;
             PullOpeningReason reason;
             bool pathReachable;
+            bool stationary;
         };
         CommandState SaveCommand() const
         {
             return { commandActive, commandPullback, hadPullBack, commandJoinDelay, returnStartTime,
-                commandRangedOrder, commandBodyOrder, commandWantsRanged, openingReason, pathReachable };
+                commandRangedOrder, commandBodyOrder, commandWantsRanged, openingReason, pathReachable, commandStationary };
         }
         void RestoreCommand(CommandState const& state)
         {
@@ -129,6 +139,7 @@ namespace ai
             commandWantsRanged = state.wantsRanged;
             openingReason = state.reason;
             pathReachable = state.pathReachable;
+            commandStationary = state.stationary;
         }
 
     private:
@@ -163,6 +174,7 @@ namespace ai
         // config and the mob (DecideOpening). Both live and die with the command.
         bool commandRangedOrder;
         bool commandBodyOrder;
+        bool commandStationary;
         bool commandWantsRanged;
         PullOpeningReason openingReason;
         bool pathReachable;

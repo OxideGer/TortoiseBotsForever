@@ -78,6 +78,7 @@ PullStrategy::PullStrategy(PlayerbotAI* ai, std::string pullAction, std::string 
 , commandActive(false)
 , commandRangedOrder(false)
 , commandBodyOrder(false)
+, commandStationary(false)
 , commandWantsRanged(false)
 , openingReason(PullOpeningReason::BodyPull)
 , pathReachable(true)
@@ -323,6 +324,17 @@ float PullStrategy::GetRangedOpeningRange() const
     return range > 0.0f ? range : 0.0f;
 }
 
+bool PullStrategy::StationaryShotBlocked(Unit* target) const
+{
+    if (!target || !target->IsInWorld())
+        return true;
+    // The live action name, as the opening action reads it: a blocked shot (no weapon, ammo, skill, or the target inside the
+    // dead zone at this distance) is a melee `reach pull`, which walks in.
+    if (GetPullActionName() == "reach pull")
+        return true;
+    return ai->GetBot()->GetDistance(target) > GetRange();
+}
+
 float PullStrategy::GetRangedOpeningMinRange() const
 {
     if (pullActionName != "shoot")
@@ -506,6 +518,7 @@ void PullStrategy::OnPullEnded()
     commandPullback = false;
     commandRangedOrder = false;
     commandBodyOrder = false;
+    commandStationary = false;
     commandWantsRanged = false;
     openingReason = PullOpeningReason::BodyPull;
     pathReachable = true;
@@ -524,6 +537,7 @@ void PullStrategy::BeginCommand(bool pullback, bool hadPullBackStrategy, uint32 
     commandPullback = pullback;
     commandRangedOrder = rangedOrder;
     commandBodyOrder = bodyOrder;
+    commandStationary = false;
     reachPullAttempted = false;
     // Until the target is known (RequestPull) the order's own words decide:
     // a pullback and a `ranged` order open from range, a plain pull walks in,

@@ -118,6 +118,8 @@ inline std::string PullOptionText(ai::PullOrderOption const& option)
         text += text.empty() ? "ranged" : " ranged";
     if (option.body)
         text += text.empty() ? "body" : " body";
+    if (option.stationary)
+        text += text.empty() ? "stand" : " stand";
     return text;
 }
 

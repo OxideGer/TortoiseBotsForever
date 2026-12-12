@@ -86,5 +86,51 @@ class WalkerNeighborScanMustBeComplete(unittest.TestCase):
         self.assertIn("in.waitSafe = nearCount == 0 && !f.anyInCombat && (!walker || walker->neighborsRead);", policy)
 
 
+class WalkerPullIsAStationaryShot(unittest.TestCase):
+    """Lead decision (Codex r4 medium): the walker pull's order carries `stand`, and the pull actions check it before any
+    movement, so a walker that closes in cancels the pull instead of sending the tank in."""
+
+    def test_the_policy_sends_stand_only_for_the_walker_pull(self):
+        policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
+        self.assertIn('(r.pullStationary ? " stand" : "")', policy)
+        at = policy.index("r.pullStationary = true;")
+        self.assertLess(at, policy.index("PullUnit(r, f, u, order, nullptr, false, dt, true);", at))
+        self.assertLess(policy.index("PullUnit(r, f, u, order, nullptr, false, dt, true);", at),
+                        policy.index("r.pullStationary = false;", at))
+
+    def test_the_order_option_reaches_the_pull_strategy(self):
+        opening = (ROOT / "ai" / "playerbot" / "PullOpeningPolicy.h").read_text()
+        self.assertIn('word == "stand"', opening)
+        pure = (ROOT / "forever" / "src" / "host" / "run" / "TbRunOrdersPure.h").read_text()
+        self.assertIn("if (option.stationary)", pure)
+        orders = (ROOT / "forever" / "src" / "host" / "TbOrders.cpp").read_text()
+        at = orders.index('if (o.verb == "pullback")')
+        body = orders[at:orders.index('if (o.verb == "focus")', at)]
+        self.assertLess(body.index("strategy->BeginCommand(true"), body.index("SetCommandStationary(option.stationary)"))
+        self.assertLess(body.index("SetCommandStationary(option.stationary)"), body.index('act("pull my target"'))
+
+    def test_both_pull_actions_check_the_flag_before_any_movement(self):
+        actions = (ROOT / "ai" / "playerbot" / "strategy" / "actions" / "PullActions.cpp").read_text()
+        at = actions.index("bool PullAction::Execute(Event& event)")
+        body = actions[at:actions.index("bool PullAction::isPossible()", at)]
+        check = body.index("strategy->IsCommandStationary() && strategy->StationaryShotBlocked(target)")
+        self.assertIn("CancelStationaryPull();", body[check:check + 300])
+        self.assertLess(check, body.index('DoSpecificAction("reach pull"'))
+        self.assertLess(check, body.index("NotePullApproach("))
+        reach = (ROOT / "ai" / "playerbot" / "strategy" / "actions" / "ReachTargetActions.h").read_text()
+        at = reach.index("class ReachPullAction")
+        body = reach[at:reach.index("bool MoveIntoRange(Unit* target, float distance) override", at)]
+        check = body.index("strategy->IsCommandStationary() && strategy->StationaryShotBlocked(target)")
+        self.assertLess(check, body.index("NotePullApproach("))
+        self.assertLess(check, body.index("return ReachTargetAction::Execute(event);"))
+
+    def test_the_block_reads_the_live_action_and_range(self):
+        pull = (ROOT / "ai" / "playerbot" / "strategy" / "generic" / "PullStrategy.cpp").read_text()
+        at = pull.index("bool PullStrategy::StationaryShotBlocked(Unit* target) const")
+        body = pull[at:pull.index("float PullStrategy::GetRangedOpeningMinRange", at)]
+        self.assertIn('GetPullActionName() == "reach pull"', body)
+        self.assertIn("GetDistance(target) > GetRange()", body)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -3415,6 +3415,8 @@ struct Run
     // The walker whose wait pull went out and is being awaited (0 none): a pull that draws no fight within kPullNoFightMs
     // is one of kWaitWalkerPulls, not a ban (AwaitPull leaves it out of neverCame and passed).
     std::uint64_t waitWalkerOutGuid = 0;
+    // Set around the wait's walker PullUnit call only: that pull's order carries `stand` (fire from here, never move).
+    bool pullStationary = false;
     // Whether that order is still out (an order sent once is never re-sent; a chase stopped by a pack withdraws it
     // with `follow`, which clears the bots' explicit attack target and brings them back to the lead).
     bool fleeOrderOut = false;
@@ -17608,7 +17610,10 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
     EndBigWalk(r);
     EnterPhase(r, Phase::AwaitPull);
     r.note = "pulling " + std::to_string(u.entry);
-    order = body ? "pull " + std::to_string(u.guid) + " body" : "pullback " + std::to_string(u.guid);
+    // A wait's walker pull (Run::pullStationary) fires from where the party stands: `stand` has the opening action cancel the
+    // pull when the live target is out of range or inside the weapon's dead zone, never walk or melee in.
+    order = body ? "pull " + std::to_string(u.guid) + " body"
+                 : "pullback " + std::to_string(u.guid) + (r.pullStationary ? " stand" : "");
     ArmStandLeash(r, f, !body && !hop && !walkBack); // #945: a stand-pull row's fight stays at the stand
     ArmStandTankHold(r, f, !body && !hop && !walkBack); // #1016: the tank holds the stand; the opening is logged
     if (body)
@@ -39769,7 +39774,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     if (d.act == WalkerPullAct::Fire)
                     {
                         UnitFact const u = WaitWalkerUnit(f, *walker);
+                        r.pullStationary = true;
                         PullUnit(r, f, u, order, nullptr, false, dt, true);
+                        r.pullStationary = false;
                         // A hold of PullUnit's (the gather, a sap wait, a healer gate) sent nothing and spends none of the
                         // row's kWaitWalkerPulls, nor of its attempts: the same preparation reads it again next tick. A pull
                         // that went out reads its own "pulling <entry>" first; its hold keeps its note.
