@@ -14924,8 +14924,10 @@ static void TestStandPullHeldStandStaysRefusedAfterEarlierReads_1104()
 
 // T22 (the #1104 follow-up, path B): the walk back replays the earlier point and comes to the stand next. A up-to-date
 // refusal never walks the party into the stand without a fresh read: with no read of the stand that tick asks for one
-// and sends no order; read held, the run pauses with the return's refusal; read clear, the walk goes on to the stand.
-// Fails before the fix: the first tick after the earlier point walked straight to the stand (move 50.0), unread.
+// and sends no order; read clear, the walk goes on to the stand. Read held, the return settles on the previous safe
+// point of the way it came and the party rests there (the run goes on from that step); only with every earlier point
+// held too does it pause. Fails before the fix: the first tick after the earlier point walked straight to the stand
+// (move 50.0), unread, and a held read paused the run for good.
 static void TestStandPullFallbackRereadsTheStandBeforePassing_1104()
 {
     DungeonPlan plan;
@@ -14973,7 +14975,7 @@ static void TestStandPullFallbackRereadsTheStandBeforePassing_1104()
     CHECK(Tick(r, arrived).empty()); // no order to the unread stand
     CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
     CHECK(r.note == "walk back: reading the stand of step 3 for live hostiles before walking to it");
-    // The stand read held: the run pauses, never walking the party in.
+    // The stand read held: the return settles on the earlier point (the party rests there) instead of pausing the run.
     Facts standHeld = arrived;
     standHeld.rescueRead = true;
     standHeld.rescueReadX = 50.0f;
@@ -14984,8 +14986,13 @@ static void TestStandPullFallbackRereadsTheStandBeforePassing_1104()
     holder.reachYd = 20.0f;
     standHeld.rescueReach = {holder};
     CHECK(Tick(r, standHeld).empty());
-    CHECK(r.state == State::Paused);
-    CHECK(r.note.find("wipe return refused: the stand of step 3 is still held") == 0);
+    CHECK(r.state == State::Running);
+    CHECK(r.step == 1); // the earlier safe point, never the held stand
+    CHECK(!r.walkBack);
+    CHECK(!r.standRefused);
+    CHECK(r.note.find("wipe return: the stand of step 3 is still held") == 0);
+    CHECK(r.note.find("the party rests at the point of step 2") != std::string::npos);
+    CHECK(r.note.find(".bot run skip") != std::string::npos);
     CHECK(!r.rescueScanWanted);
     // The stand read clear: the walk goes on to it, the refusal is over.
     Run c = Start(&plan, 3);
@@ -15121,8 +15128,9 @@ static void TestStandPullRescueLatchesAnUnreadStand_1104()
 // T24 (the #1104 round 2 MED): a refused stand's refusal survives `.bot run resume`. The resume's step reset and its
 // regroup clear everything of the step, standRefused too; the walk back the resume starts then came to the stand with
 // no refusal and no fresh read of it. The refusal is kept, so the walk back reads the stand before passing it: a held
-// read pauses with the refusal again, a clear one walks to it and ends it. Fails before the fix: the resume cleared
-// the refusal and the walk back walked into the unread stand.
+// read with no earlier safe point left pauses with the refusal (naming the pack and `.bot run skip`), a clear one
+// walks to it and ends it. Fails before the fix: the resume cleared the refusal and the walk back walked into the
+// unread stand.
 static void TestStandPullRefusedStandSurvivesResume_1104()
 {
     DungeonPlan plan;
@@ -15153,6 +15161,9 @@ static void TestStandPullRefusedStandSurvivesResume_1104()
             m.yd = 2.0f;
         }
         arrived.maxMemberYd = 2;
+        // The pack the wipe left stands over the route rows too: no earlier safe point is left for the return.
+        float const packRadius = plan.steps[3].radius;
+        plan.steps[3].radius = 70.0f;
         // The glue's last read was for the earlier point: no read of the stand is left in the facts.
         arrived.rescueRead = false;
         arrived.rescueReach.clear();
@@ -15161,7 +15172,9 @@ static void TestStandPullRefusedStandSurvivesResume_1104()
         CHECK(Tick(r, ReadHeldAt(arrived, 50.0f)).empty());
         CHECK(r.state == State::Paused);
         CHECK(r.note.find("wipe return refused: the stand of step 3 is still held") == 0);
+        CHECK(r.note.find(".bot run skip") != std::string::npos);
         CHECK(r.standRefused);
+        plan.steps[3].radius = packRadius;
         return arrived;
     };
     Run r = Start(&plan, 3);
@@ -15173,10 +15186,6 @@ static void TestStandPullRefusedStandSurvivesResume_1104()
     CHECK(r.walkBack && r.walkBackIdx == 2);
     CHECK(Tick(r, arrived).empty()); // no order to the unread stand
     CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
-    // The stand read held: the run pauses with the return's refusal again.
-    CHECK(Tick(r, ReadHeldAt(arrived, 50.0f)).empty());
-    CHECK(r.state == State::Paused);
-    CHECK(r.note.find("wipe return refused: the stand of step 3 is still held") == 0);
     // The stand read clear: the walk goes on to it and the refusal ends.
     Run c = Start(&plan, 3);
     Facts arrived2 = walkBackToTheHeldStand(c);
@@ -15192,6 +15201,79 @@ static void TestStandPullRefusedStandSurvivesResume_1104()
     standClear.rescueReach.clear(); // read clear: no live hostile holds the stand
     CHECK(Tick(c, standClear) == "move 50.0 0.0 0.0");
     CHECK(!c.standRefused);
+}
+
+// T26 (1212, live Dire Maul West: the wipe-return pause loop at step 87): a stand-row wipe return whose stand the pack
+// that wiped the party still holds must not pause the run for good by it (`.bot run resume` came back to the same
+// refusal every time). It settles on the previous safe point of the way it came and the party rests there; only with
+// no earlier safe point left does it pause, naming the pack and `.bot run skip`. Decision table:
+//   the stand held, an earlier route point clear -> the return lands on that point and the run goes on from its step;
+//   the stand held, every earlier point held too   -> the run pauses, naming the pack, and `.bot run skip` is the way past;
+//   that pause, the pack gone                      -> `.bot run resume` walks the party back to the stand and the run goes on.
+static void TestStandPullHeldStandRestsAtTheEarlierPoint_1212()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
+        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, ai::kPlanFlagStandPull)};
+    // The walk back armed to the route row before the stand: the lead bot on it, the stand the next point to walk.
+    auto walkBackBesideTheStand = [&plan](Run& r)
+    {
+        r.checkpoint = 2;
+        r.routeKnown = true;
+        StandRow1104Wipe(r, 105.0f);
+        Facts up = StandRow1104Up(105.0f);
+        CHECK(Tick(r, up).empty());
+        CHECK(r.strandDue && r.strandWipe && r.wipeReturnStandRow && r.strandIdx == 2);
+        Facts held = ReadHeldAt(up, 50.0f);
+        held.members[0].yd = 1000.0f; // a member on another map stops the rescue before it moved
+        CHECK(Tick(r, held).empty());
+        CHECK(r.walkBack && r.walkBackIdx == 1);
+        Facts arrived = held;
+        arrived.leadX = 30.0f;
+        Tick(r, arrived);
+        CHECK(r.walkBack && r.walkBackIdx == 2);
+        // The party is back together beside the lead bot: the off-map member was only there to stop the rescue.
+        for (MemberFact& m : arrived.members)
+        {
+            m.x = 30.0f;
+            m.yd = 2.0f;
+        }
+        arrived.maxMemberYd = 2;
+        return arrived;
+    };
+    // Row 1: an earlier route point is clear -> the return lands there (the party rests) instead of pausing.
+    {
+        Run r = Start(&plan, 3);
+        Facts arrived = walkBackBesideTheStand(r);
+        CHECK(Tick(r, ReadHeldAt(arrived, 50.0f)).empty());
+        CHECK(r.state == State::Running);
+        CHECK(r.step == 1); // the earlier safe point, never the stand of step 3
+        CHECK(!r.walkBack);
+        CHECK(!r.wipeReturnDue && !r.wipeReturnOwed && !r.wipeReturnStandRow);
+        CHECK(r.note.find("wipe return: the stand of step 3 is still held") == 0);
+        CHECK(r.note.find("the party rests at the point of step 2") != std::string::npos);
+        CHECK(r.note.find(".bot run skip") != std::string::npos);
+    }
+    // Row 2: the pack's outline holds every earlier route point too -> the run pauses, naming the pack, with the way
+    // past it.
+    Run n = Start(&plan, 3);
+    Facts arrived = walkBackBesideTheStand(n);
+    float const packRadius = plan.steps[3].radius;
+    plan.steps[3].radius = 70.0f;
+    CHECK(Tick(n, ReadHeldAt(arrived, 50.0f)).empty());
+    CHECK(n.state == State::Paused);
+    CHECK(n.note.find("wipe return refused: the stand of step 3 is still held") == 0);
+    CHECK(n.note.find("the pack of step 4") != std::string::npos);
+    CHECK(n.note.find(".bot run skip") != std::string::npos);
+    plan.steps[3].radius = packRadius;
+    // Row 3: the pack moved (the stand reads clear) -> the resume's walk back goes on to the stand.
+    Facts standClear = ReadHeldAt(arrived, 50.0f);
+    standClear.rescueReach.clear(); // read clear: no live hostile holds the stand
+    CHECK(Resume(n));
+    CHECK(Tick(n, standClear).empty()); // the regroup ends and the walk back to the stand is armed
+    CHECK(n.walkBack && n.walkBackIdx == 2);
+    CHECK(Tick(n, standClear) == "move 50.0 0.0 0.0");
+    CHECK(!n.standRefused);
 }
 
 // Issue #828 (round 3): the return is tried before the walk back and a refusal a wait clears keeps the regroup on
@@ -67023,6 +67105,7 @@ int main()
     TestStandPullRescueLatchesTheHeldStand_1104();
     TestStandPullRescueLatchesAnUnreadStand_1104();
     TestStandPullRefusedStandSurvivesResume_1104();
+    TestStandPullHeldStandRestsAtTheEarlierPoint_1212();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
     TestWipeReturnReadsEveryCandidate();

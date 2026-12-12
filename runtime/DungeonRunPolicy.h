@@ -22487,7 +22487,8 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
     // #1104 follow-up: the walk back came to the stand of a stand-row return the return refused (standRefused). The
     // read that refused it was for the stand; a read of an earlier point since says nothing about the stand, and a walk
     // straight through it pulls what is in reach. It reads the stand again first: no order this tick, then the walk
-    // when the read is clear, the return's refusal (a pause) when it is still held or its read never answers.
+    // when the read is clear. Still held: the return settles on the previous safe point of the way it came (walking
+    // back there and resting) and only pauses when no earlier point is clear.
     if (r.standRefused && StandPullRowStand(r) && r.plan && r.walkBackIdx + 1 == r.step &&
         r.walkBackIdx < r.plan->steps.size())
     {
@@ -22516,8 +22517,28 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
         r.rescueScanMs = 0; // the stand's read answered
         if (StandPointRefused(f, stand))
         {
-            Pause(r, "wipe return refused: the stand of step " + std::to_string(r.walkBackIdx + 1) +
-                " is still held (the party does not walk back into it)");
+            std::string const standWhat = "the stand of step " + std::to_string(r.walkBackIdx + 1) +
+                (PointInLiquid(&f, stand.x, stand.y, stand.z)
+                        ? std::string(" lies in liquid")
+                        : " is still held by " + WipeReturnHeldBy(r, f, f.team));
+            // #1104 follow-up: the pack that wiped the party still holds the stand. The return picks the previous safe
+            // point of the way it came (StandWalkBackEarlierPoint) and settles there: the party walks back to it and
+            // rests, and the run goes on from its step. A pause here was never cleared by `.bot run resume`: the walk
+            // back came to the same held stand again every time.
+            std::size_t const earlier = StandWalkBackEarlierPoint(r, f, r.walkBackIdx);
+            if (earlier != static_cast<std::size_t>(-1))
+            {
+                r.walkBack = false;
+                r.walkBackDirect = false;
+                r.directLosWalk = false;
+                r.rescueScanWanted = false;
+                WipeReturnLanded(r, earlier,
+                    "wipe return: " + standWhat + ": the party rests at the point of step " +
+                        std::to_string(earlier + 1) + " instead and the run goes on from there ('.bot run skip' passes the pull)");
+                return true;
+            }
+            Pause(r, "wipe return refused: " + standWhat +
+                " (the party does not walk back into it); '.bot run skip' passes the pull");
             r.rescueScanWanted = false;
             return true;
         }
