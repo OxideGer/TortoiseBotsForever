@@ -62899,7 +62899,7 @@ static void TestFleeTowardAnUnpulledPackIsNoChase()
 }
 
 // Maraudon orange step 69 (live run maro-s1-0718): a full-rest row's party was jumped, the tank stood out of combat
-// (no stay, no order) for 110 s while a vine casting from its camp and two Sisters killed four members. On a rest row
+// the tank takes the mob that hits a party member within 25 yd (a caster from its camp is left to the party: no unit list is read on a rest row, so the tank is not walked into a pack); a pack that does not hit the party is
 // the tank takes the mob that hits a party member, a caster at range included; a pack that does not hit the party is
 // no pick, and a runner at 3 % is never chased into its pack.
 static DungeonPlan RestFullPlan()
@@ -62926,9 +62926,8 @@ static Facts RestFightParty()
 static void TestRestRowFightTankTakesTheMobOnTheParty()
 {
     DungeonPlan plan = RestFullPlan();
-    // A vine casting at the priest from where it stands, 14 yd from the tank.
-    UnitFact vine = Hitter(6, 12220, 14.0f, true);
-    vine.castingAtRange = true;
+    // A mob in melee reach of the priest (a Sister), 14 yd from the tank.
+    UnitFact vine = Hitter(6, 11794, 14.0f, true);
     {
         Run r = Start(&plan);
         Facts f = RestFightParty();
@@ -62958,11 +62957,29 @@ static void TestRestRowFightTankTakesTheMobOnTheParty()
         Facts f = RestFightParty();
         CHECK(Tick(r, f) == "rest");
         UnitFact farVine = vine;
-        farVine.distLead = kRestGuardYd + 5.0f;
+        farVine.distLead = kRestGuardYd + 5.0f; // a melee mob this far off hits a bot out of the tank's rest spot
         f.anyInCombat = true;
         f.partyAttackers = {farVine};
         CHECK(GuardTarget(r, f) == nullptr);
         f.partyAttackers[0].distLead = kRestGuardYd - 1.0f;
+        CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+    }
+    // A caster hitting from its camp (a vine; idle hostiles beside it, whether the host read them or not: campIdle 2 or 0) is
+    // not walked to: the tank is not drawn into the pack. Within a step of the tank it is taken.
+    for (std::uint32_t idle : {0u, 2u})
+    {
+        Run r = Start(&plan);
+        Facts f = RestFightParty();
+        CHECK(Tick(r, f) == "rest");
+        UnitFact caster = Hitter(8, 12220, 14.0f, true);
+        caster.castingAtRange = true;
+        caster.campIdle = idle;
+        f.anyInCombat = true;
+        f.partyAttackers = {caster};
+        CHECK(GuardTarget(r, f) == nullptr);
+        for (int i = 0; i < 5; ++i)
+            CHECK(Tick(r, f, kGuardWaitMs).find("attack 8") == std::string::npos);
+        f.partyAttackers[0].distLead = kGuardNoWalkYd - 1.0f;
         CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
     }
     // wait_clear and wait_object rows watch too.
@@ -62984,7 +63001,6 @@ static void TestRestRowFightTankTakesTheMobOnTheParty()
 static void TestRestPhaseOnAPullOrBossRowDoesNotDrawTheTank()
 {
     UnitFact vine = Hitter(6, 12220, 14.0f, true);
-    vine.castingAtRange = true;
     DungeonPlan pull;
     pull.steps = {Step(PlanStepKind::Move, 0), PullStep(40, {10471, 10470})};
     DungeonPlan boss;
@@ -63028,7 +63044,6 @@ static void TestRestRowFightLeavesAnIdlePackAlone()
     }
     // One of them hits the priest: it is taken, the idle one is not named.
     UnitFact hit = Hitter(40, 12220, 20.0f, true);
-    hit.castingAtRange = true;
     f.partyAttackers = {hit};
     CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
     CHECK(Tick(r, f) == "attack 40 Tanky");

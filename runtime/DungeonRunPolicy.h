@@ -28724,9 +28724,16 @@ inline bool RestWaitRow(const Run& r)
     const PlanStep* const s = Current(r);
     return s && (s->kind == PlanStepKind::Rest || s->kind == PlanStepKind::WaitClear || s->kind == PlanStepKind::WaitObject);
 }
-// On such a row the guard picks only a mob within this of the tank (idle at the party's rest spot): a caster hitting from its
-// own camp farther off is left to the DPS, so the tank is not drawn into an un-pulled pack.
+// On such a row the guard picks only a mob within this of the tank (idle at the party's rest spot) ...
 constexpr float kRestGuardYd = 25.0f;
+// ... and never a caster that hits from where it stands (castingAtRange) farther than kGuardNoWalkYd from the tank: the tank
+// would walk to its camp, and the host cannot tell whether an un-pulled pack stands by it (campIdle is not read live; no unit
+// list is read on a rest row), so the party fights it where it stands, the DPS and the healer. A mob that comes to the party
+// (melee reach, or a caster within a step) is taken as on any row.
+inline bool RestGuardLeavesAlone(const UnitFact& u)
+{
+    return u.distLead > kRestGuardYd || (u.castingAtRange && u.distLead > kGuardNoWalkYd);
+}
 
 // A raid's trash fight: the guard hands a loose mob to an off-tank instead of
 // the lead bot, which holds its stand for the boss. Never on a boss step or a
@@ -29727,7 +29734,7 @@ inline bool GuardEligible(const UnitFact& u, float holdRadius, const Run* capped
         return false;
     if (holdRadius <= 0.0f && GuardLeavesCampAlone(u))
         return false;
-    if (holdRadius <= 0.0f && capped && RestWaitRow(*capped) && u.distLead > kRestGuardYd)
+    if (holdRadius <= 0.0f && capped && RestWaitRow(*capped) && RestGuardLeavesAlone(u))
         return false;
     if (holdRadius > 0.0f && (u.distSpot < 0.0f || u.distSpot > holdRadius))
         return false;
