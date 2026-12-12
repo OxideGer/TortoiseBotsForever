@@ -21504,9 +21504,6 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
     // #1104: a stand-row return walks back to its stand even when the run was placed on the pull row (WalkBackPoint's
     // start-step floor names the pull row then, and its `last == r.step` below would schedule no walk at all).
     std::size_t last = StandRowWalkBackPoint(r, WalkBackPoint(r)); // (WalkBackPoint: also the noPathSkips case)
-    // A placed run's lead bot up behind its start step: teleported to the run's first safe point (PlacedRunRescue).
-    if (PlacedRunRescue(r, f))
-        return;
     // #1104 round 4, #1248: a stand-row walk back whose stand the return refused as a landing (live hostiles hold it, or
     // it is in liquid) must not walk into it, and never ends in a pull from where the party stands. The newest point
     // before it that the return's own search accepts is the target (the one return decision: DecideReturnTarget), even
@@ -21525,6 +21522,11 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
     // here rather than at the callers so a walk that schedules nothing (the lead bot already on the waypoint) owes it too.
     if (standRow != static_cast<std::size_t>(-1))
         r.standArrivalOwed = true;
+    // The debt is recorded before the walk back takes any way: a placed run's rescue teleports the lead bot to a point on
+    // the way it came (a move waypoint, short of a rest or hold stand), and a walk that never starts still owes the stand.
+    // A placed run's lead bot up behind its start step: teleported to the run's first safe point (PlacedRunRescue).
+    if (PlacedRunRescue(r, f))
+        return;
     // A stand row with no walk point of the run's own (a rest or hold row right before a pull the run was placed on) can
     // not be walked to: a refusal of it is resolved here, before the no-waypoint exit below hands the pull back.
     bool const noWalkPoint = ReturnStandWalkPoint(r) == static_cast<std::size_t>(-1);
@@ -23780,6 +23782,52 @@ inline bool StandArrivalGate(Run& r, const Facts& f, std::uint32_t dt, std::stri
     return true;
 }
 
+// #1248: a walk back that owes the stand's arrival (standArrivalOwed) and is about to replay the stand's own move point
+// (a move row: ReturnStandWalkPoint) reads the stand before the move to it goes out, as the arrival gate's own order does.
+// The resume live gate reads only a resume's replay (resumeGateOn); the walk back of a wipe, a revive away or a
+// whole-party stop would otherwise walk the party into the pack that holds the stand before any stand check runs. A lead
+// bot already at the point walked in nothing: nothing is read then (the arrival gate's proximity clears the debt). True:
+// the tick ends here (waiting for the read or paused).
+inline bool StandReplayReadGate(Run& r, const Facts& f, std::uint32_t dt)
+{
+    if (!r.standArrivalOwed || r.standRefused || !r.plan)
+        return false;
+    std::size_t const standIdx = WipeReturnStandRowIdx(r);
+    if (standIdx == static_cast<std::size_t>(-1) || standIdx >= r.plan->steps.size() || standIdx != r.walkBackIdx)
+        return false;
+    const PlanStep& stand = r.plan->steps[standIdx];
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, stand.x, stand.y, stand.z) <= kArriveYd)
+        return false;
+    if (RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr)
+    {
+        // The read's own wait, bounded as the refusal gate's: a stand the glue never answers for must not hold the walk
+        // back for ever.
+        if (!r.rescueScanWanted ||
+            ai::PlanDistance(r.rescueScanX, r.rescueScanY, r.rescueScanZ, stand.x, stand.y, stand.z) > kArriveYd)
+            r.rescueScanMs = 0;
+        r.rescueScanMs += dt;
+        if (r.rescueScanMs >= kRescueScanWaitMs)
+        {
+            Pause(r, "walk back: the stand of step " + std::to_string(standIdx + 1) +
+                " did not answer its live read (the party does not walk back into it)");
+            r.rescueScanWanted = false;
+            return true;
+        }
+        RequestRescueScan(r, standIdx);
+        r.note = "walk back: reading the stand of step " + std::to_string(standIdx + 1) +
+            " for live hostiles before walking to it";
+        return true;
+    }
+    r.rescueScanMs = 0; // the stand's read answered
+    r.rescueScanWanted = false;
+    if (StandPointRefused(f, stand))
+    {
+        r.standRefused = true; // the refusal gate at the point reads it again and pauses while it is held
+        return true;
+    }
+    return false;
+}
+
 // #1248: the party's arrival at the selected stand is still owed and it is not there: the recovery rest waits (a rest at the
 // spot the walk ended on is beside the pack, or at a waypoint with the stand still ahead); it is taken at the stand.
 inline bool StandArrivalPending(const Run& r, const Facts& f)
@@ -23833,6 +23881,10 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
     if (r.standRefused && (r.walkBackIdx == standWalkPoint ||
             (standWalkPoint == static_cast<std::size_t>(-1) && r.walkBackIdx >= r.step)) &&
         StandRefusalGate(r, f, dt))
+        return true;
+    // A stand not (yet) refused that the replay is about to walk into is read first (StandReplayReadGate): a held one is
+    // latched above, and the gate at the point pauses with the refusal.
+    if (StandReplayReadGate(r, f, dt))
         return true;
     if (r.walkBackIdx >= r.step)
     {

@@ -15929,6 +15929,84 @@ static void TestStandArrivalIsOwedWithoutTheTeleportReturn_1248()
     CHECK(!r.standArrivalOwed);
 }
 
+// #1248 (Codex r2, named row): a placed run's lead bot that revived behind its start step is teleported by PlacedRunRescue
+// to a point on the way it came, a move waypoint short of the REST stand the row's return goes to. The walk back that
+// follows owes the stand's arrival too: the rescue never spends it. Fails before the fix: StartWalkBack returned at the
+// rescue, before the debt was latched, and the pull row went on 30 yd short of its stand.
+static void TestPlacedRunRescueStillOwesTheStand_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f), Step(PlanStepKind::Move, 100.0f),
+        Step(PlanStepKind::Rest, 130.0f), PullStep(160.0f, {1})};
+    Run r = Start(&plan, 4);
+    r.startStep = 2; // the host placed the run on the third row
+    r.checkpoint = 2;
+    r.routeKnown = true;
+    Facts f = StandRow1104Up(5.0f); // the lead bot revived at the entrance, behind the start step
+    f.seen = false;
+    StartWalkBack(r, f);
+    CHECK(r.strandDue && r.strandIdx == 2); // the safe point on the way it came, a move waypoint
+    CHECK(r.standArrivalOwed);              // fails before the fix: the rescue returned before the debt was latched
+    // The rescue landed the lead bot on that waypoint and the replay is over: the pull row is 30 yd short of its REST
+    // stand, so it is never pulled from here. The stand's own read is asked for, no order goes out unread.
+    r.strandDue = false;
+    r.strandOn = false;
+    r.walkBack = false;
+    Facts at = StandRow1104Up(100.0f);
+    at.seen = false;
+    CHECK(Tick(r, at).find("pull") == std::string::npos);
+    CHECK(r.standArrivalOwed && r.rescueScanWanted && r.rescueScanX == 130.0f);
+    Facts clear = at;
+    clear.rescueRead = true;
+    clear.rescueReadX = 130.0f;
+    clear.rescueReadY = 0.0f;
+    clear.rescueReadZ = 0.0f;
+    clear.rescueReach.clear();
+    CHECK(Tick(r, clear) == "move 130.0 0.0 0.0");
+    Facts on = StandRow1104Up(130.0f);
+    on.seen = false;
+    Tick(r, on);
+    CHECK(!r.standArrivalOwed);
+}
+
+// #1248 (Codex r2, named row): a recovery walk back that replays the stand's own move point reads the stand before the
+// move to it goes out. The resume live gate reads only a resume's replay, and this walk back armed no teleport (the
+// walk-back rescue is off), so nothing else would read the point: the party walked into the pack holding it. Fails before
+// the fix: the move to the held stand went out unread.
+static void TestWalkBackReadsTheStandBeforeEnteringIt_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1})};
+    Run r = Start(&plan, 2);
+    r.wipeReturnStandRow = true; // the return goes to the stand of step 2, the move row itself
+    Facts f = StandRow1104Up(10.0f);
+    f.walkBackRescue = false; // no teleport: the walk back replays the points
+    f.resumeLiveGate = false; // and no resume live gate reads the replay
+    StartWalkBack(r, f);
+    CHECK(r.walkBack && r.walkBackIdx == 1 && r.standArrivalOwed);
+    // The replay's next point is the stand (x 50): it is read before the walk to it goes out.
+    CHECK(Tick(r, f).empty());
+    CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
+    // A held read is the return's own refusal: the walk never goes into the pack.
+    Run held = r;
+    CHECK(Tick(held, ReadHeldAt(f, 50.0f)).empty());
+    CHECK(held.standRefused && held.state == State::Running);
+    CHECK(Tick(held, ReadHeldAt(f, 50.0f)).empty());
+    CHECK(held.state == State::Paused);
+    CHECK(held.note.find("wipe return refused: the stand of step 2 is still held") == 0);
+    // A clear read lets the walk go on to the stand.
+    Facts clear = f;
+    clear.rescueRead = true;
+    clear.rescueReadX = 50.0f;
+    clear.rescueReadY = 0.0f;
+    clear.rescueReadZ = 0.0f;
+    clear.rescueReach.clear();
+    std::string const seen = Tick(r, clear);
+    CHECK(seen.find("pull") == std::string::npos);
+    CHECK(!r.standRefused && !r.rescueScanWanted);
+    CHECK(r.note.find("reading the stand of step 2") == std::string::npos);
+}
+
 // #1248 (Codex r8): an injured party off the stand with its arrival owed walks to the stand BEFORE it rests (the recovery
 // rest beside the pack, or at an earlier waypoint, is what the walk back is meant to avoid); it rests at the stand and only
 // then pulls. With the teleport return off or the stand refused the same order holds.
@@ -71937,6 +72015,8 @@ int main()
     TestRefusedStandWithNoFallbackPauses_1248();
     TestLeadRevivedAwayWalksToTheStandBeforeThePull_1248();
     TestWholePartyStopWalksToTheStandBeforeThePull_1248();
+    TestPlacedRunRescueStillOwesTheStand_1248();
+    TestWalkBackReadsTheStandBeforeEnteringIt_1248();
     TestDeadLeadOwedStandWaitsForTheRegroup_1248();
     TestFullWipeKeepsTheSelectedStand_1248();
     TestReturnTargetDecisionTable_1248();
