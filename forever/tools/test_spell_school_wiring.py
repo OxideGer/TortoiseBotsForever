@@ -337,7 +337,8 @@ def check_filler_keeps_its_turn(s):
     assert "std::string_view const entry = QueueEntry(name, switchOn);" in body, "Push compares queue entries, not row names"
     assert "if (entry != QueueEntry(queued->getAction()->getName(), switchOn))" in body, \
         "one basket per spell while the switch is off: \"shadow bolt filler\" merges into the queued \"shadow bolt\""
-    assert "basket->setAction(action->getAction());" in body, \
+    merge = function_body(s["queue"], "static void MergeIntoEntry(")
+    assert "basket->setAction(action->getAction());" in merge, \
         "when the higher-relevance request is the plain row, its action is the one the entry runs"
     assert "TORTOISEBOTS_CORE_FOREVER" not in body, \
         "the queue asks the seam: the key at 0 and the Turtle build keep dev's one-entry queue"
@@ -368,9 +369,12 @@ def check_one_basket_after_a_switch_reload(s):
     # basket lives (Queue::RemoveExpired would drop it after its lifetime; the fold makes it immediate).
     body = function_body(s["queue"], "void Queue::Push(")
     assert "iter = actions.erase(iter);" in body, "a second basket for the entry is removed by the fold"
-    assert "delete queued->getAction();" in body and "delete queued;" in body, \
-        "the folded basket's node and basket are freed (never leaked)"
-    assert "queued->setAction(nullptr);" in body, \
+    # The fold goes through the push's own merge (MergeIntoEntry), which consumes the folded basket: it frees the basket,
+    # and frees its node only when the entry did not take that node over (never leaked, never freed twice).
+    merge = function_body(s["queue"], "static void MergeIntoEntry(")
+    assert "MergeIntoEntry(basket, queued);" in body, "the fold merges the later basket with the push's own rule"
+    assert "delete action;" in merge, "the folded basket is freed (never leaked)"
+    assert "if (basket->getAction() != action->getAction())" in merge and "delete actionNode;" in merge, \
         "the node the fold takes over is not freed twice"
     assert body.index("iter = actions.erase(iter);") < body.index("actions.push_back(action);"), \
         "the fold runs before the request is queued"
