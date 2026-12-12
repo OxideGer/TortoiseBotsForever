@@ -74,7 +74,7 @@ class RunReplanWiring(unittest.TestCase):
         # Every plan of the table now in use is compared, so a plan the edit drops rows from counts as a changed one.
         self.assertIn("for (ai::DungeonPlan const* plan : ai::GetDungeonPlans().All())", plan_commands)
         unit_header = text("forever/src/host/run/TbPlanUnits.h")
-        self.assertIn("using UnitVeto = std::function<std::string>(std::unordered_map<std::string, std::vector<StepUnit>> const& staged)>;", unit_header)
+        self.assertIn("using UnitVeto = std::function<std::string(std::unordered_map<std::string, std::vector<StepUnit>> const& staged)>;", unit_header)
         units = text("forever/src/host/run/TbPlanUnits.cpp")
         self.assertIn("return veto(staged->units.store);", units)
         # After every row checked, before the install.
