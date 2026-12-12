@@ -9,6 +9,7 @@
 #include "../forever/src/host/run/TbRunHoldPure.h"
 #include "../forever/src/host/run/TbPlanMatch.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <functional>
 #include <vector>
@@ -36624,6 +36625,10 @@ static void TestWalkerPullDecisionTable()
             [&](WalkerPullIn& in) { prep(in); in.inShot = false; in.partyGathered = true; }, A::Abort, W::LeftShot, false, true},
         {"prepared: out of shot, gather ran its cap -> abort, one attempt spent",
             [&](WalkerPullIn& in) { prep(in); in.inShot = false; in.partyGathered = false; in.gatherMs = kGatherCapMs; }, A::Abort, W::LeftShot, false, true},
+        {"CODEX r3 HIGH: prepared, walker inside the weapon's dead zone (not in shot), party gathered -> abort, never fire",
+            [&](WalkerPullIn& in) { prep(in); in.inShot = false; in.partyGathered = true; }, A::Abort, W::LeftShot, false, true},
+        {"CODEX r3 HIGH: idle, walker inside the dead zone (not in shot) -> no attempt begins",
+            [](WalkerPullIn& in) { in.inShot = false; }, A::Wait, W::None, false, false},
         {"prepared: attempt ran kWaitWalkerTryMs -> abort, one attempt spent",
             [&](WalkerPullIn& in) { prep(in); in.inShot = true; in.tryMs = kWaitWalkerTryMs; }, A::Abort, W::TryCap, false, true},
         {"prepared: attempt one ms short of the cap -> fire",
@@ -36745,6 +36750,107 @@ static void TestWaitClearWalkerPullRechecksTheAreaWhereItFires()
         CHECK(gathers == 1);
         CHECK(r.waitWalkerPullGuid == 0x77 && r.waitWalkerTries == 0);
         CHECK(r.phase == Phase::Gather && r.phaseMs >= 11 * kTickMs);
+    }
+}
+
+// CODEX r3 HIGH: the walker is pulled only from inside the opener's reach, past its dead zone too (Facts::leadShotMinYd:
+// a bow or gun cannot shoot under 8 yd, and a ranged pullback there is a melee `reach pull` that sends the tank in).
+// Eligibility rows by distance: dead zone 8 yd + kWaitWalkerMinMarginYd, shot 30 yd - kShotMarginYd. CODEX r3 MEDIUM: a walker
+// pull that drew no fight (AwaitPull after kPullNoFightMs) is one of kWaitWalkerPulls, not a ban: the same walker is pulled
+// again when it comes back into reach, up to the cap, with no neverCame or passed entry.
+static void TestWaitClearWalkerPullDeadZoneAndRetry()
+{
+    auto Plan = []() {
+        DungeonPlan plan;
+        PlanStep pull = Step(PlanStepKind::Pull, 0.0f, 0.0f, 0.0f);
+        pull.entries = {13533};
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = 600;
+        plan.steps = {pull, clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    auto Walker = [](float x) {
+        PackSpawnFact w = Spawn(0x77, 13533, true, "pack");
+        w.spawnId = 20054127;
+        w.walksPath = true;
+        w.posRead = true;
+        w.x = x;
+        w.y = 0.0f;
+        w.z = 0.0f;
+        w.inSight = true;
+        w.othersNear = 0;
+        return w;
+    };
+    // Distance table: {walker yd, dead zone yd, expected eligible}.
+    struct Row
+    {
+        float yd, deadZone;
+        bool eligible;
+    };
+    for (const Row& row : std::vector<Row>{{6.0f, 8.0f, false},   // inside the dead zone
+                                           {9.0f, 8.0f, false},   // past it, inside the margin
+                                           {10.0f, 8.0f, true},   // at dead zone + margin
+                                           {20.0f, 8.0f, true},
+                                           {25.0f, 8.0f, true},   // at the shot less margin
+                                           {26.0f, 8.0f, false},  // past the shot
+                                           {6.0f, 0.0f, true},    // a spell pull has no dead zone
+                                           {1.0f, 0.0f, false}})  // within the margin of the lead bot itself
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.leadShotYd = 30.0f;
+        f.leadShotMinYd = row.deadZone;
+        f.waitClearSpawns = {Walker(row.yd)};
+        bool const got = WaitWalkerToPull(r, f, plan.steps[1]) != nullptr;
+        if (got != row.eligible)
+            std::printf("    dead-zone row failed: walker %.1f yd, dead zone %.1f yd\n", row.yd, row.deadZone);
+        CHECK(got == row.eligible);
+    }
+    // The wait: a walker inside the dead zone is not pulled (no order, no attempt); once it is past it, it is.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.leadShotYd = 30.0f;
+        f.leadShotMinYd = 8.0f;
+        f.waitClearSpawns = {Walker(6.0f)};
+        for (int i = 0; i < 3; ++i)
+        {
+            CHECK(Tick(r, f).empty());
+            CHECK(r.waitWalkerPullGuid == 0 && r.waitWalkerPulls == 0);
+        }
+        f.waitClearSpawns = {Walker(15.0f)};
+        CHECK(Tick(r, f) == "pullback 119");
+    }
+    // A pull that draws no fight: AwaitPull runs its kPullNoFightMs timeout (the real transition), the walker is not banned,
+    // and it is pulled again when it returns; the third pull is the last of the row.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.leadShotYd = 30.0f;
+        f.waitClearSpawns = {Walker(20.0f)};
+        CHECK(Tick(r, f) == "pullback 119");
+        CHECK(r.waitWalkerPulls == 1);
+        CHECK(r.phase == Phase::AwaitPull);
+        for (std::uint32_t pull = 2; pull <= kWaitWalkerPulls + 1; ++pull)
+        {
+            Tick(r, f, kPullNoFightMs + kTickMs);        // the pull drew no fight: AwaitPull gives it up
+            if (r.waitWalkerPulls == pull - 2 + 1 && pull <= kWaitWalkerPulls)
+                Tick(r, f);                              // the walker is in reach again: the next pull
+            CHECK(!r.neverCame.count(0x77));
+            CHECK(!r.passed.count(0x77));
+            CHECK(!r.unreachable.count(0x77));
+            CHECK(r.state == State::Running && r.step == 1);
+            CHECK(r.waitWalkerPulls == std::min(pull, kWaitWalkerPulls)); // and never past the row's cap
+        }
+        CHECK(Tick(r, f).empty());                       // the cap: the wait only waits
+        CHECK(r.waitWalkerPulls == kWaitWalkerPulls);
     }
 }
 
@@ -67567,6 +67673,7 @@ int main()
     TestWaitClearCountsOnlyThePullsItSent();
     TestWaitClearWalkerPullKeepsItsGather();
     TestWalkerPullDecisionTable();
+    TestWaitClearWalkerPullDeadZoneAndRetry();
     TestWaitClearWalkerPullRechecksTheAreaWhereItFires();
     TestWaitClearGuardRunnerIsFinishedPastTheLeash();
     TestGuardChaseKeepsTheWaitClock();

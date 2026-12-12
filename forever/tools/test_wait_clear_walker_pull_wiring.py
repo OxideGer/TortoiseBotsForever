@@ -46,5 +46,28 @@ class WalkerPullFiresOnlyOnItsDecision(unittest.TestCase):
         self.assertIn("EnterPhase(r, Phase::Wait);", block)
 
 
+class WalkerPullStaysOutsideTheDeadZone(unittest.TestCase):
+    def test_the_glue_reads_the_dead_zone_and_the_policy_keeps_the_walker_past_it(self):
+        facts = (ROOT / "forever" / "src" / "host" / "run" / "TbRunFacts.cpp").read_text()
+        self.assertIn("f.leadShotMinYd = f.leadShotYd > 0.0f && pull ? pull->GetRangedOpeningMinRange() : 0.0f;", facts)
+        pull = (ROOT / "ai" / "playerbot" / "strategy" / "generic" / "PullStrategy.cpp").read_text()
+        at = pull.index("float PullStrategy::GetRangedOpeningMinRange() const")
+        body = pull[at:pull.index("std::string PullStrategy::GetPreActionName", at)]
+        self.assertIn("minRange > 0.0f ? minRange : 8.0f", body)
+        policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
+        at = policy.index("inline const PackSpawnFact* WaitWalkerToPull(")
+        body = policy[at:policy.index("inline UnitFact WaitWalkerUnit(", at)]
+        self.assertIn("yd >= f.leadShotMinYd + kWaitWalkerMinMarginYd", body)
+
+    def test_a_walker_pull_that_drew_no_fight_is_no_ban(self):
+        policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
+        at = policy.index("inline void AwaitPull(Run& r)")
+        body = policy[at:policy.index("// The row's units a pull or boss step still has open", at)]
+        self.assertIn("r.pullGuid == r.waitWalkerOutGuid", body)
+        self.assertIn("if (r.pullHop && !walkerPull)", body)
+        self.assertIn("!walkerPull && it != r.pullTries.end()", body)
+        self.assertIn("r.waitWalkerOutGuid = walker->guid;", policy)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -323,6 +323,18 @@ float PullStrategy::GetRangedOpeningRange() const
     return range > 0.0f ? range : 0.0f;
 }
 
+float PullStrategy::GetRangedOpeningMinRange() const
+{
+    if (pullActionName != "shoot")
+        return 0.0f; // a pull spell has no dead zone here
+    const Item* weapon = ai->GetBot()->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED);
+    float maxRange = 0.0f;
+    float minRange = 0.0f;
+    // The same dead zone GetRangedBlocker(distance) reads: no range data, or no minimum on it, is 8 yd.
+    bool const hasRange = ai->GetSpellRange(ShootSpellOf(weapon ? weapon->GetTemplate() : nullptr), &maxRange, &minRange);
+    return hasRange && minRange > 0.0f ? minRange : 8.0f;
+}
+
 std::string PullStrategy::GetPreActionName() const
 {
     std::string modPullActionName = preActionName;

@@ -283,6 +283,8 @@ constexpr std::uint32_t kIdleStallMs = 90000;
 // a firing stand first. The margin is the module's own ReachPullAction margin
 // (the walk of a ranged pull stops this much inside the shot's range).
 constexpr float kShotMarginYd = 5.0f;
+// A wait's walker pull needs the walker this far past the opener's dead zone (it walks on between the read and the pull).
+constexpr float kWaitWalkerMinMarginYd = 2.0f;
 constexpr std::uint32_t kShotStandTries = 2;      // firing stands walked to per unit and step, then the order as before
 constexpr std::uint32_t kShotStillWaitMs = 3000;  // a moving tank is waited for this long before the stand rule judges it
 // AiPlayerbot.DungeonRunStandDiscipline: a tank or melee is at the plan's stand when it stands this close to the
@@ -2743,6 +2745,10 @@ struct Facts
     // (0 on every other row), from PullStrategy::GetRangedOpeningRange, which counts
     // a ranged pull spell (Faerie Fire, Lightning Bolt) too; under 20 yd reads 0.
     float leadShotYd = 0.0f;
+    // The nearest a target may stand for that opener to land (the weapon's dead zone: PullStrategy::GetRangedOpeningMinRange,
+    // 8 yd for a shoot, bow, gun or crossbow pull; 0 for a spell pull and when there is no shot). Read with leadShotYd on a
+    // wait_clear step only: the wait's walker pull is a ranged pullback, which inside this zone becomes a melee `reach pull`.
+    float leadShotMinYd = 0.0f;
     // The firing stand the policy asked for (Run::shotStandFor), read this
     // tick: the lead bot's navmesh path to that unit walked back from the unit
     // end to the first point within leadShotYd - kShotMarginYd that sees it
@@ -3401,6 +3407,9 @@ struct Run
     std::uint64_t waitWalkerPullGuid = 0;
     std::uint32_t waitWalkerTryMs = 0;
     std::uint32_t waitWalkerTries = 0;
+    // The walker whose wait pull went out and is being awaited (0 none): a pull that draws no fight within kPullNoFightMs
+    // is one of kWaitWalkerPulls, not a ban (AwaitPull leaves it out of neverCame and passed).
+    std::uint64_t waitWalkerOutGuid = 0;
     // Whether that order is still out (an order sent once is never re-sent; a chase stopped by a pack withdraws it
     // with `follow`, which clears the bots' explicit attack target and brings them back to the lead).
     bool fleeOrderOut = false;
@@ -5824,6 +5833,7 @@ inline void ResetStep(Run& r)
     r.waitWalkerPullGuid = 0;
     r.waitWalkerTryMs = 0;
     r.waitWalkerTries = 0;
+    r.waitWalkerOutGuid = 0;
     r.fleeRoundPending = false;
     r.fleeRoundStep = static_cast<std::size_t>(-1);
     r.fleeRoundGuid = 0;
@@ -17631,14 +17641,18 @@ inline void AwaitPull(Run& r)
 {
     if (r.phaseMs < kPullNoFightMs)
         return;
+    // A wait's walker pull that drew no fight is no ban: the same walker may come back into reach, and the wait's own
+    // kWaitWalkerPulls (and kMaxPullsPerTarget) are its cap.
+    bool const walkerPull = r.pullGuid != 0 && r.pullGuid == r.waitWalkerOutGuid;
+    r.waitWalkerOutGuid = 0;
     auto it = r.pullTries.find(r.pullGuid);
-    if (it != r.pullTries.end() && it->second >= kPullTriesPerUnit)
+    if (!walkerPull && it != r.pullTries.end() && it->second >= kPullTriesPerUnit)
     {
         r.passed.insert(r.pullGuid);
         if (r.patrolSeen.count(r.pullGuid))
             r.patrolGaveUp.insert(r.pullGuid); // a patroller that never came: not waited for again this run
     }
-    if (r.pullHop)
+    if (r.pullHop && !walkerPull)
         r.neverCame.insert(r.pullGuid);
     r.pullGuid = 0;
     r.pullHop = false;
@@ -20228,6 +20242,7 @@ inline const PackSpawnFact* WaitWalkerToPull(const Run& r, const Facts& f, const
         if (WaitClearSpawnHolds(r, w) && w.walksPath && !w.unread && w.posRead && w.alive && w.hostile && w.attackable &&
             !w.evading && !w.fleeing && !w.engaged && w.inSight && w.othersNear == 0 &&
             yd <= kWaitWalkerPullYd && f.leadShotYd > kShotMarginYd && yd <= f.leadShotYd - kShotMarginYd &&
+            yd >= f.leadShotMinYd + kWaitWalkerMinMarginYd &&
             std::fabs(w.z - f.leadZ) <= kWaitGuardZYd && !PointNearLivePack(r, f.team, w.x, w.y, w.z) &&
             !r.passed.count(w.guid) && !r.unreachable.count(w.guid) && !r.neverCame.count(w.guid))
             return &w;
@@ -39755,6 +39770,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                         if (r.state == State::Running && r.phase == Phase::AwaitPull)
                         {
                             ++r.waitWalkerPulls;
+                            r.waitWalkerOutGuid = walker->guid;
                             r.waitWalkerPullGuid = 0;
                             r.waitWalkerTryMs = 0;
                             r.note = "wait: its walker " + std::to_string(walker->entry) + " spawn " +
