@@ -4749,6 +4749,9 @@ struct Run
         // (WaterReleaseBegin's own stall window): first read, a return to the read after a gap (a left unit, an incomplete or
         // hp-less read), or a read where it was not out of reach in the liquid, start it over.
         std::uint32_t seenAt = 0;
+        // Its raw hp at the last read: any read under it (a swimmer healed above its low and being hit again) starts the
+        // same stall window over, the fight-wide low mark notwithstanding.
+        std::uint32_t lastHealth = 0;
         bool fell = false;     // it has set a new low in this fight while hittable (at is that time)
         bool hittable = false; // ... on its last read: attackable or a party member's victim
         bool inRead = false;   // ... and it was in the last tick's read
@@ -33385,7 +33388,8 @@ inline bool WaterReleaseBegin(Run& r, const Facts& f)
         if (!u.maxHealth || r.waterRevoked.count(u.guid) || !UnitOutOfReachInLiquid(f, u))
             return false;
         auto const mark = r.fightHp.find(u.guid);
-        if (mark == r.fightHp.end() || r.fightHpMs - mark->second.seenAt < kFightProgressWindowMs)
+        if (mark == r.fightHp.end() || r.fightHpMs - mark->second.seenAt < kFightProgressWindowMs ||
+            u.health < mark->second.lastHealth) // hp lost on this very read, before the watch has seen it
             return false;
         std::uint32_t const pm =
             static_cast<std::uint32_t>(static_cast<std::uint64_t>(u.health) * 1000u / u.maxHealth);
@@ -35270,6 +35274,7 @@ inline FightProgress FightProgressTick(Run& r, const Facts& f, std::uint32_t dt)
                 mark.entry = u.entry;
                 mark.low = pm;
                 mark.seenAt = now;
+                mark.lastHealth = u.health;
                 mark.hittable = hittable;
                 mark.inRead = true;
                 if (!u.health && hittable)
@@ -35280,6 +35285,9 @@ inline FightProgress FightProgressTick(Run& r, const Facts& f, std::uint32_t dt)
             Run::HpLow& mark = had->second;
             if (!mark.inRead || !UnitOutOfReachInLiquid(f, u))
                 mark.seenAt = now; // a gap in the read, or not out of reach in the liquid: the stall window starts over
+            if (u.health < mark.lastHealth)
+                mark.seenAt = now; // it lost hp since the last read: it is being fought
+            mark.lastHealth = u.health;
             if (pm + kFightProgressPermille <= mark.low || (!u.health && mark.low))
             {
                 mark.low = pm;

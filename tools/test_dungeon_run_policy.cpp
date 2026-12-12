@@ -3983,6 +3983,7 @@ static void SeedSwimmerMark(Run& r)
     mark.hittable = true;
     mark.inRead = true;
     mark.seenAt = 0;
+    mark.lastHealth = 95;
     r.fightHp[7] = mark;
 }
 
@@ -4319,6 +4320,23 @@ static void TestWaterReleaseDecisionTable()
     returning.fightHp.erase(8);
     returning.fightHp[fish.guid].seenAt = returning.fightHpMs - kFightProgressWindowMs;
     CHECK(WaterReleaseBegin(returning, f));
+    // Codex r8 high: a swimmer healed above an old low and hit again without crossing it is being fought: hp lost on the
+    // ceiling's own read, or on any read of its window, keeps it (the window starts over at the loss).
+    Run healedHit = WaterCeilingRun(&plan);
+    healedHit.fightHp[fish.guid].low = 400; // it fell to 40 % earlier, long ago, and healed to 95 %
+    CHECK(WaterReleaseBegin(healedHit, f) && healedHit.waterReleased.size() == 1);
+    Run hitNow = WaterCeilingRun(&plan);
+    hitNow.fightHp[fish.guid].low = 400;
+    UnitFact hitDown = fish;
+    hitDown.health = 70; // under last read's 95, above the old low's 40
+    Facts hitDownRead = f;
+    hitDownRead.engagedUnits = {hitDown};
+    CHECK(!WaterReleaseBegin(hitNow, hitDownRead));
+    FightProgressTick(hitNow, hitDownRead, kTickMs);
+    CHECK(hitNow.fightHp.at(fish.guid).seenAt == hitNow.fightHpMs && hitNow.fightHp.at(fish.guid).lastHealth == 70);
+    CHECK(!WaterReleaseBegin(hitNow, hitDownRead));
+    hitNow.fightHp[fish.guid].seenAt = hitNow.fightHpMs - kFightProgressWindowMs; // a full quiet window at 70 % after it
+    CHECK(WaterReleaseBegin(hitNow, hitDownRead));
     Run surfacing = WaterCeilingRun(&plan);
     Facts nearLead = DeepFightFacts(-34.0f); // the fish is no longer 5 yd under the lead bot
     nearLead.engagedUnits = {fish};
