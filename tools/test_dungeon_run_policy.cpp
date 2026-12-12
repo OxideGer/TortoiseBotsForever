@@ -25242,6 +25242,40 @@ static void TestStrandedJoinPassesOverAWetMember()
     CHECK(!MemberGroupPoint(f, -422.4f, 82.4f, -172.9f, group, &r.rescueJoinHeldBy, &r.rescueJoinHeldAt));
 }
 
+// Codex r7 12-12: a member's spot whose landing scan never answers (grids unloaded) is passed over for the next member, which is
+// scanned and joined when clear; the unreadable spot is probed again once the hold clears its list.
+static void TestStrandedJoinPassesOverAnUnreadSpot()
+{
+    Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
+    MemberFact a = Mem("Aaa", 0);
+    a.x = -400.0f;
+    a.y = 120.0f;
+    a.z = -172.9f;
+    a.yd = 100.0f;
+    MemberFact b = Mem("Bbb", 0);
+    b.x = -385.0f;
+    b.y = 135.0f;
+    b.z = -172.9f;
+    b.yd = 110.0f;
+    f.members = {f.members[0], a, b};
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, -460.0f, 50.0f, -172.9f), Step(PlanStepKind::Move, -422.4f, 82.4f, -172.9f)};
+    Run r = Start(&plan, 1);
+    MemberGroup group;
+    CHECK(MemberGroupPoint(f, -422.4f, 82.4f, -172.9f, group, &r.rescueJoinHeldBy, &r.rescueJoinHeldAt) && group.nearest == "Aaa");
+    // The first member's scan never answers: the wait runs out.
+    PartyJoinRead jr = PartyJoinRead::Waiting;
+    for (int i = 0; i < 8 && jr == PartyJoinRead::Waiting; ++i)
+        jr = ReadPartyJoin(r, f, group, kTickMs);
+    CHECK(jr == PartyJoinRead::Held && !r.rescueJoinHeldWet && r.rescueJoinHeldBy.size() == 1);
+    // The next member is chosen, scanned, and joined once its spot reads clear.
+    CHECK(MemberGroupPoint(f, -422.4f, 82.4f, -172.9f, group, &r.rescueJoinHeldBy, &r.rescueJoinHeldAt) && group.nearest == "Bbb");
+    CHECK(ReadPartyJoin(r, f, group, kTickMs) == PartyJoinRead::Waiting);
+    CHECK(r.rescueScanWanted && r.rescueScanX == -385.0f && r.rescueScanY == 135.0f);
+    RescueReadAt(f, -385.0f, 135.0f, -172.9f);
+    CHECK(ReadPartyJoin(r, f, group, kTickMs) == PartyJoinRead::Clear);
+}
+
 // The same party join when its spot's read is clear on the first answer: it goes out at once.
 static void TestStrandedJoinWithAClearRead()
 {
@@ -68247,6 +68281,7 @@ int main()
     TestStrandedJoinRefusalIsPerSpot();
     TestStrandedJoinTriesTheNextMember();
     TestStrandedJoinPassesOverAWetMember();
+    TestStrandedJoinPassesOverAnUnreadSpot();
     TestStrandedLandingIsReadAgainAfterAPartyScan();
     TestLeadGroundUnreadFlag();
     TestStrandedJoinWithAClearRead();

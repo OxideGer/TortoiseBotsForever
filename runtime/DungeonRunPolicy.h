@@ -20162,17 +20162,25 @@ inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g,
         // again on a bounded cadence, so a temporary hostile never blocks the join until the pause. The wait's ask is spent
         // meanwhile: the glue scans a point only while an ask is open, and an open one would scan the spot every tick of the hold.
         r.rescueScanWanted = false;
+        // A spot whose scan never answered (grids unloaded) is unread, not clear: it is passed over for the next member like a held
+        // one (NoteJoinSpotHeld), and probed again when the hold's landing re-read clears the list.
         if (ai::PlanDistance(g.x, g.y, g.z, r.rescueJoinX, r.rescueJoinY, r.rescueJoinZ) <= kArriveYd)
         {
             r.rescueJoinHeldMs += dt;
             if (r.rescueJoinHeldMs < kRescueJoinReprobeMs || r.rescueJoinReprobes >= kRescueJoinReprobes)
+            {
+                NoteJoinSpotHeld(r, g);
                 return PartyJoinRead::Held;
+            }
             ++r.rescueJoinReprobes;
         }
         else if (r.rescueJoinRereads < kRescueJoinRereads)
             ++r.rescueJoinRereads;
         else
+        {
+            NoteJoinSpotHeld(r, g);
             return PartyJoinRead::Held;
+        }
         r.rescueJoinScanMs = 0;
         r.rescueJoinHeldMs = 0;
     }
