@@ -79,17 +79,26 @@ class ReviveReturnWiring(unittest.TestCase):
     def test_every_way_to_a_pull_goes_through_the_refused_stand_gate(self):
         import re
         policy = text("runtime/DungeonRunPolicy.h")
-        # one guard, two callers: WalkBack's arrival and TickBody's pull or boss row dispatch
+        # one refusal gate (callers: WalkBack's arrival and the pull guard), one arrival gate (caller: the pull guard), and
+        # the pull guard itself, called only by TickBody's pull or boss row dispatch
         self.assertEqual(policy.count("inline bool StandRefusalGate("), 1)
-        calls = [m.start() for m in re.finditer(r"StandRefusalGate\(r, f, dt\)", policy)]
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(policy.count("inline bool StandArrivalGate("), 1)
+        self.assertEqual(policy.count("inline bool StandPullGuard("), 1)
+        refusal = [m.start() for m in re.finditer(r"StandRefusalGate\(r, f, dt\)", policy)]
+        self.assertEqual(len(refusal), 2)
+        arrival = [m.start() for m in re.finditer(r"StandArrivalGate\(r, f, dt, order\)", policy)]
+        self.assertEqual(len(arrival), 1)
+        calls = [m.start() for m in re.finditer(r"StandPullGuard\(r, f, dt, order\)", policy)]
+        self.assertEqual(len(calls), 1)
 
         def enclosing(at):
             return re.findall(r"\ninline [^\n(]*?(\w+)\(", policy[:at])[-1]
 
-        self.assertEqual(sorted(enclosing(c) for c in calls), ["TickBody", "WalkBack"])
+        self.assertEqual(sorted(enclosing(c) for c in refusal), ["StandPullGuard", "WalkBack"])
+        self.assertEqual([enclosing(c) for c in arrival], ["StandPullGuard"])
+        self.assertEqual([enclosing(c) for c in calls], ["TickBody"])
         # the dispatch guard sits before the only calls of FightStep (a pull or boss row's only entry)
-        dispatch = [c for c in calls if enclosing(c) == "TickBody"][0]
+        dispatch = calls[0]
         fight = [m.start() for m in re.finditer(r"FightStep\(r, f, \*s,", policy)]
         self.assertEqual(len(fight), 2)
         self.assertTrue(all(dispatch < at and enclosing(at) == "TickBody" for at in fight))

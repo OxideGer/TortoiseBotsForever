@@ -15554,6 +15554,64 @@ static void TestRefusedStandWithTheLeadAtTheFallbackNeverPulls_1248()
     CHECK(r.state == State::Paused);
 }
 
+// #1248 (Codex r6, named row): the stand return's teleport is refused for a reason that is no landing refusal (a member on
+// another map), so the standRefused latch stays unset and the walk back replays move points only: it ends at the move
+// waypoint (x 30), 30 yd from the REST stand (x 60). The pull is never retried from there: the party is sent to the
+// stand (a move order to it), and only once the lead bot stands within the arrival radius is the debt paid.
+static void TestStandReturnFallbackMustReachTheRestStand_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f), Step(PlanStepKind::Rest, 60.0f),
+        PullStep(90.0f, {1})};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.strandDue && r.strandWipe && r.wipeReturnStandRow && r.strandIdx == 2);
+    Facts off = up;
+    off.members[0].yd = 1000.0f; // not a landing refusal: nothing is read, nothing latched
+    CHECK(Tick(r, off).empty());
+    CHECK(!r.standRefused && r.standArrivalOwed);
+    CHECK(r.walkBack && r.walkBackIdx == 1);
+    // The walk ends at the move waypoint: the stand is 30 yd on. A move order to it goes out, never a pull.
+    Facts at = StandRow1104Up(30.0f);
+    at.rescueRead = false;
+    bool sent = false;
+    for (int i = 0; i < 8 && !sent && r.state == State::Running; ++i)
+    {
+        std::string const o = Tick(r, at);
+        CHECK(o.find("pull") == std::string::npos);
+        sent = o == "move 60.0 0.0 0.0";
+    }
+    CHECK(sent && r.standArrivalOwed);
+    // The lead bot reaches the stand: the debt is paid and no stand order goes out again.
+    Facts on = StandRow1104Up(60.0f);
+    on.rescueRead = false;
+    Tick(r, on);
+    CHECK(!r.standArrivalOwed);
+    CHECK(r.state != State::Paused || r.note.find("did not reach the stand") == std::string::npos);
+}
+
+// #1248 (Codex r6): a party that never gets to the stand pauses naming it, never pulls from where it stands.
+static void TestStandArrivalPausesWhenTheStandIsNeverReached_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f), Step(PlanStepKind::Rest, 60.0f),
+        PullStep(90.0f, {1})};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    r.standArrivalOwed = true;
+    Facts at = StandRow1104Up(30.0f);
+    at.rescueRead = false;
+    for (std::uint32_t ms = 0; ms <= kStandArrivalMaxMs + kTickMs && r.state == State::Running; ms += kTickMs)
+        CHECK(Tick(r, at).find("pull") == std::string::npos);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("wipe return refused: the party did not reach the stand of step 3") == 0);
+}
+
 // #1248: the one return decision (DecideReturnTarget): every input combination. Named rows: a full wipe keeps the
 // selected stand even with the party standing at it (Codex 1); a refused stand never stays, at the stand or off it
 // (Codex 2), with a fallback it goes there and without one it pauses; a plain return (no stand row) decides nothing.
@@ -67716,6 +67774,8 @@ int main()
     TestRefusedStandUnderThePartyNeverStays_1248();
     TestRefusedRestStandIsReadAtItsOwnPoint_1248();
     TestRefusedStandGatesTheRowDispatch_1248();
+    TestStandReturnFallbackMustReachTheRestStand_1248();
+    TestStandArrivalPausesWhenTheStandIsNeverReached_1248();
     TestRefusedStandWithTheLeadAtTheFallbackNeverPulls_1248();
     TestPlacedRunRefusedRestStandNeverRepulls_1248();
     TestRefusedRestStandFallbackIncludesTheMoveBefore_1248();
