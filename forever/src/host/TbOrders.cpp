@@ -1120,9 +1120,15 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
         // request refuses.
         ai::PullOrderOption option;
         ai::ParsePullOrderOption(o.arg, option);
+        // `stand` is a pullback's word: a plain pull walks in, so it is refused here and never inherits a stand command.
+        if (option.stationary)
+            return "fail:pull-stand-needs-pullback";
         uint32 const delay = PullJoinDelay(false, option);
         bool const command = option.ranged || option.body;
         ai::PullStrategy* const pullStrategy = ai::PullStrategy::Get(ai);
+        // A plain pull (no BeginCommand) must not inherit the stand flag of a pullback command still active.
+        if (!command && pullStrategy)
+            pullStrategy->SetCommandStationary(false);
         // A plain pull order is not a pullback: the tank attacks at the pack even when its kit carries "pull back" for
         // automatic pulls. Recorded for this request only; the pull end clears it.
         if (!command && pullStrategy)
@@ -2777,8 +2783,9 @@ bool HandleOrder(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             optionText = rest.substr(space + 1);
         }
         ai::PullOrderOption option;
-        if (!ai::ParsePullOrderOption(optionText, option))
-            return Fail(handler, args, "order", "bad-argument", "pull <target> [seconds 0-60] [ranged|body]");
+        // `stand` is a pullback's word: a plain pull walks in, so it refuses it.
+        if (!ai::ParsePullOrderOption(optionText, option) || option.stationary)
+            return Fail(handler, args, "order", "bad-argument", "pull <target> [seconds 0-60] [ranged|body] (stand is a pullback word)");
         pullOption = run::orders::PullOptionText(option);
     }
 

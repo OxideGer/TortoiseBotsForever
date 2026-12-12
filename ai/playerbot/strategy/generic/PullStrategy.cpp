@@ -332,6 +332,10 @@ bool PullStrategy::StationaryShotBlocked(Unit* target) const
     // dead zone at this distance) is a melee `reach pull`, which walks in.
     if (GetPullActionName() == "reach pull")
         return true;
+    // Sight too: a target that rounded a corner while still in range would have the reach action walk the tank at it to
+    // regain the line (ReachTargetAction's force-move and MoveIntoRange), which a `stand` pull never does.
+    if (!ai->GetBot()->IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS))
+        return true;
     return ai->GetBot()->GetDistance(target) > GetRange();
 }
 

@@ -2750,10 +2750,14 @@ struct Facts
     // (0 on every other row), from PullStrategy::GetRangedOpeningRange, which counts
     // a ranged pull spell (Faerie Fire, Lightning Bolt) too; under 20 yd reads 0.
     float leadShotYd = 0.0f;
-    // The nearest a target may stand for that opener to land (the weapon's dead zone: PullStrategy::GetRangedOpeningMinRange,
-    // 8 yd for a shoot, bow, gun or crossbow pull; 0 for a spell pull and when there is no shot). Read with leadShotYd on a
-    // wait_clear step only: the wait's walker pull is a ranged pullback, which inside this zone becomes a melee `reach pull`.
-    float leadShotMinYd = 0.0f;
+    // The wait's returning-walker pull (WaitWalkerToPull) reads its own shot, never leadShotYd: a wait_clear step keeps
+    // leadShotYd 0, so the pull stand rule, the stand discipline and the walk-back hop pulls of such a step change nothing.
+    // waitWalkerShotYd: the lead bot's ranged opening range (PullStrategy::GetRangedOpeningRange, under 20 yd reads 0), read on a
+    // wait_clear step only. waitWalkerShotMinYd: the nearest a target may stand for that opener to land (the weapon's dead
+    // zone: PullStrategy::GetRangedOpeningMinRange, 8 yd for a shoot, bow, gun or crossbow pull; 0 for a spell pull),
+    // inside which a ranged pullback turns into a melee `reach pull`.
+    float waitWalkerShotYd = 0.0f;
+    float waitWalkerShotMinYd = 0.0f;
     // The firing stand the policy asked for (Run::shotStandFor), read this
     // tick: the lead bot's navmesh path to that unit walked back from the unit
     // end to the first point within leadShotYd - kShotMarginYd that sees it
@@ -17566,8 +17570,11 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
         r.healerSightWalkMs = 0;
         r.healerSightWalks = 0;
     }
-    std::uint32_t& tries = r.pullTries[u.guid];
-    if (tries >= kMaxPullsPerTarget)
+    // The wait's walker pull (Run::pullStationary) is counted by its own kWaitWalkerPulls, never by the shared per-target cap
+    // (which would mark a living walker unreachable and let the wait end without it): it neither reads nor bumps pullTries.
+    std::uint32_t walkerOrder = r.waitWalkerPulls + 1;
+    std::uint32_t& tries = r.pullStationary ? walkerOrder : r.pullTries[u.guid];
+    if (!r.pullStationary && tries >= kMaxPullsPerTarget)
     {
         // Each pull started a fight, yet the unit lives: it evades, leashes
         // home or stands where the party cannot reach. Never loop on it.
@@ -17577,7 +17584,8 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
             " pulls: left as out of reach";
         return;
     }
-    ++tries;
+    if (!r.pullStationary)
+        ++tries;
     // The body-pull retry is no pull of the step (Run::pulls), the way a refused order is none: the
     // step's fruitless count and its pull cap read the pulls that started a fight.
     if (!body)
@@ -20239,7 +20247,7 @@ inline bool PointNearLivePack(const Run& r, std::uint32_t team, float x, float y
 // a healthy walker that comes back past the party without aggroing is let go and the wait sits to its timeout (600-750 s)
 // and pauses "kill it". So while the wait holds ONLY on such a walker (nothing else near the spot: WaitClearCount 0), the
 // first tick the walker is read alive, hostile, attackable, not evading, not fleeing and not engaged, in the lead bot's
-// sight, within kWaitWalkerPullYd of it, within that shot (Facts::leadShotYd - kShotMarginYd: the same `pullback` would
+// sight, within kWaitWalkerPullYd of it, within that shot (Facts::waitWalkerShotYd - kShotMarginYd: the same `pullback` would
 // otherwise walk the tank at it) and within kWaitGuardZYd of its height, with no other living hostile within
 // kWaitWalkerPackYd of it (the glue's count) and no live plan pack's footprint over its spot (plan packs only, no live
 // read), and the hop pull's own rules let it (not passed, unreachable or neverCame), it is pulled with the hop pull from
@@ -20251,8 +20259,8 @@ inline const PackSpawnFact* WaitWalkerToPull(const Run& r, const Facts& f, const
         float const yd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, w.x, w.y, w.z);
         if (WaitClearSpawnHolds(r, w) && w.walksPath && !w.unread && w.posRead && w.alive && w.hostile && w.attackable &&
             !w.evading && !w.fleeing && !w.engaged && w.inSight && w.neighborsRead && w.othersNear == 0 &&
-            yd <= kWaitWalkerPullYd && f.leadShotYd > kShotMarginYd && yd <= f.leadShotYd - kShotMarginYd &&
-            yd >= f.leadShotMinYd + kWaitWalkerMinMarginYd &&
+            yd <= kWaitWalkerPullYd && f.waitWalkerShotYd > kShotMarginYd && yd <= f.waitWalkerShotYd - kShotMarginYd &&
+            yd >= f.waitWalkerShotMinYd + kWaitWalkerMinMarginYd &&
             std::fabs(w.z - f.leadZ) <= kWaitGuardZYd && !PointNearLivePack(r, f.team, w.x, w.y, w.z) &&
             !r.passed.count(w.guid) && !r.unreachable.count(w.guid) && !r.neverCame.count(w.guid))
             return &w;
@@ -39605,6 +39613,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 ApproachHop(r, f, *s, dt, order, "spot to watch");
                 break;
             }
+            // The walker pull out is only awaited in AwaitPull: a fight that took the run out of it leaves no stale mark.
+            if (r.phase != Phase::AwaitPull)
+                r.waitWalkerOutGuid = 0;
             if (r.phase == Phase::AwaitPull)
             {
                 AwaitPull(r);

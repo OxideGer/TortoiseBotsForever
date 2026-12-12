@@ -81,7 +81,8 @@ namespace ai
         void SetCommandStationary(bool stationary) { commandStationary = stationary; }
         bool IsCommandStationary() const { return commandActive && commandStationary; }
         // A stationary pull whose shot cannot land from here: the live target is out of the opener's range, or the opener
-        // would be a melee `reach pull` (the weapon's dead zone, a blocker). The pull actions check this before any movement
+        // would be a melee `reach pull` (the weapon's dead zone, a blocker), or the bot cannot see it (a pull that has to move to
+        // regain the line). The pull actions check this before any movement
         // and cancel the pull (CancelStationaryPull) instead of approaching.
         bool StationaryShotBlocked(Unit* target) const;
         void CancelStationaryPull() { SetTarget(nullptr); }

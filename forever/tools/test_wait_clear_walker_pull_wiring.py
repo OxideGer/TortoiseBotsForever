@@ -49,7 +49,7 @@ class WalkerPullFiresOnlyOnItsDecision(unittest.TestCase):
 class WalkerPullStaysOutsideTheDeadZone(unittest.TestCase):
     def test_the_glue_reads_the_dead_zone_and_the_policy_keeps_the_walker_past_it(self):
         facts = (ROOT / "forever" / "src" / "host" / "run" / "TbRunFacts.cpp").read_text()
-        self.assertIn("f.leadShotMinYd = f.leadShotYd > 0.0f && pull ? pull->GetRangedOpeningMinRange() : 0.0f;", facts)
+        self.assertIn("f.waitWalkerShotMinYd = f.waitWalkerShotYd > 0.0f && pull ? pull->GetRangedOpeningMinRange() : 0.0f;", facts)
         pull = (ROOT / "ai" / "playerbot" / "strategy" / "generic" / "PullStrategy.cpp").read_text()
         at = pull.index("float PullStrategy::GetRangedOpeningMinRange() const")
         body = pull[at:pull.index("std::string PullStrategy::GetPreActionName", at)]
@@ -57,7 +57,9 @@ class WalkerPullStaysOutsideTheDeadZone(unittest.TestCase):
         policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
         at = policy.index("inline const PackSpawnFact* WaitWalkerToPull(")
         body = policy[at:policy.index("inline UnitFact WaitWalkerUnit(", at)]
-        self.assertIn("yd >= f.leadShotMinYd + kWaitWalkerMinMarginYd", body)
+        self.assertIn("yd >= f.waitWalkerShotMinYd + kWaitWalkerMinMarginYd", body)
+        self.assertIn("f.waitWalkerShotYd > kShotMarginYd", body)
+        self.assertNotIn("leadShotYd", body)
 
     def test_a_walker_pull_that_drew_no_fight_is_no_ban(self):
         policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
@@ -130,6 +132,50 @@ class WalkerPullIsAStationaryShot(unittest.TestCase):
         body = pull[at:pull.index("float PullStrategy::GetRangedOpeningMinRange", at)]
         self.assertIn('GetPullActionName() == "reach pull"', body)
         self.assertIn("GetDistance(target) > GetRange()", body)
+
+
+class ReviewRoundFixes(unittest.TestCase):
+    """Opus review + Codex r5 on 09f68e498."""
+
+    def test_1_a_stand_pull_cancels_when_it_cannot_see_the_target(self):
+        pull = (ROOT / "ai" / "playerbot" / "strategy" / "generic" / "PullStrategy.cpp").read_text()
+        at = pull.index("bool PullStrategy::StationaryShotBlocked(Unit* target) const")
+        body = pull[at:pull.index("float PullStrategy::GetRangedOpeningMinRange", at)]
+        self.assertIn("IsWithinLOSInMap(target, LINEOFSIGHT_ALL_CHECKS)", body)
+        self.assertLess(body.index("IsWithinLOSInMap("), body.index("GetDistance(target) > GetRange()"))
+
+    def test_2_the_walker_pull_has_its_own_counter(self):
+        policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
+        at = policy.index("std::uint32_t walkerOrder = r.waitWalkerPulls + 1;")
+        body = policy[at:at + 1600]
+        self.assertIn("r.pullStationary ? walkerOrder : r.pullTries[u.guid]", body)
+        self.assertIn("if (!r.pullStationary && tries >= kMaxPullsPerTarget)", body)
+        self.assertIn("if (!r.pullStationary)\n        ++tries;", body)
+
+    def test_3_the_walker_reads_its_own_shot_fact(self):
+        facts = (ROOT / "forever" / "src" / "host" / "run" / "TbRunFacts.cpp").read_text()
+        at = facts.index("wait && wait->kind == ai::PlanStepKind::WaitClear && c.lead->IsAlive()")
+        block = facts[at:facts.index("fx::AnswerShotStandUnread(f, rec.run.shotStandFor);", at)]
+        self.assertIn("f.waitWalkerShotYd = fx::LeadShotYd(", block)
+        self.assertNotIn("f.leadShotYd", block)
+
+    def test_4_and_5_a_plain_pull_refuses_stand_and_never_inherits_it(self):
+        orders = (ROOT / "forever" / "src" / "host" / "TbOrders.cpp").read_text()
+        at = orders.index('if (o.verb == "pull")')
+        body = orders[at:orders.index('if (o.verb == "pullback")', at)]
+        self.assertIn("if (option.stationary)", body)
+        self.assertIn('return "fail:pull-stand-needs-pullback";', body)
+        self.assertIn("pullStrategy->SetCommandStationary(false);", body)
+        self.assertIn("|| option.stationary)", orders)
+        pure = (ROOT / "forever" / "src" / "host" / "run" / "TbRunOrdersPure.h").read_text()
+        self.assertIn('(verb == "pull" && option.stationary)', pure)
+        self.assertIn("(pullback also takes stand)", pure)
+        lua = (ROOT / "forever" / "src" / "host" / "TbLuaBotsOrdersPure.h").read_text()
+        self.assertIn("|| option.stationary)", lua)
+
+    def test_6_the_walker_mark_is_dropped_outside_awaitpull(self):
+        policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
+        self.assertIn("if (r.phase != Phase::AwaitPull)\n                r.waitWalkerOutGuid = 0;", policy)
 
 
 if __name__ == "__main__":

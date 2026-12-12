@@ -194,7 +194,7 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
     }
     if (verb == "pull" || verb == "pullback")
     {
-        std::string const usage = "pull|pullback <guid> [seconds 0-60] [ranged|body]";
+        std::string const usage = "pull|pullback <guid> [seconds 0-60] [ranged|body] (pullback also takes stand)";
         if (args.empty() || !targetOf(args[0], out.handle, out.targetToken))
             return invalid(usage);
         out.verb = verb == "pull" ? Verb::Pull : Verb::Pullback;
@@ -202,7 +202,8 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
         for (size_t i = 1; i < args.size(); ++i)
             optionText += (i > 1 ? " " : "") + args[i];
         ai::PullOrderOption option;
-        if (!ai::ParsePullOrderOption(optionText, option))
+        // `stand` is a pullback's word (the shot from where the tank stands); a plain pull walks in, so it refuses it.
+        if (!ai::ParsePullOrderOption(optionText, option) || (verb == "pull" && option.stationary))
             return invalid(usage);
         out.body = option.body;
         out.pullOption = PullOptionText(option);
@@ -369,7 +370,7 @@ inline bool ParseOrder(std::string const& order, Parsed& out, std::string& code,
             return false;
         }
     code = "invalid";
-    message = "Usage: attack <guid> [bot] / pull|pullback <guid> [seconds 0-60] [ranged|body] / focus <guid> / cc <mark> <guid> [<bot>|<family>] [family] / cc clear [<bot> [<mark> <guid>]] / move <x> <y> <z> [direct] / walk <bot> <x> <y> <z> / bring <bot> / stay / follow / hold / rest / revive party / open <object> <bot> / loot <corpse or object> <bot> [item] / lootmethod <ffa|group|rr|master|nbg> [threshold]";
+    message = "Usage: attack <guid> [bot] / pull|pullback <guid> [seconds 0-60] [ranged|body] (pullback also takes stand) / focus <guid> / cc <mark> <guid> [<bot>|<family>] [family] / cc clear [<bot> [<mark> <guid>]] / move <x> <y> <z> [direct] / walk <bot> <x> <y> <z> / bring <bot> / stay / follow / hold / rest / revive party / open <object> <bot> / loot <corpse or object> <bot> [item] / lootmethod <ffa|group|rr|master|nbg> [threshold]";
     return false;
 }
 

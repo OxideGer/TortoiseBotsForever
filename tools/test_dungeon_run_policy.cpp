@@ -36236,7 +36236,7 @@ static void TestWaitClearPullsItsReturningWalker()
         Run r = Start(&plan);
         r.step = 1;                                  // at the wait the pull row before it fed
         Facts f = Party(0);
-        f.leadShotYd = 30.0f;
+        f.waitWalkerShotYd = 30.0f;
         f.waitClearSpawns = {Walker(20.0f)};
         CHECK(Tick(r, f) == "pullback 119 stand");
         CHECK(r.waitWalkerPulls == 1);
@@ -36251,7 +36251,7 @@ static void TestWaitClearPullsItsReturningWalker()
         Run r = Start(&plan);
         r.step = 1;
         Facts f = Party(0);
-        f.leadShotYd = 30.0f;
+        f.waitWalkerShotYd = 30.0f;
         f.waitClearSpawns = {Walker(26.0f)};
         for (int i = 0; i < 5; ++i)
         {
@@ -36267,7 +36267,7 @@ static void TestWaitClearPullsItsReturningWalker()
         Run r = Start(&plan);
         r.step = 1;
         Facts f = Party(0);
-        f.leadShotYd = 0.0f;
+        f.waitWalkerShotYd = 0.0f;
         f.waitClearSpawns = {Walker(20.0f)};
         CHECK(Tick(r, f).empty());
         CHECK(r.waitWalkerPulls == 0);
@@ -36318,7 +36318,7 @@ static void TestWaitClearLeavesTheWalkerAlone()
         r.step = 1;
         r.waitWalkerPulls = pulls;
         Facts f = Party(0);
-        f.leadShotYd = shot;                         // a 30 yd bow pulls to 25 yd
+        f.waitWalkerShotYd = shot;                         // a 30 yd bow pulls to 25 yd
         f.waitClearSpawns = {w};
         if (hostileNear)
         {
@@ -36374,7 +36374,7 @@ static void TestWaitClearKeepsItsClockAcrossTheWalkerPull()
     Run r = Start(&plan);
     r.step = 1;
     Facts f = Party(0);
-    f.leadShotYd = 30.0f;                            // a 30 yd bow: the 20 yd walker is in shot
+    f.waitWalkerShotYd = 30.0f;                            // a 30 yd bow: the 20 yd walker is in shot
     PackSpawnFact walker = Spawn(0x77, 13533, true, "pack");
     walker.spawnId = 20054127;
     walker.walksPath = true;
@@ -36426,7 +36426,7 @@ static void TestWaitClearCountsOnlyThePullsItSent()
     Run r = Start(&plan);
     r.step = 1;
     Facts f = Party(0);
-    f.leadShotYd = 30.0f;
+    f.waitWalkerShotYd = 30.0f;
     PackSpawnFact walker = Spawn(0x77, 13533, true, "pack");
     walker.spawnId = 20054127;
     walker.walksPath = true;
@@ -36503,7 +36503,7 @@ static void TestWaitClearWalkerPullKeepsItsGather()
         Run r = Start(&plan);
         r.step = 1;
         Facts f = Party(0);
-        f.leadShotYd = 30.0f;
+        f.waitWalkerShotYd = 30.0f;
         f.waitClearSpawns = {Walker(20.0f)};
         f.maxMemberYd = 30.0f;
         CHECK(IsGatherOrder(r, Tick(r, f)));
@@ -36530,7 +36530,7 @@ static void TestWaitClearWalkerPullKeepsItsGather()
         Run r = Start(&plan);
         r.step = 1;
         Facts f = Party(0);
-        f.leadShotYd = 30.0f;
+        f.waitWalkerShotYd = 30.0f;
         f.waitClearSpawns = {Walker(20.0f)};
         f.maxMemberYd = 30.0f;
         CHECK(IsGatherOrder(r, Tick(r, f)));
@@ -36551,7 +36551,7 @@ static void TestWaitClearWalkerPullKeepsItsGather()
         r.step = 1;
         r.waitWalkerTries = kWaitWalkerAttempts;
         Facts f = Party(0);
-        f.leadShotYd = 30.0f;
+        f.waitWalkerShotYd = 30.0f;
         f.waitClearSpawns = {Walker(20.0f)};
         for (int i = 0; i < 3; ++i)
         {
@@ -36571,7 +36571,7 @@ static void TestWaitClearWalkerPullKeepsItsGather()
         r.anchorKnown = true;                        // a way back to read: the pull waits for it
         r.anchorX = 50.0f;
         Facts f = Party(0);
-        f.leadShotYd = 30.0f;
+        f.waitWalkerShotYd = 30.0f;
         f.anchorPathRead = false;
         f.waitClearSpawns = {Walker(20.0f)};
         CHECK(Tick(r, f).empty());
@@ -36703,7 +36703,7 @@ static void TestWaitClearWalkerPullRechecksTheAreaWhereItFires()
         Run r = Start(&plan);
         r.step = 1;
         Facts f = Party(0);
-        f.leadShotYd = 30.0f;
+        f.waitWalkerShotYd = 30.0f;
         f.waitClearSpawns = {Walker(20.0f)};
         f.maxMemberYd = 30.0f;
         CHECK(IsGatherOrder(r, Tick(r, f)));
@@ -36733,7 +36733,7 @@ static void TestWaitClearWalkerPullRechecksTheAreaWhereItFires()
         Run r = Start(&plan);
         r.step = 1;
         Facts f = Party(0);
-        f.leadShotYd = 30.0f;
+        f.waitWalkerShotYd = 30.0f;
         f.waitClearSpawns = {Walker(20.0f)};
         f.maxMemberYd = 30.0f;
         f.clearUnits = {HostileSpot{3.0f, 0.0f, 0.0f}};
@@ -36751,7 +36751,7 @@ static void TestWaitClearWalkerPullRechecksTheAreaWhereItFires()
         Run r = Start(&plan);
         r.step = 1;
         Facts f = Party(0);
-        f.leadShotYd = 30.0f;
+        f.waitWalkerShotYd = 30.0f;
         PackSpawnFact blind = Walker(20.0f);
         blind.neighborsRead = false;
         f.waitClearSpawns = {blind};
@@ -36779,7 +36779,7 @@ static void TestWaitClearWalkerPullRechecksTheAreaWhereItFires()
         Run r = Start(&plan);
         r.step = 1;
         Facts f = Party(0);
-        f.leadShotYd = 30.0f;
+        f.waitWalkerShotYd = 30.0f;
         f.waitClearSpawns = {Walker(20.0f)};
         f.maxMemberYd = 30.0f;
         int gathers = 0;
@@ -36841,8 +36841,8 @@ static void TestWaitClearWalkerPullDeadZoneAndRetry()
         Run r = Start(&plan);
         r.step = 1;
         Facts f = Party(0);
-        f.leadShotYd = 30.0f;
-        f.leadShotMinYd = row.deadZone;
+        f.waitWalkerShotYd = 30.0f;
+        f.waitWalkerShotMinYd = row.deadZone;
         f.waitClearSpawns = {Walker(row.yd)};
         bool const got = WaitWalkerToPull(r, f, plan.steps[1]) != nullptr;
         if (got != row.eligible)
@@ -36855,8 +36855,8 @@ static void TestWaitClearWalkerPullDeadZoneAndRetry()
         Run r = Start(&plan);
         r.step = 1;
         Facts f = Party(0);
-        f.leadShotYd = 30.0f;
-        f.leadShotMinYd = 8.0f;
+        f.waitWalkerShotYd = 30.0f;
+        f.waitWalkerShotMinYd = 8.0f;
         f.waitClearSpawns = {Walker(6.0f)};
         for (int i = 0; i < 3; ++i)
         {
@@ -36873,8 +36873,8 @@ static void TestWaitClearWalkerPullDeadZoneAndRetry()
         Run r = Start(&plan);
         r.step = 1;
         Facts f = Party(0);
-        f.leadShotYd = 30.0f;
-        f.leadShotMinYd = 8.0f;
+        f.waitWalkerShotYd = 30.0f;
+        f.waitWalkerShotMinYd = 8.0f;
         f.waitClearSpawns = {Walker(20.0f)};
         f.maxMemberYd = 30.0f;
         CHECK(IsGatherOrder(r, Tick(r, f)));
@@ -36891,7 +36891,7 @@ static void TestWaitClearWalkerPullDeadZoneAndRetry()
         Run r = Start(&plan);
         r.step = 1;
         Facts f = Party(0);
-        f.leadShotYd = 30.0f;
+        f.waitWalkerShotYd = 30.0f;
         f.waitClearSpawns = {Walker(20.0f)};
         CHECK(Tick(r, f) == "pullback 119 stand");
         CHECK(r.waitWalkerPulls == 1);
@@ -36946,8 +36946,8 @@ static void TestWaitClearWalkerPullIsStationary()
         Run r = Start(&plan);
         r.step = 1;
         Facts f = Party(0);
-        f.leadShotYd = 30.0f;
-        f.leadShotMinYd = 8.0f;
+        f.waitWalkerShotYd = 30.0f;
+        f.waitWalkerShotMinYd = 8.0f;
         f.waitClearSpawns = {Walker(20.0f)};
         std::string const order = Tick(r, f);
         CHECK(order == "pullback 119 stand");
@@ -36961,8 +36961,8 @@ static void TestWaitClearWalkerPullIsStationary()
         Run r = Start(&plan);
         r.step = 1;
         Facts f = Party(0);
-        f.leadShotYd = 30.0f;
-        f.leadShotMinYd = 8.0f;
+        f.waitWalkerShotYd = 30.0f;
+        f.waitWalkerShotMinYd = 8.0f;
         f.waitClearSpawns = {Walker(20.0f)};
         f.maxMemberYd = 30.0f;
         CHECK(IsGatherOrder(r, Tick(r, f)));
@@ -36975,6 +36975,60 @@ static void TestWaitClearWalkerPullIsStationary()
             CHECK(r.state == State::Running && r.step == 1);
             CHECK(r.waitWalkerPulls == 0);
         }
+    }
+    // (d) CODEX r5 MEDIUM: the walker pull has its own counter. Two earlier pulls of the same guid on the shared per-target cap
+    // do not make the third walker pull mark it unreachable (BEFORE: the wait then dropped the living walker); the shared
+    // counter is neither read nor bumped, and the row's kWaitWalkerPulls is the only cap: after it the walker still holds.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        r.pullTries[0x77] = kMaxPullsPerTarget - 1;
+        Facts f = Party(0);
+        f.waitWalkerShotYd = 30.0f;
+        f.waitClearSpawns = {Walker(20.0f)};
+        CHECK(Tick(r, f) == "pullback 119 stand");
+        CHECK(r.waitWalkerPulls == 1);
+        for (std::uint32_t pull = 2; pull <= kWaitWalkerPulls + 1; ++pull)
+        {
+            Tick(r, f, kPullNoFightMs + kTickMs);        // no fight: the pull ends, no ban
+            if (r.waitWalkerPulls == pull - 1 && pull <= kWaitWalkerPulls)
+                Tick(r, f);                              // the walker is in reach again: the next pull
+            CHECK(r.waitWalkerPulls == std::min(pull, kWaitWalkerPulls));
+            CHECK(!r.unreachable.count(0x77));
+            CHECK(r.pullTries[0x77] == kMaxPullsPerTarget - 1);
+        }
+        CHECK(!r.unreachable.count(0x77) && !r.passed.count(0x77) && !r.neverCame.count(0x77));
+        CHECK(Tick(r, f).empty());                       // the budget is spent: the wait only waits ...
+        CHECK(r.state == State::Running && r.step == 1); // ... and the living walker still holds it
+        CHECK(WaitClearSpawnHolds(r, f.waitClearSpawns[0]));
+    }
+    // (e) CODEX r5 / review 6: a stale mark of a walker pull that is out is dropped once the run is no longer awaiting it
+    // (a fight took it out of AwaitPull).
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        r.waitWalkerOutGuid = 0x77;
+        r.phase = Phase::Wait;
+        Facts f = Party(0);
+        f.waitClearSpawns = {Walker(40.0f)};
+        Tick(r, f);
+        CHECK(r.waitWalkerOutGuid == 0);
+    }
+    // (f) The walker's shot is its own fact: a wait step's leadShotYd alone never makes a walker eligible, and the
+    // walker pull needs nothing in leadShotYd (which stays 0 on a wait_clear step).
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.leadShotYd = 30.0f;
+        f.waitClearSpawns = {Walker(20.0f)};
+        CHECK(WaitWalkerToPull(r, f, plan.steps[1]) == nullptr);
+        f.leadShotYd = 0.0f;
+        f.waitWalkerShotYd = 30.0f;
+        CHECK(WaitWalkerToPull(r, f, plan.steps[1]) != nullptr);
     }
     // (c) A pull of the step's own pack (no walker) never carries `stand`.
     {

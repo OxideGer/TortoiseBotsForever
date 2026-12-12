@@ -3008,9 +3008,10 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     {
         PlayerbotAI* const leadAi = PlayerbotAIStorage::Instance().GetAI(c.lead);
         ai::PullStrategy* const pull = leadAi ? ai::PullStrategy::Get(leadAi) : nullptr;
-        f.leadShotYd = fx::LeadShotYd(true, pull ? pull->GetRangedOpeningRange() : 0.0f);
+        // The walker pull's own shot (never leadShotYd: a wait_clear step's walk-back hop pulls keep the plain rules).
+        f.waitWalkerShotYd = fx::LeadShotYd(true, pull ? pull->GetRangedOpeningRange() : 0.0f);
         // The opener's dead zone: a walker inside it would send the tank in for a melee `reach pull` (WaitWalkerToPull).
-        f.leadShotMinYd = f.leadShotYd > 0.0f && pull ? pull->GetRangedOpeningMinRange() : 0.0f;
+        f.waitWalkerShotMinYd = f.waitWalkerShotYd > 0.0f && pull ? pull->GetRangedOpeningMinRange() : 0.0f;
     }
     fx::AnswerShotStandUnread(f, rec.run.shotStandFor);
     NotKnownField(c, "members.actedMs(exact)");

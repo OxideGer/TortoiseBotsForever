@@ -1270,10 +1270,11 @@ inline void ReadLeadFacts(Facts& f, LeadObs const& l)
 constexpr float kLeadShotMinYd = 20.0f;
 
 // Facts::leadShotYd: the lead bot's ranged opening range (PullStrategy::GetRangedOpeningRange), read on an authored
-// stand-pull step (DungeonRun::AuthoredStandStep: a pull or boss row with kPlanFlagStandPull and its stand) and on a
-// wait_clear step (the wait's own returning-walker pull, DungeonRun::WaitWalkerToPull: the walker only from within the
-// shot). Every other row keeps 0, so the pull stand rule, the stand discipline and the hop rule (PullStandOn /
-// PullStandRuleOn / HoldForShot) change nothing on a plain pull, whatever their keys say. 0 too under kLeadShotMinYd.
+// stand-pull step (DungeonRun::AuthoredStandStep: a pull or boss row with kPlanFlagStandPull and its stand). Every
+// other row keeps 0, so the pull stand rule, the stand discipline and the hop rule (PullStandOn / PullStandRuleOn /
+// HoldForShot) change nothing on a plain pull, whatever their keys say. 0 too under kLeadShotMinYd. The wait_clear
+// step's returning-walker pull (DungeonRun::WaitWalkerToPull) reads the same shot into its own fact,
+// Facts::waitWalkerShotYd, so those rules never see it.
 inline float LeadShotYd(bool wanted, float openingRange)
 {
     return wanted && openingRange >= kLeadShotMinYd ? openingRange : 0.0f;
