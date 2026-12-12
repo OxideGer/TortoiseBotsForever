@@ -371,6 +371,15 @@ public:
     {
         for (Mob const& m : mobs)
         {
+            if (m.packSpawn && !m.spawnLoaded && !m.respawnPending)
+            {
+                // No body and no respawn pending: the host's unread own spawn (its grid is not loaded)
+                spawnIds.push_back(std::uint32_t(m.handle));
+                fx::StandPullOwnObs unread;
+                unread.unread = true;
+                out.push_back(unread);
+                continue;
+            }
             if (!m.packSpawn || !m.spawnLoaded)
                 continue;
             spawnIds.push_back(std::uint32_t(m.handle));
@@ -2009,13 +2018,32 @@ void StandPullFillChecks(std::vector<std::string>& failures)
                 w3.x = stand.x; w3.y = stand.y; w3.z = stand.z;
                 fx::ReadStepFacts(escortFacts, escortR, lead, probe, w3);
             }
+            // A mixed pack: the loaded stealthed formation and an own spawn the map has no body for (grid not loaded, no respawn
+            // pending): unread is not stealthed, the wait as before. A dead one (respawn pending) is accounted for.
+            Run unreadR, deadR;
+            Facts unreadFacts, deadFacts;
+            for (bool pending : {false, true})
+            {
+                Run& run = pending ? deadR : unreadR;
+                run = Start(&pullPlan, 1);
+                ScriptWorld w4;
+                w4.Prepare(run);
+                Mob r4 = rider, b4 = bat, far = rider;
+                r4.stealthed = b4.stealthed = true;
+                far.handle = 95; far.formation = 0x77; far.formationSpawn = 7003; far.packSpawn = true; far.spawnLoaded = false;
+                far.respawnPending = pending;
+                w4.mobs = {r4, b4, far};
+                w4.x = stand.x; w4.y = stand.y; w4.z = stand.z;
+                fx::ReadStepFacts(pending ? deadFacts : unreadFacts, run, lead, probe, w4);
+            }
             Run allR, someR, combatR;
             Facts const all = readStealth(true, true, false, allR);
             Facts const some = readStealth(true, false, false, someR);
             Facts const combat = readStealth(true, true, true, combatR);
             bool const listed = all.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e} && some.standPullOwnStealthed.empty() &&
                 combat.standPullOwnStealthed.empty() && f.standPullOwnStealthed.empty() && escortFacts.standPullOwnStealthed.empty() &&
-                escortFacts.standPullOwnAlive == std::vector<std::uint64_t>{0x3e};
+                escortFacts.standPullOwnAlive == std::vector<std::uint64_t>{0x3e} &&
+                unreadFacts.standPullOwnStealthed.empty() && deadFacts.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e};
             auto carry = [&](Facts const& read, bool seen)
             {
                 Facts g = pullFacts(22.0f, false); // the lead's own facts at the stand, the row's own read laid over them

@@ -1475,6 +1475,9 @@ struct StandPullOwnObs
     // spawns): at least one alive, every alive one stealthed or invisible, none in combat. False is "not so, or not known":
     // an escort the row does not list that stands visible keeps the formation out of Facts::standPullOwnStealthed.
     bool formationStealthed = false;
+    // An own spawn with no body on the map and no respawn pending (its grid is not loaded): not read. No formation of the
+    // row is listed stealthed while one is, since its members may be visible (FillStandPullOwn).
+    bool unread = false;
 };
 
 // One indexed spawn near a stand-pull pull row (SpawnsAroundOnMap): its id, entry and spawn point.
@@ -1538,13 +1541,16 @@ inline bool UnseenStandPullRead(const DungeonRun::Run& r, ai::PlanStep const* st
 // StandPullAwayWait holds the row (never "pack cleared") while one of the second is alive out of the read. Facts::
 // standPullOwnStealthed: the alive formations whose every alive body of the row's own spawns carries a stealth or
 // invisibility aura and none is in combat, and so does every other alive member of its group (StandPullOwnObs::
-// formationStealthed; a member the row does not list counts: unknown is not stealthed) (Dire Maul West's gallery Spectres, Greater Invisibility 16380): the row cannot
+// formationStealthed; a member the row does not list counts: unknown is not stealthed; nor does an own spawn with no body read, StandPullOwnObs::unread) (Dire Maul West's gallery Spectres, Greater Invisibility 16380): the row cannot
 // pull them, and StandPullStealthedPass passes it. A formation with no alive body read is never in it.
 inline void FillStandPullOwn(Facts& f, std::vector<StandPullOwnObs> const& seen)
 {
+    bool anyUnread = false;
+    for (StandPullOwnObs const& o : seen)
+        anyUnread = anyUnread || o.unread;
     for (StandPullOwnObs const& o : seen)
     {
-        if (!o.formation || !o.alive || !o.bodyAlive)
+        if (anyUnread || !o.formation || !o.alive || !o.bodyAlive)
             continue;
         bool all = true;
         for (StandPullOwnObs const& m : seen)

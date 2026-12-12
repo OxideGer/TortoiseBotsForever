@@ -159,24 +159,31 @@ bool IsStealthed(Unit const* unit)
     return unit->HasAuraType(SPELL_AURA_MOD_STEALTH) || unit->HasAuraType(SPELL_AURA_MOD_INVISIBILITY);
 }
 
-// Whether a creature's whole formation is stealthed: every alive loaded member of its group (the map's spawn store, not only a
-// row's own spawns) carries a stealth or invisibility aura and none is in combat, with at least one alive. No group: the creature.
-bool FormationAllStealthed(Map const* map, Creature* creature)
+// Whether each of the given formations is stealthed as a whole: every alive loaded member of its group (the map's spawn store,
+// not only a row's own spawns) carries a stealth or invisibility aura and none is in combat, with at least one alive. ONE pass
+// over the store for all of them (the caller names only the groups of stealthed, out-of-combat own bodies of a stand-pull row).
+std::map<CreatureGroup const*, bool> GroupsAllStealthed(Map const* map, std::vector<CreatureGroup const*> const& groups)
 {
-    CreatureGroup const* const group = creature->GetFormation();
-    if (!group)
-        return creature->IsAlive() && IsStealthed(creature) && !creature->IsInCombat();
-    bool any = false;
+    struct Seen { bool any = false; bool bad = false; };
+    std::map<CreatureGroup const*, Seen> seen;
+    for (CreatureGroup const* group : groups)
+        seen[group];
     for (auto const& entry : map->GetCreatureBySpawnIdStore())
     {
         Creature* const member = entry.second;
-        if (!member || member->GetFormation() != group || !member->IsAlive())
+        if (!member || !member->IsAlive())
+            continue;
+        auto const it = seen.find(member->GetFormation());
+        if (it == seen.end())
             continue;
         if (!IsStealthed(member) || member->IsInCombat())
-            return false;
-        any = true;
+            it->second.bad = true;
+        it->second.any = true;
     }
-    return any;
+    std::map<CreatureGroup const*, bool> verdict;
+    for (auto const& [group, one] : seen)
+        verdict[group] = one.any && !one.bad;
+    return verdict;
 }
 
 bool MemberInCombat(Player* bot)
@@ -2029,6 +2036,9 @@ public:
                 std::find(formationSpawnIds.begin(), formationSpawnIds.end(), leaderSpawnId) == formationSpawnIds.end())
                 formationSpawnIds.push_back(leaderSpawnId);
         };
+        std::size_t const base = out.size();
+        std::vector<CreatureGroup*> wantGroups;   // groups of stealthed, out-of-combat own bodies: read whole, once
+        std::vector<CreatureGroup*> obsGroup;     // per observation pushed to `out`, its creature's group (null: none or unread)
         for (std::uint32_t spawnId : spawnIds)
         {
             if (FormationInfo const* formation = sFormationMgr->GetFormationInfo(spawnId))
@@ -2042,10 +2052,41 @@ public:
                 o.bodyAlive = creature->IsAlive();
                 o.stealthed = IsStealthed(creature);
                 o.inCombat = creature->IsInCombat();
-                o.formationStealthed = o.bodyAlive && o.stealthed && !o.inCombat && FormationAllStealthed(_c.map, creature);
+                if (o.bodyAlive && o.stealthed && !o.inCombat)
+                {
+                    if (!group)
+                        o.formationStealthed = true; // no group: the creature itself
+                    else if (std::find(wantGroups.begin(), wantGroups.end(), group) == wantGroups.end())
+                        wantGroups.push_back(group);
+                }
                 if (group)
                     noteFormation(std::uint32_t(group->GetLeaderSpawnId()));
+                obsGroup.push_back(group);
                 out.push_back(o);
+            }
+            else if (_c.map->GetCreatureRespawnTime(spawnId) <= GameTime::GetGameTime())
+            {
+                // An own spawn with no body on the map and no pending respawn: not read (its grid is not loaded), so not known
+                // stealthed (fx::FillStandPullOwn lists no formation stealthed while one is unread).
+                fx::StandPullOwnObs o;
+                o.unread = true;
+                obsGroup.push_back(nullptr);
+                out.push_back(o);
+            }
+        }
+        // One pass over the map's creatures for every group that needs the whole-formation read.
+        if (!wantGroups.empty())
+        {
+            std::vector<CreatureGroup const*> asConst(wantGroups.begin(), wantGroups.end());
+            std::map<CreatureGroup const*, bool> const verdict = GroupsAllStealthed(_c.map, asConst);
+            for (std::size_t i = 0; i < obsGroup.size(); ++i)
+            {
+                fx::StandPullOwnObs& o = out[base + i];
+                if (obsGroup[i] && o.bodyAlive && o.stealthed && !o.inCombat)
+                {
+                    auto const it = verdict.find(obsGroup[i]);
+                    o.formationStealthed = it != verdict.end() && it->second;
+                }
             }
         }
         return !out.empty();

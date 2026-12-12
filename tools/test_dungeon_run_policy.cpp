@@ -45021,6 +45021,25 @@ static void TestStandPullPassesAStealthedOwnFormation()
         CHECK(Tick(r, g) == "pullback 9");
         CHECK(r.step == 1);
     }
+    // A known survivor of this row's fight (alive, out of every scan, leashed home) is no idle stealthed unit: the pass never
+    // takes the row while the fight record holds it (StepFightHoldTick re-pulls or pauses), from either call site; once the
+    // survivor is dead the pass goes ahead.
+    for (bool seen : {true, false})
+    {
+        Run r = Start(&plan, 1);
+        Facts g = f;
+        g.seen = seen;
+        g.stepFightRead = true;
+        g.stepFightUnits = {Held(0x101, 14750, 40)};
+        g.stepPackSpawns = {Spawn(0x101, 14750)};
+        ScopeStandPullFacts(r, g);
+        CHECK(!StandPullStealthedDecision(r, g));
+        Tick(r, g);
+        CHECK(r.step == 1 && r.note.find("walked through a stealthed pack") == std::string::npos);
+        g.stepFightUnits = {Held(0x101, 14750, 40, OwnUnitState::Dead)};
+        g.stepPackSpawns = {Spawn(0x101, 14750, false)};
+        CHECK(StandPullStealthedDecision(r, g));
+    }
     // A plain pull row (no stand pull) is left as it was.
     {
         DungeonPlan plainPlan = PatrolPullPlan();

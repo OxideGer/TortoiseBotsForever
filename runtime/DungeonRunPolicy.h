@@ -24054,7 +24054,7 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
 // gate's 600 s (StandPullAwayWait for a formation alive out of sight) and then pause. The decision (pure, no side effects):
 // the row is passed like a stealthed pack the party walks through (the plain pack row's "walked through a stealthed pack")
 // when
-// - nothing is in combat (Facts::anyInCombat; the glue also leaves a formation with a body in combat out of
+// - nothing is in combat (Facts::anyInCombat; and no unit of the row's fight record holds it, StepFightUnitsHold; the glue also leaves a formation with a body in combat out of
 //   Facts::standPullOwnStealthed), the row is no boss row (no plan boss among its entries: a stealthed boss is the boss
 //   rules'), and nothing pullable is listed (a unit of the pack in the read that the gate can still pull goes first);
 // - at least one own formation is alive out of the read (the away formations, as StandPullAwayWait picks them), and EVERY
@@ -24063,9 +24063,14 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
 //   wait (and its clock, Run::standPullMs, which is never reset here) goes on as before.
 // A formation that later joins a fight is fought as a joiner as before (no pass is recorded against it: nothing is put in
 // Run::passed). `why` names what decided.
+inline bool StepFightUnitsHold(Run const& r, Facts const& f); // defined below (the row's fight record)
 inline bool StandPullStealthedDecision(const Run& r, const Facts& f, std::string* why = nullptr)
 {
     if (!StandPullPullRow(r) || f.anyInCombat || f.standPullOwnStealthed.empty())
+        return false;
+    // A survivor of a fight this row engaged (Facts::stepFightUnits, alive and still the row's to kill) is no idle stealthed
+    // unit: the row's fight hold (StepFightHoldTick: re-pull, pause) owns it, never this pass.
+    if (StepFightUnitsHold(r, f))
         return false;
     const PlanStep* const s = Current(r);
     bool boss = s && PlanBossEntry(r, s->entry);
