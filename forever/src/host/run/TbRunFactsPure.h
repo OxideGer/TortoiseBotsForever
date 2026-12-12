@@ -2156,6 +2156,9 @@ public:
     // own navmesh path (LootPathReaches) does not reach it (unreachableFor). Nearest-first, each corpse once. False = the world cannot read them (the plan check is
     // not loaded, the entry is no creature): the step's entry@point order stands.
     virtual bool LootCorpses(ai::PlanStep const& /*step*/, std::vector<DungeonRun::LootCandFact>& /*out*/) { return false; }
+    // A spawned GAME OBJECT of the loot row's entry stands at its point (a chest sharing the entry number with a creature): the host's
+    // by-entry search takes the object before any corpse, so the row's order stays the entry@point order and names no corpse.
+    virtual bool LootObjectAtPoint(ai::PlanStep const& /*step*/) { return false; }
     // The boss step's own spawn patrol: one full round of its waypoint path, in ms; false = no path could be read.
     virtual bool BossPatrol(ai::PlanStep const& /*step*/, std::uint32_t& /*cycleMs*/) { NotKnown("bossPatrol"); return false; }
     // The current pull row's own spawns, exactly matched to its unit rows by the plan check, each resolved with its
@@ -2595,7 +2598,7 @@ inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& 
             if (step->kind == ai::PlanStepKind::Loot && ownStep && !run.orderSent && !run.corpses.count(step->entry))
             {
                 std::vector<LootCandFact> cands;
-                if (w.LootCorpses(*step, cands))
+                if (!w.LootObjectAtPoint(*step) && w.LootCorpses(*step, cands))
                 {
                     f.lootCandsRead = true;
                     f.lootCands = cands;

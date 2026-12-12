@@ -126,6 +126,11 @@ class LootCorpseGuidWiring(unittest.TestCase):
         self.assertIn("RemoteCommander::StandingPoint(", body, "the path goes toward the stand point the task walks to")
         self.assertIn("fx::LootMemberReaches(withinRange, path, sx, sy, sz)", body)
 
+    def test_a_chest_of_the_rows_entry_keeps_the_entry_order(self):
+        self.assertIn("!w.LootObjectAtPoint(*step) && w.LootCorpses(*step, cands)", FACTS_PURE)
+        body = FACTS_GLUE[FACTS_GLUE.index("bool LootObjectAtPoint("):][:400]
+        self.assertIn("ReadObject(step.entry, step.x, step.y, step.z, tasks::kEntrySearchYd).found", body)
+
     def test_a_corpse_beyond_one_bots_reach_stays_a_candidate(self):
         body = function_body(POLICY, r"inline std::vector<LootCandidate> LootCandidatesOf\(const Run& r, const Facts& f, const std::string& bot\)")
         self.assertIn("k.reachable = inReach &&", body, "the reach is a per-bot reachability, not a drop from the list")

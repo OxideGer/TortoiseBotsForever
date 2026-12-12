@@ -2170,6 +2170,12 @@ public:
         return !out.empty();
     }
 
+    // loot: a spawned game object of the row's entry at its point (the host's by-entry search takes it before any corpse).
+    bool LootObjectAtPoint(ai::PlanStep const& step) override
+    {
+        return ReadObject(step.entry, step.x, step.y, step.z, tasks::kEntrySearchYd).found;
+    }
+
     // loot: the row's candidate corpses (fx::StepWorld::LootCorpses): every dead body of the row's entry within
     // tasks::kEntrySearchYd of its point (nearest first, lowest handle on a tie: the host's own by-entry search), then the
     // row's own unit by the plan's spawn row (the spawn of the entry nearest the point, as for the boss read) when it lies

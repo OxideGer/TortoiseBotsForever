@@ -336,6 +336,8 @@ public:
     }
     // The loot row's candidate corpses (CoreStepWorld::LootCorpses): known only when the scenario scripts them.
     bool lootCorpsesKnown = false;
+    bool lootChest = false;
+    bool LootObjectAtPoint(ai::PlanStep const&) override { return lootChest; }
     std::vector<DungeonRun::LootCandFact> lootCorpses;
     bool LootCorpses(ai::PlanStep const&, std::vector<DungeonRun::LootCandFact>& out) override
     {
@@ -2282,6 +2284,24 @@ void LootCorpseChecks(std::vector<std::string>& failures)
         !list.lootCands[0].unreachableFor.empty() || list.lootCands[1].unreachableFor != std::vector<std::string>{"Tanky"} ||
         !list.lootCands[1].lootable || !list.lootCands[1].hasItem)
         failures.push_back("a loot row's candidate corpses must be copied as the world read them, with the members that have no path");
+    // r10: a game object of the row's entry at its point (a chest sharing the entry with a creature) keeps the entry@point order: no corpse is named
+    {
+        ScriptWorld w;
+        w.x = step.x + 10.0f; w.y = step.y; w.z = step.z;
+        w.lootCorpsesKnown = true;
+        w.lootChest = true;
+        w.lootCorpses = {cand(4242, 1.0f, true)};
+        Run r = Start(&plan);
+        Facts f;
+        fx::LeadView lead;
+        lead.x = w.x; lead.y = w.y; lead.z = w.z;
+        lead.alive = true;
+        lead.mapId = plan.map;
+        DungeonRun::MoveProbeCache probe;
+        fx::ReadStepFacts(f, r, lead, probe, w);
+        if (f.lootCandsRead || !f.lootCands.empty())
+            failures.push_back("a chest of the row's entry at its point: the corpse list must stay unread (the host takes the object first)");
+    }
     Facts const unknown = read(false, false, false);
     if (unknown.lootCandsRead || !unknown.lootCands.empty())
         failures.push_back("a world that cannot read the corpses must leave the list unread (the entry@point order stands)");
