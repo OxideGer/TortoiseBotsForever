@@ -77,6 +77,16 @@ void Queue::Push(ActionBasket *action)
                 }
                 basket->setOrigin(action->getOrigin(), action->getSource());
             }
+            // A chain request (continuer, prerequisite, again, alternative) merging into a trigger or default entry
+            // takes the entry over whatever the relevance: a lower-relevance continuer that lost above would leave
+            // the entry on its trigger origin, and the next tick's revalidation drops it once that trigger is quiet
+            // (stand pull: "pull start" clears its own condition, the chained "pull action" was dropped unrun). The
+            // action a chain asked for stays until its normal expiry.
+            else if (ChainTakesEntry(basket->getOrigin(), action->getOrigin()))
+            {
+                basket->setOrigin(action->getOrigin(), action->getSource());
+                basket->setLastSeenTick(action->getCreatedTick());
+            }
             // A fresh request (trigger, default, alternative, continuer)
             // re-arms the prerequisites. The skip mark only belongs to the
             // PushAgain after a prerequisite: kept across ticks, every other

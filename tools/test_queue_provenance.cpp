@@ -16,6 +16,8 @@ using ai::OriginFromPushType;
 using ai::OriginObservesWorld;
 using ai::BasketSurvivesRevalidation;
 using ai::BasketExpired;
+using ai::IsChainOrigin;
+using ai::ChainTakesEntry;
 
 int main()
 {
@@ -69,6 +71,42 @@ int main()
             CHECK(BasketSurvivesRevalidation(origin, false, true));
             CHECK(BasketSurvivesRevalidation(origin, true, false));
         }
+    }
+
+    // 3b. A chain request that merges into a trigger/default entry takes it over, so a trigger that went quiet
+    //     does not drop what a chain asked for. Trigger T pushes A(30)+B(30); A runs and its follow-on B(10)
+    //     merges (it loses on relevance); next tick T is inactive: B must be kept and run.
+    {
+        CHECK(IsChainOrigin(Origin::Continuer));
+        CHECK(IsChainOrigin(Origin::Prerequisite));
+        CHECK(IsChainOrigin(Origin::Again));
+        CHECK(IsChainOrigin(Origin::Alternative));
+        CHECK(!IsChainOrigin(Origin::Trigger));
+        CHECK(!IsChainOrigin(Origin::Default));
+        CHECK(!IsChainOrigin(Origin::Command));
+        CHECK(!IsChainOrigin(Origin::Explicit));
+        CHECK(!IsChainOrigin(Origin::TotemRerun));
+
+        // Queue::Push merge: entry B queued by trigger T, the continuer merges in.
+        Origin entry = Origin::Trigger;
+        bool seen = false;           // not refreshed by a continuer on its own
+        if (ChainTakesEntry(entry, Origin::Continuer)) { entry = Origin::Continuer; seen = true; }
+        CHECK(entry == Origin::Continuer);
+        // Next tick: T inactive, entry carried from an earlier tick.
+        CHECK(BasketSurvivesRevalidation(entry, false, false));
+        // Before the fix the entry kept its trigger origin and was dropped.
+        CHECK(!BasketSurvivesRevalidation(Origin::Trigger, false, false));
+        (void)seen;
+
+        // A default entry is taken over too; chain and order entries are left alone.
+        CHECK(ChainTakesEntry(Origin::Default, Origin::Again));
+        CHECK(!ChainTakesEntry(Origin::Command, Origin::Continuer));
+        CHECK(!ChainTakesEntry(Origin::Continuer, Origin::Continuer));
+        // A trigger or default request never takes the entry as a chain: a stale trigger is still dropped.
+        CHECK(!ChainTakesEntry(Origin::Trigger, Origin::Trigger));
+        CHECK(!ChainTakesEntry(Origin::Trigger, Origin::Default));
+        CHECK(!ChainTakesEntry(Origin::Default, Origin::Trigger));
+        CHECK(!BasketSurvivesRevalidation(Origin::Trigger, false, false));
     }
 
     // 4. Expiry is precise to the millisecond and wrap-safe.

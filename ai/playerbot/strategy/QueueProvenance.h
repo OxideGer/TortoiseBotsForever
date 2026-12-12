@@ -52,6 +52,23 @@ namespace ai
                origin == Origin::Command || origin == Origin::Explicit;
     }
 
+    // A request another action's execution chose: a prerequisite walk-up, an alternative, a continuer or a
+    // PushAgain. (TotemRerun is the totem stagger's own re-queue, not a chain a trigger's entry can join.)
+    inline bool IsChainOrigin(Origin origin)
+    {
+        return origin == Origin::Prerequisite || origin == Origin::Alternative ||
+               origin == Origin::Continuer || origin == Origin::Again;
+    }
+
+    // A chain request merging into an entry that only a trigger or default observation holds makes the entry the
+    // chain's, whatever the relevance: the chain asked for that action, so it stays until expiry even when the
+    // trigger that first queued it has gone quiet (the pull trigger clears its own condition when "pull start"
+    // runs, and "pull start"'s continuer "pull action" merges into the trigger's queued "pull action").
+    inline bool ChainTakesEntry(Origin entryOrigin, Origin incoming)
+    {
+        return IsChainOrigin(incoming) && (entryOrigin == Origin::Trigger || entryOrigin == Origin::Default);
+    }
+
     // A basket carried from an earlier tick is kept unless the observation that queued it is stale:
     // a trigger basket whose source trigger is no longer active now, or a default basket this tick
     // did not re-push. Chains and orders are not observations of the world and stay until expiry.

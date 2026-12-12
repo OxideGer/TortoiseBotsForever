@@ -53,6 +53,7 @@ AGAIN = "again"
 TOTEM = "totem"
 EXPLICIT = "explicit"
 OBSERVES = {TRIGGER, DEFAULT, COMMAND, EXPLICIT}
+CHAINS = {PREREQUISITE, ALTERNATIVE, CONTINUER, AGAIN}
 
 
 def function_body(text, signature):
@@ -132,6 +133,11 @@ class SourceWiringTest(unittest.TestCase):
         self.assertEqual(external.count("SetExternalEvent(true)"), 2,
                          "chat commands and packet handlers are orders")
 
+    def test_chain_request_takes_a_trigger_entry(self):
+        push = function_body(QUEUE_CPP.read_text(), "void Queue::Push(")
+        self.assertIn("ChainTakesEntry(basket->getOrigin(), action->getOrigin())", push)
+        self.assertIn("inline bool ChainTakesEntry(", PROVENANCE_H.read_text())
+
     def test_merge_refreshes_seen_not_created(self):
         push = function_body(QUEUE_CPP.read_text(), "void Queue::Push(")
         self.assertIn("basket->setLastSeenTick(action->getCreatedTick());", push)
@@ -196,6 +202,11 @@ class SimQueue:
                 basket.origin = origin
                 basket.source = source
                 basket.skip = skip
+            elif origin in CHAINS and basket.origin in (TRIGGER, DEFAULT):
+                # Queue::Push: a chain request takes a trigger/default entry whatever the relevance.
+                basket.origin = origin
+                basket.source = source
+                basket.last_seen = max(basket.last_seen, self.tick)
             if not skip:
                 basket.skip = False
             if origin in OBSERVES:
@@ -389,6 +400,34 @@ class CarriedBasketTest(unittest.TestCase):
         sim.begin()
         sim.revalidate(lambda src: src == "fire spells locked")
         self.assertEqual(sim.names(), ["fire blast"])
+
+    def test_continuer_merge_into_trigger_entry_survives_quiet_trigger(self):
+        """Trigger T pushes A(30)+B(30); A runs, its continuer B(10) merges and loses on relevance;
+        next tick T is inactive: B is kept and runs (the stand-pull opening, "pull start" -> "pull action")."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("pull start", 30, TRIGGER, source="pull start")
+        sim.push("pull action", 30, TRIGGER, source="pull start")
+        self.assertEqual(sim.pop("pull start").name, "pull start")  # runs, clears its own condition
+        sim.push("pull action", 10, CONTINUER)                     # follow-on merges into the trigger entry
+        self.assertEqual(sim.baskets[0].origin, CONTINUER)
+        sim.begin()
+        sim.revalidate(lambda src: False)                           # the pull trigger is quiet now
+        self.assertEqual(sim.names(), ["pull action"])
+        self.assertEqual(sim.dropped, [])
+        self.assertEqual(sim.pop().name, "pull action")
+
+    def test_stale_trigger_only_entry_is_still_dropped(self):
+        """Only an entry nothing but a stale trigger wants is dropped (the w26 protection stays)."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("select new target", 30, TRIGGER, source="invalid target")
+        sim.push("pull action", 30, TRIGGER, source="pull start")
+        sim.push("pull action", 10, CONTINUER)
+        sim.begin()
+        sim.revalidate(lambda src: False)
+        self.assertEqual(sim.names(), ["pull action"])
+        self.assertEqual(sim.dropped, ["select new target"])
 
     def test_millisecond_expiry_boundary(self):
         """Case 7: ms precision, not whole-second truncation."""
