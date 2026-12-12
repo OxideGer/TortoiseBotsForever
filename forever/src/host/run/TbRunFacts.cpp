@@ -2019,6 +2019,9 @@ public:
                 o.formation = FormationOf(_c, creature);
                 CreatureGroup* const group = creature->GetFormation();
                 o.alive = group ? group->HasAliveMembers() : creature->IsAlive();
+                o.bodyAlive = creature->IsAlive();
+                o.stealthed = IsStealthed(creature);
+                o.inCombat = creature->IsInCombat();
                 if (group)
                     noteFormation(std::uint32_t(group->GetLeaderSpawnId()));
                 out.push_back(o);

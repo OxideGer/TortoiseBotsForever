@@ -142,6 +142,8 @@ struct Mob
     bool critter = false;
     bool spectator = false; // stands near the pull but never joins the fight: the skipped pack of the same entry
     bool packSpawn = false; // one of the step's own unit rows matched to a spawn: the pack-clear hold reads it
+    bool stealthed = false; // carries a stealth or invisibility aura (the gallery Spectres' Greater Invisibility 16380)
+    bool inCombat = false;  // the creature itself is in combat
     bool spawnLoaded = true; // false: no creature stands on the spawn (its body is gone)
     bool respawnPending = false; // ... and the map says it is waiting to respawn
     // a wait_clear guard: the creature's own DB spawn (the row guards that spawn wherever the creature has walked)
@@ -377,6 +379,9 @@ public:
                 formationSpawnIds.push_back(m.formationSpawn);
             fx::StandPullOwnObs o;
             o.formation = m.formation ? m.formation : m.handle;
+            o.bodyAlive = m.alive;
+            o.stealthed = m.stealthed;
+            o.inCombat = m.inCombat;
             for (Mob const& other : mobs)
                 o.alive = o.alive || (other.alive && (other.formation ? other.formation : other.handle) == o.formation);
             out.push_back(o);
@@ -1961,6 +1966,54 @@ void StandPullFillChecks(std::vector<std::string>& failures)
         if (!holds || old.step != 2)
             failures.push_back("#942 r7: the own group away must hold the row at the stand (unfilled: pack cleared); got '" +
                 order + "' (" + held.note + "), unfilled step " + std::to_string(old.step));
+        // (b2) The same formation stealthed (the gallery Spectres, Greater Invisibility 16380): the read lists it in
+        // Facts::standPullOwnStealthed only while every alive body of the row's own spawns is stealthed and none is in
+        // combat, and the row is then passed ("walked through a stealthed pack") instead of the 600 s wait and its pause.
+        {
+            auto readStealth = [&](bool riderStealth, bool batStealth, bool batCombat, Run& out)
+            {
+                out = Start(&pullPlan, 1);
+                ScriptWorld w2;
+                w2.Prepare(out);
+                Mob r2 = rider, b2 = bat;
+                r2.stealthed = riderStealth;
+                b2.stealthed = batStealth;
+                b2.inCombat = batCombat;
+                w2.mobs = {r2, b2};
+                w2.x = stand.x; w2.y = stand.y; w2.z = stand.z;
+                Facts rf;
+                fx::ReadStepFacts(rf, out, lead, probe, w2);
+                return rf;
+            };
+            Run allR, someR, combatR;
+            Facts const all = readStealth(true, true, false, allR);
+            Facts const some = readStealth(true, false, false, someR);
+            Facts const combat = readStealth(true, true, true, combatR);
+            bool const listed = all.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e} && some.standPullOwnStealthed.empty() &&
+                combat.standPullOwnStealthed.empty() && f.standPullOwnStealthed.empty();
+            auto carry = [&](Facts const& read, bool seen)
+            {
+                Facts g = pullFacts(22.0f, false); // the lead's own facts at the stand, the row's own read laid over them
+                g.units.clear();
+                g.seen = seen;
+                g.standPullOwnRead = read.standPullOwnRead;
+                g.standPullOwnAlive = read.standPullOwnAlive;
+                g.standPullOwnStealthed = read.standPullOwnStealthed;
+                return g;
+            };
+            Facts g = carry(all, false);
+            DungeonRun::ScopeStandPullFacts(allR, g);
+            Tick(allR, g, kTickMs);
+            bool const passed = allR.step == 2 && allR.note.find("walked through a stealthed pack") != std::string::npos;
+            Facts h = carry(some, false);
+            DungeonRun::ScopeStandPullFacts(someR, h);
+            Tick(someR, h, kTickMs);
+            bool const waits = someR.step == 1 && someR.state == State::Running;
+            if (!listed || !passed || !waits)
+                failures.push_back("a stealthed own formation must be read (all bodies stealthed, none in combat) and passed, a "
+                                   "half-stealthed one waited for; got listed " + std::to_string(listed) + " passed " +
+                                   std::to_string(passed) + " (" + allR.note + ") waits " + std::to_string(waits));
+        }
         // (c) The other patrols.
         Facts pf = pullFacts(22.0f, true);
         pf.units.front().formation = 0x3e;
