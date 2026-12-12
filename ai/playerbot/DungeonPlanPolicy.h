@@ -402,12 +402,15 @@ namespace ai
     // last flag must not switch the swim mode off under a run that still follows its old (retained) wet route, so the mark is never
     // cleared before a restart. Written by DungeonPlanTable::PublishSwimMaps for an accepted table (the startup load, a committed
     // reload), read by the map threads.
-    // An append-only list (a handful of maps carry swim rows, the writer is the world thread): a map id of any size, a read with no lock.
-    constexpr std::uint32_t kSwimPlanMapSlots = 64;
+    // An append-only chain of fixed blocks (the writer is the world thread; a map id of any size; a read takes no lock). The chain
+    // grows by a block when one fills and never shrinks or frees (a few KB for the life of the process), so no map a reload ever
+    // marked can lose its swim mode to a cap, whatever the reload history.
+    constexpr std::uint32_t kSwimPlanMapSlots = 64;   // per block
     struct SwimPlanMapList
     {
         std::atomic<std::uint32_t> count{0};
         std::atomic<std::uint32_t> ids[kSwimPlanMapSlots];
+        std::atomic<SwimPlanMapList*> next{nullptr};
     };
     inline SwimPlanMapList& SwimPlanMaps()
     {
@@ -416,23 +419,33 @@ namespace ai
     }
     inline bool SwimPlanMapNoted(std::uint32_t map)
     {
-        SwimPlanMapList& list = SwimPlanMaps();
-        std::uint32_t const n = list.count.load(std::memory_order_acquire);
-        for (std::uint32_t i = 0; i < n; ++i)
-            if (list.ids[i].load(std::memory_order_relaxed) == map)
-                return true;
+        for (SwimPlanMapList* list = &SwimPlanMaps(); list; list = list->next.load(std::memory_order_acquire))
+        {
+            std::uint32_t const n = list->count.load(std::memory_order_acquire);
+            for (std::uint32_t i = 0; i < n; ++i)
+                if (list->ids[i].load(std::memory_order_relaxed) == map)
+                    return true;
+        }
         return false;
     }
+    // World thread only. A map already marked is not added again: a reload re-marks it for nothing.
     inline void NoteSwimPlanMap(std::uint32_t map)
     {
         if (SwimPlanMapNoted(map))
             return;
-        SwimPlanMapList& list = SwimPlanMaps();
-        std::uint32_t const n = list.count.load(std::memory_order_relaxed);
+        SwimPlanMapList* last = &SwimPlanMaps();
+        while (SwimPlanMapList* const more = last->next.load(std::memory_order_acquire))
+            last = more;
+        std::uint32_t n = last->count.load(std::memory_order_relaxed);
         if (n >= kSwimPlanMapSlots)
-            return;   // 64 maps with swim rows: far above the dungeon maps one world has
-        list.ids[n].store(map, std::memory_order_relaxed);
-        list.count.store(n + 1, std::memory_order_release);
+        {
+            SwimPlanMapList* const block = new SwimPlanMapList;   // never freed: readers may be walking it
+            last->next.store(block, std::memory_order_release);
+            last = block;
+            n = 0;
+        }
+        last->ids[n].store(map, std::memory_order_relaxed);
+        last->count.store(n + 1, std::memory_order_release);
     }
 
     struct DungeonPlan

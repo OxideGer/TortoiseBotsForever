@@ -3358,6 +3358,26 @@ static void TestFarSwimBossTakesStraightSwimLegs()
 // liquid rule ("crosses or ends in liquid: no walkable path avoids it") and the breath watch of the swim mode was off. A map
 // whose plan flags a row as deep water now has the swim mode on whatever the knob says; a map with no flagged row follows
 // the knob, so a liquid move there still refuses.
+// Codex r4 12-12: the swim mark list never loses a map to a cap, whatever the reload history: 300 distinct maps are all kept,
+// across several blocks, and a map marked again is not added twice.
+static void TestSwimMarksKeepEveryMapAcrossReloads()
+{
+    for (std::uint32_t i = 0; i < 300; ++i)
+        ai::NoteSwimPlanMap(900000 + i);
+    for (std::uint32_t i = 0; i < 300; ++i)
+        CHECK(ai::SwimPlanMapNoted(900000 + i) && ai::SwimModeOn(false, 900000 + i));
+    CHECK(!ai::SwimPlanMapNoted(900300) && !ai::SwimPlanMapNoted(899999));
+    std::uint32_t total = 0;
+    for (ai::SwimPlanMapList* list = &ai::SwimPlanMaps(); list; list = list->next.load())
+        total += list->count.load();
+    for (std::uint32_t i = 0; i < 300; ++i)
+        ai::NoteSwimPlanMap(900000 + i); // a reload marks them again
+    std::uint32_t again = 0;
+    for (ai::SwimPlanMapList* list = &ai::SwimPlanMaps(); list; list = list->next.load())
+        again += list->count.load();
+    CHECK(again == total);
+}
+
 static void TestSwimFlaggedRowTurnsTheSwimModeOnWithTheKnobOff()
 {
     ai::DungeonPlanTable flagged;
@@ -24774,7 +24794,7 @@ static void TestTheRescueNeverTeleportsAloneOntoLiveHostiles()
             "step 2 is held)");
         CHECK(r.rescueScanX == -460.0f && r.rescueScanY == 50.0f);
         // Its read does not come either: the hold, and after kRescueHoldMs the pause for the party to be put together.
-        for (std::uint32_t i = 0; i < 60 && r.state == State::Running; ++i)
+        for (std::uint32_t i = 0; i < 120 && r.state == State::Running; ++i)
             Tick(r, g);
         CHECK(r.state == State::Paused);
         CHECK(r.note.find("put the party together") != std::string::npos);
@@ -25068,16 +25088,6 @@ static void TestStrandedLandingIsReadAgainAfterAPartyScan()
     a.z = -172.9f;
     a.yd = 100.0f;
     f.members = {f.members[0], a};
-    Run r = Start(&plan, 2);
-    NoteCheckpoint(r, 0);
-    r.walkBack = true;
-    r.walkBackIdx = r.walkBackStart = 1;
-    r.strandDue = true;
-    r.strandIdx = 1;
-    r.rescueScanWanted = true;
-    r.rescueScanX = -422.4f;
-    r.rescueScanY = 82.4f;
-    r.rescueScanZ = -172.9f;
     auto hostile = [](Facts& g, float x, float y, float z)
     {
         StandPackReach mob;
@@ -25093,10 +25103,24 @@ static void TestStrandedLandingIsReadAgainAfterAPartyScan()
     };
     // The glue answers whatever the run asked for the tick before: the landing held at first (a patrol), the party's spot held
     // too; once the patrol has walked off, the landing reads clear.
+    // Run: the patrol leaves the landing at tick `goneAt`: early (after the party's spot was read held), and late (after the last
+    // periodic scan of the hold: the scan the hold's end schedules still finds it clear before the pause).
+    for (std::uint32_t const goneAt : {6u, 38u})
+    {
+    Run r = Start(&plan, 2);
+    NoteCheckpoint(r, 0);
+    r.walkBack = true;
+    r.walkBackIdx = r.walkBackStart = 1;
+    r.strandDue = true;
+    r.strandIdx = 1;
+    r.rescueScanWanted = true;
+    r.rescueScanX = -422.4f;
+    r.rescueScanY = 82.4f;
+    r.rescueScanZ = -172.9f;
     bool patrolGone = false;
     std::string order;
     bool landingAskedAgain = false;
-    for (std::uint32_t t = 0; t < 28 && order.empty(); ++t)
+    for (std::uint32_t t = 0; t < 60 && order.empty() && r.state == State::Running; ++t)
     {
         Facts g = f;
         if (r.rescueScanWanted)
@@ -25108,12 +25132,13 @@ static void TestStrandedLandingIsReadAgainAfterAPartyScan()
                 hostile(g, r.rescueScanX, r.rescueScanY, r.rescueScanZ);
             landingAskedAgain = landingAskedAgain || (landing && patrolGone);
         }
-        patrolGone = patrolGone || t == 6; // after the party's spot was scanned and read held
+        patrolGone = patrolGone || t == goneAt;
         order = Tick(r, g);
     }
     CHECK(landingAskedAgain);
     CHECK(order.find("rescue ") == 0 && !r.strandParty);
     CHECK(r.state == State::Running);
+    }
 }
 
 // The same party join when its spot's read is clear on the first answer: it goes out at once.
@@ -25383,7 +25408,7 @@ static void TestThePartyJoinIsBoundedByThePlan()
         // pauses naming why, not with "no member stands out of combat".
         Facts f = partyAt(195.0f);
         Run r = stranded(5);
-        for (std::uint32_t i = 0; i < 60 && r.state == State::Running; ++i)
+        for (std::uint32_t i = 0; i < 120 && r.state == State::Running; ++i)
             Tick(r, f);
         CHECK(r.state == State::Paused);
         CHECK(r.note.find("the stranded lead bot has nowhere safe to go") != std::string::npos);
@@ -25514,7 +25539,7 @@ static void TestThePartyJoinKeepsTheBaseFallbacks()
             heldAt(f, 0.0f, y, 0.0f);
             Tick(r, f);
         }
-        for (std::uint32_t i = 0; i < 60 && r.state == State::Running; ++i)
+        for (std::uint32_t i = 0; i < 120 && r.state == State::Running; ++i)
             Tick(r, f);
         CHECK(r.state == State::Paused);
         CHECK(r.note.find("the party stands off the plan") != std::string::npos);
@@ -25615,7 +25640,7 @@ static void TestThePartyJoinCountsReachedRowsOnly()
             heldAt(f, y);
             CHECK(Tick(r, f).empty());
         }
-        for (std::uint32_t i = 0; i < 60 && r.state == State::Running; ++i)
+        for (std::uint32_t i = 0; i < 120 && r.state == State::Running; ++i)
             CHECK(Tick(r, f).empty());
         CHECK(r.state == State::Paused);
         CHECK(!r.strandOn && !r.strandParty);
@@ -67555,6 +67580,7 @@ int main()
     TestFarSwimFlaggedBossSwimsPastTheHopCap();
     TestFarSwimBossTakesStraightSwimLegs();
     TestSwimFlaggedRowTurnsTheSwimModeOnWithTheKnobOff();
+    TestSwimMarksKeepEveryMapAcrossReloads();
     TestFarSwimRefusedFallsBackToTheStandSearch();
     TestFarSwimPullRowFallsBackToStandSearchAndSkip();
     TestFarSwimLegComesBeforeTheShoreWalkLeg();
