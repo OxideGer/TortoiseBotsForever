@@ -1276,12 +1276,17 @@ public:
     // 0 (default): the walk to the next step keeps its own retry rule. 1: a goal re-sent without motion, and a partial route re-driven
     // without closing in, are abandoned with a `stall:` pause note the run's own pause/resume path handles (DungeonRunPolicy.h WalkTo).
     bool dungeonRunStallGuards;
+    // 1 (default; a safety fix, #1013): the first move after a `tb run resume` or a wipe return reads the live hostiles at the next plain move
+    // point and pauses, naming the pack and the point, when a live pack not yet pulled holds it (DungeonRunPolicy.h ResumeLiveGateTick). 0: the old
+    // walk, no gate.
+    bool dungeonRunResumeLiveGate;
     // The run leader's route picks stay off deep water (DungeonRunPolicy.h DryWalkWanted, the glue's DryWayPath;
     // default off).
     bool dungeonRunDryWalk;
     // 0 (default): the run's moves keep the liquid rule (deep water pauses). 1: a run-issued move, pull or boss point over
     // deep water swims at the surface (DungeonRunPolicy.h MoveMaySwim, BotSwimPolicy.h SwimGoalZ), and the route is judged
     // by the swim rule (TbRunLiquid.h): water and ocean pass, lava, dark water or a damaging liquid still refuse.
+    // TBF #1032: read through ai::DungeonRunSwimOn(mapId), which is also on for a map whose plan flags a row as deep water.
     bool dungeonRunSwim;
     // A member a run brings back from farther than this is teleported with its combat dropped (0: the old summon).
     float runTeleportReturnYd;

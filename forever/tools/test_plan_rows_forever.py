@@ -1825,8 +1825,8 @@ def apply_migration(rows, units, text, name, source='<migration>'):
             if len(parts) < 2:
                 raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
             set_part, where_part = parts[0], " WHERE ".join(parts[1:])
-            plan_val = leg = leg_in = seq = kind = None
-            abs_guards = []
+            plan_val = leg = leg_in = seq = seq_in = kind = None
+            abs_guards, col_guards = [], []
             for clause in _split_outside(where_part, r"\s+AND\s+"):
                 if (mc := re.fullmatch(r"`?plan`?\s*=\s*'([^']*)'", clause, re.I)):
                     plan_val = mc.group(1)
@@ -1836,13 +1836,19 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     leg_in = {int(x) for x in mc.group(1).split(',') if x.strip()}
                 elif (mc := re.fullmatch(r"`?seq`?\s*=\s*(\d+)", clause, re.I)):
                     seq = int(mc.group(1))
+                elif (mc := re.fullmatch(r"`?seq`?\s+IN\s*\(\s*([\d,\s]+)\)", clause, re.I)):
+                    seq_in = {int(x) for x in mc.group(1).split(',') if x.strip()}
                 elif (mc := re.fullmatch(r"`?kind`?\s*=\s*'([^']*)'", clause, re.I)):
                     kind = mc.group(1)
                 elif (mc := re.fullmatch(r"ABS\(\s*`?(\w+)`?\s*-\s*\(?\s*([-\d.]+)\s*\)?\s*\)\s*<\s*([-\d.]+)", clause, re.I)):
                     abs_guards.append((mc.group(1), float(mc.group(2)), float(mc.group(3))))
+                elif (mc := re.fullmatch(r"`?(\w+)`?\s*=\s*('[^']*'|[-\d.]+)", clause, re.I)) and mc.group(1).lower() not in (
+                        'plan', 'leg', 'seq', 'kind'):
+                    col_guards.append((_canonical_col(mc.group(1), STEP_COLUMNS if tbl == 'ai_dungeon_step' else UNIT_COLUMNS,
+                                                      source, stmt), _parse_sql_literal(mc.group(2))))
                 else:
                     raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
-            if plan_val is None or seq is None or (leg is None and leg_in is None):
+            if plan_val is None or (seq is None and seq_in is None) or (leg is None and leg_in is None):
                 raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
             cols = STEP_COLUMNS if tbl == 'ai_dungeon_step' else UNIT_COLUMNS
             assigns = []
@@ -1856,6 +1862,9 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                     assigns.append((col, 'set', lit))
                 elif (mb := re.fullmatch(r"`?(\w+)`?\s*\|\s*(\d+)", rhs)) and _canonical_col(mb.group(1), cols, source, stmt) == col:
                     assigns.append((col, 'bitor', int(mb.group(2))))
+                elif (mc := re.fullmatch(r"CONCAT\s*\(\s*`?(\w+)`?\s*,\s*('[^']*')\s*\)", rhs, re.I)) and \
+                        _canonical_col(mc.group(1), cols, source, stmt) == col:
+                    assigns.append((col, 'append', _parse_sql_literal(mc.group(2))))
                 else:
                     raise ValueError(f"{source}: cannot apply: {stmt[:120]}")
             if any(col == 'plan' for col, _op, _val in assigns):
@@ -1867,16 +1876,28 @@ def apply_migration(rows, units, text, name, source='<migration>'):
             def _apply_to(row):
                 if any(abs(float(row[ac]) - av) >= atol for ac, av, atol in abs_guards):
                     return False
+                for gc, gv in col_guards:
+                    if isinstance(gv, (int, float)):
+                        try:
+                            if float(row[gc]) != gv:
+                                return False
+                        except (TypeError, ValueError):
+                            return False
+                    elif row[gc] != gv:
+                        return False
                 for col, op, val in assigns:
                     if op == 'bitor':
                         row[col] = int(row[col]) | val
+                    elif op == 'append':
+                        row[col] = (row[col] or '') + val
                     else:
                         row[col] = val
                 return True
 
             leg_match = lambda rl: (leg is None or rl == leg) and (leg_in is None or rl in leg_in)
+            seq_match = lambda rq: (seq is None or rq == seq) and (seq_in is None or rq in seq_in)
             if tbl == 'ai_dungeon_step':
-                for key in [k for k in list(rows) if k[1] == seq and leg_match(k[0])]:
+                for key in [k for k in list(rows) if seq_match(k[1]) and leg_match(k[0])]:
                     row = rows[key]
                     if kind is not None and row['kind'] != kind:
                         continue
@@ -1890,7 +1911,7 @@ def apply_migration(rows, units, text, name, source='<migration>'):
                         rows[dest] = row
             else:
                 for u in list(units):
-                    if int(u['seq']) != seq or not leg_match(int(u['leg'])):
+                    if not seq_match(int(u['seq'])) or not leg_match(int(u['leg'])):
                         continue
                     before = (int(u['leg']), int(u['seq']), int(u['idx']))
                     if not _apply_to(u):
@@ -4647,6 +4668,536 @@ def test_blackfathom_serrakis_swim_route():
     return problems
 
 
+# bfd-full-1500: the way back from Lady Sarevess (step 100) to the Gelihast leg (step 101). The next plan row was 276 yd away, past
+# the entrance pool, so the run paused 'too-far' and the glue found no dry leg within 120 yd nearer to the goal; the migration adds
+# 7 move rows after the boss, four of them the plan's own entry-walk rows of leg 0 in reverse.
+BFD_WAY_BACK = os.path.join(ROOT, 'sql', 'world', '2026_12_10_02_tortoisebots_plan_blackfathom_deeps_sarevess_way_back.sql')
+BFD_WAY_BACK_MAX_HOP_YD = 100.0
+BFD_LADY_SAREVESS, BFD_OLD_SERRAKIS = 4831, 4830
+BFD_WAY_BACK_ROWS = [
+    (10, -329.390, 342.130, -52.700, 0),
+    (11, -337.300, 287.210, -52.570, 0),
+    (12, -324.740, 232.170, -55.780, BFD_SWIM_FLAG),
+    (13, -320.000, 192.000, -55.780, BFD_SWIM_FLAG),
+    (14, -350.400, 194.930, -55.780, BFD_SWIM_FLAG),
+    (15, -370.400, 180.000, -55.780, BFD_SWIM_FLAG),
+    (16, -373.330, 165.330, -55.240, 0),
+]
+# Rows 13..16 are the plan's own entry-walk rows of leg 0 (seq 31, 30, 29, 28 in that order).
+BFD_WAY_BACK_ENTRY_WALK = [(0, 31), (0, 30), (0, 29), (0, 28)]
+BFD_WAY_BACK_NEW_STEP = 318 + len(BFD_WAY_BACK_ROWS)
+
+
+def test_blackfathom_sarevess_way_back():
+    """bfd-full-1500: the plan walks back from Lady Sarevess to the Gelihast leg across the entrance pool.
+
+    The migration inserts 7 move rows as leg 1 seq 10..16 after the boss row (seq 9): no hop from the boss to leg 2 seq 0 is over
+    100 yd, rows 13..16 are the plan's own entry-walk rows of leg 0 reversed (point and flags), nothing else changes, the rows are
+    written again on a second run, the header carries the counts of the plan it makes and Old Serra'kis moves to step 325."""
+    problems = []
+    if not os.path.exists(BFD_WAY_BACK):
+        return [f'{os.path.basename(BFD_WAY_BACK)} is missing: step 101 is a 276 yd move with no plan row in between']
+    text = open(BFD_WAY_BACK, encoding='utf-8').read()
+    rows, units = final_plan('blackfathom_deeps', skip=('ledge_way_back', 'threshfin_moves', 'serrakis_left'))
+    without_rows, without_units = final_plan('blackfathom_deeps', skip=('sarevess_way_back', 'ledge_way_back', 'threshfin_moves',
+                                                                        'serrakis_left'))
+    # The plan without the migration ends leg 1 at the boss row: seq 10 and later is free.
+    if any(k[0] == 1 and k[1] >= 10 for k in without_rows):
+        problems.append('leg 1 already has a row at seq 10 or later without the migration')
+    # 1. The inserted rows: 7 moves, the table's points and flags, and leg 1 is contiguous 0..16.
+    leg1 = [k[1] for k in sorted(k for k in rows if k[0] == 1)]
+    if leg1 != list(range(17)):
+        problems.append(f'leg 1 seqs are {leg1}, not 0..16')
+    for seq, x, y, z, flags in BFD_WAY_BACK_ROWS:
+        row = rows.get((1, seq))
+        if row is None:
+            problems.append(f'leg 1 seq {seq} is missing')
+            continue
+        if row['kind'] != 'move' or zf_xyz(row) != (x, y, z) or int(row['flags']) != flags:
+            problems.append(f'leg 1 seq {seq} is {row["kind"]} {zf_xyz(row)} flags {row["flags"]}, not move {(x, y, z)} flags {flags}')
+        if int(row['entry']) or float(row['radius']) or int(row['item']) or int(row['param']) or int(row['timeout_s']) or row['entries']:
+            problems.append(f'leg 1 seq {seq} carries an entry, radius, item, param, timeout or entries')
+    # 2. Every other row is unchanged against the plan without the migration.
+    before = {k: v for k, v in without_rows.items() if not (k[0] == 1 and k[1] >= 10)}
+    after = {k: v for k, v in rows.items() if not (k[0] == 1 and k[1] >= 10)}
+    if before != after:
+        changed = sorted(set(before) ^ set(after)) or sorted(k for k in before if before[k] != after.get(k))
+        problems.append(f'a row outside leg 1 seq 10..16 changed: {changed[:5]}')
+    if sorted(map(str, units)) != sorted(map(str, without_units)):
+        problems.append('the migration changed a unit row')
+    # 3. No 2D hop over 100 yd from the boss row to leg 2 seq 0, in plan order.
+    order = sorted(rows)
+    first, last = order.index((1, 9)), order.index((2, 0))
+    for i in range(first, last):
+        a, b = zf_xyz(rows[order[i]]), zf_xyz(rows[order[i + 1]])
+        hop = math.dist(a[:2], b[:2])
+        if hop > BFD_WAY_BACK_MAX_HOP_YD:
+            problems.append(f'{order[i]} -> {order[i + 1]} is a {hop:.1f} yd hop, over {BFD_WAY_BACK_MAX_HOP_YD:.0f}')
+    # 4. Rows 13..16 are leg 0's entry-walk rows (31, 30, 29, 28) reversed, point and flags.
+    for (seq, *_), key in zip(BFD_WAY_BACK_ROWS[3:], BFD_WAY_BACK_ENTRY_WALK):
+        got, want = rows.get((1, seq)), rows.get(key)
+        if got is None or want is None or zf_xyz(got) != zf_xyz(want) or int(got['flags']) != int(want['flags']):
+            problems.append(f'leg 1 seq {seq} is not leg {key[0]} seq {key[1]} ({zf_xyz(want) if want else None})')
+    # 5. A second run writes the same rows.
+    again_rows, again_units = apply_migration(rows, units, text, 'blackfathom_deeps', source=os.path.basename(BFD_WAY_BACK))
+    if again_rows != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    # 6. The header counts equal the plan the migration makes: 7 legs, 380 steps, 148 pull groups, 205 unit rows, 7 way-back rows.
+    counts = re.search(r'-- blackfathom_deeps: map 48, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows, (\d+) way-back rows', text)
+    want = (len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units),
+            len(BFD_WAY_BACK_ROWS))
+    if not counts:
+        problems.append('the migration has no `-- blackfathom_deeps: map 48, N legs, N steps, N pull groups, N unit rows, N way-back rows` header')
+    elif tuple(int(g) for g in counts.groups()) != want:
+        problems.append(f'the header counts {counts.groups()} do not match the plan {want}')
+    if want[1] != 380:
+        problems.append(f'the plan has {want[1]} steps, not 380')
+    # 7. Lady Sarevess is still leg 1's last boss row; Old Serra'kis moved to step 325.
+    leg1_bosses = sorted(k[1] for k, r in rows.items() if k[0] == 1 and r['kind'] == 'boss')
+    if leg1_bosses != [9] or int(rows[(1, 9)]['entry']) != BFD_LADY_SAREVESS:
+        problems.append(f'leg 1 boss rows are {leg1_bosses}, not the Lady Sarevess row at seq 9')
+    serrakis = [k for k, r in rows.items() if r['kind'] == 'boss' and int(r['entry']) == BFD_OLD_SERRAKIS]
+    if len(serrakis) != 1:
+        problems.append(f'{len(serrakis)} Old Serra\'kis boss rows')
+    elif order.index(serrakis[0]) != BFD_WAY_BACK_NEW_STEP:
+        problems.append(f'Old Serra\'kis is step {order.index(serrakis[0])}, not {BFD_WAY_BACK_NEW_STEP}')
+    return problems
+
+
+# bfd-full3-0018: the 2026_12_10_02 way back climbed the north ledge at -337.30 287.21 -52.57, 6 yd above the pool water
+# (surface -55.28). Three members stood out there out of combat (bfd-full2-1836 and bfd-full3-0018) and the summon found no
+# navmesh route back into the pool. Rows 11 and 12 are the lead's wet track west of the ledge; the old 12..16 move down one.
+BFD_LEDGE_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_10_20_tortoisebots_plan_blackfathom_deeps_ledge_way_back.sql')
+BFD_LEDGE_POINT = (-329.0, 282.0)      # the ledge the members stood on (2D)
+BFD_LEDGE_MAX_HOP_YD = 50.0
+BFD_LEDGE_MIN_YD = 10.0
+BFD_LEDGE_ROWS = [
+    (10, -329.390, 342.130, -52.700, 0),
+    (11, -332.110, 298.960, -55.290, BFD_SWIM_FLAG),
+    (12, -350.400, 269.630, -55.280, BFD_SWIM_FLAG),
+    (13, -324.740, 232.170, -55.780, BFD_SWIM_FLAG),
+    (14, -320.000, 192.000, -55.780, BFD_SWIM_FLAG),
+    (15, -350.400, 194.930, -55.780, BFD_SWIM_FLAG),
+    (16, -370.400, 180.000, -55.780, BFD_SWIM_FLAG),
+    (17, -373.330, 165.330, -55.240, 0),
+]
+
+
+def test_blackfathom_ledge_way_back():
+    """bfd-full3-0018: the way back from Lady Sarevess swims west of the north ledge.
+
+    The migration puts rows 11 and 12 in the pool (the water flag, at least 10 yd from the ledge point at -329 282 in 2D) and
+    moves the old rows 12..16 to 13..17, nothing else changes, every hop of 10..13 is under 50 yd, the rows are written again
+    on a second run, and the header carries the counts of the plan it makes (381 steps, 8 way-back rows)."""
+    problems = []
+    if not os.path.exists(BFD_LEDGE_FIX):
+        return [f'{os.path.basename(BFD_LEDGE_FIX)} is missing: the party climbs the ledge above the pool at step 110']
+    text = open(BFD_LEDGE_FIX, encoding='utf-8').read()
+    rows, units = final_plan('blackfathom_deeps', skip=('threshfin_moves', 'serrakis_left'))
+    before_rows, before_units = final_plan('blackfathom_deeps', skip=('ledge_way_back', 'threshfin_moves', 'serrakis_left'))
+    # 1. The rows of leg 1 seq 10..17, and leg 1 is contiguous 0..17.
+    leg1 = [k[1] for k in sorted(k for k in rows if k[0] == 1)]
+    if leg1 != list(range(18)):
+        problems.append(f'leg 1 seqs are {leg1}, not 0..17')
+    for seq, x, y, z, flags in BFD_LEDGE_ROWS:
+        row = rows.get((1, seq))
+        if row is None:
+            problems.append(f'leg 1 seq {seq} is missing')
+            continue
+        if row['kind'] != 'move' or zf_xyz(row) != (x, y, z) or int(row['flags']) != flags:
+            problems.append(f'leg 1 seq {seq} is {row["kind"]} {zf_xyz(row)} flags {row["flags"]}, not move {(x, y, z)} flags {flags}')
+        if int(row['entry']) or float(row['radius']) or int(row['item']) or int(row['param']) or int(row['timeout_s']) or row['entries']:
+            problems.append(f'leg 1 seq {seq} carries an entry, radius, item, param, timeout or entries')
+    # 2. Every other row is unchanged against the plan without the migration; rows 14..17 are the old 13..16.
+    keep = lambda k: not (k[0] == 1 and 10 <= k[1] <= 17)
+    before = {k: v for k, v in before_rows.items() if keep(k)}
+    after = {k: v for k, v in rows.items() if keep(k)}
+    if before != after:
+        changed = sorted(set(before) ^ set(after)) or sorted(k for k in before if before[k] != after.get(k))
+        problems.append(f'a row outside leg 1 seq 10..17 changed: {changed[:5]}')
+    if sorted(map(str, units)) != sorted(map(str, before_units)):
+        problems.append('the migration changed a unit row')
+    for new, old in zip(range(14, 18), range(13, 17)):
+        got, want = rows.get((1, new)), before_rows.get((1, old))
+        if got is None or want is None or {k: v for k, v in got.items() if k != 'seq'} != {k: v for k, v in want.items() if k != 'seq'}:
+            problems.append(f'leg 1 seq {new} is not the old seq {old} ({None if want is None else zf_xyz(want)})')
+    # 3. No 2D hop over 50 yd from seq 10 to 13, and nothing of 10..13 comes within 10 yd of the ledge point.
+    for a, b in zip(range(10, 13), range(11, 14)):
+        ra, rb = rows.get((1, a)), rows.get((1, b))
+        if ra is None or rb is None:
+            problems.append(f'leg 1 seq {a} or {b} is missing')
+            continue
+        hop = math.dist(zf_xyz(ra)[:2], zf_xyz(rb)[:2])
+        if hop > BFD_LEDGE_MAX_HOP_YD:
+            problems.append(f'leg 1 seq {a} -> {b} is a {hop:.1f} yd hop, over {BFD_LEDGE_MAX_HOP_YD:.0f}')
+        near = seg_dist(BFD_LEDGE_POINT, zf_xyz(ra)[:2], zf_xyz(rb)[:2])
+        if near < BFD_LEDGE_MIN_YD:
+            problems.append(f'the walk seq {a} -> {b} comes {near:.1f} yd from the ledge point, under {BFD_LEDGE_MIN_YD:.0f}')
+    for seq in (11, 12, 13):
+        row = rows.get((1, seq))
+        if row is not None:
+            near = math.dist(zf_xyz(row)[:2], BFD_LEDGE_POINT)
+            if near < BFD_LEDGE_MIN_YD:
+                problems.append(f'leg 1 seq {seq} stands {near:.1f} yd from the ledge point, under {BFD_LEDGE_MIN_YD:.0f}')
+    # 4. The header counts equal the plan the migration makes: 7 legs, 381 steps, 148 pull groups, 205 unit rows, 8 way-back rows.
+    counts = re.search(r'-- blackfathom_deeps: map 48, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows, (\d+) way-back rows', text)
+    want = (len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units),
+            len(BFD_LEDGE_ROWS))
+    if not counts:
+        problems.append('the migration has no `-- blackfathom_deeps: map 48, N legs, N steps, N pull groups, N unit rows, N way-back rows` header')
+    elif tuple(int(g) for g in counts.groups()) != want:
+        problems.append(f'the header counts {counts.groups()} do not match the plan {want}')
+    if want[1] != 381:
+        problems.append(f'the plan has {want[1]} steps, not 381')
+    # 5. A second run writes the same rows.
+    again_rows, again_units = apply_migration(rows, units, text, 'blackfathom_deeps', source=os.path.basename(BFD_LEDGE_FIX))
+    if again_rows != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    return problems
+
+
+# bfd-full4-0215: leg 4 seq 0 swam to the pool-floor spawn of Deep Pool Threshfin 4827 (guid 20027400); the party swam at the
+# surface (z -30.5), the fish stayed 6.4 yd below and hit the warrior now and then while no member could hit it back, and the
+# run stalled three times for ~180 s ("no engaged unit lost hp in 60 s", the fish at 88/95/97 %). Threshfins are optional trash
+# (no gate, no need), so leg 4 leaves the pool alone: seq 0 moves to the dry floor point of seq 5 and the three Threshfin pulls
+# (seq 1, 8, 15) become moves at the point of the row before them.
+BFD_THRESHFIN_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_10_33_tortoisebots_plan_blackfathom_deeps_threshfin_moves.sql')
+BFD_THRESHFIN = 4827
+BFD_THRESHFIN_DRY = (-716.800, -90.933, -29.831)        # leg 4 seq 5, the dry floor north of pull group 1 (bfd-full2-1836)
+BFD_THRESHFIN_MIN_YD = 22.0                             # the nearest 4827 spawn (20026314) stands 22.7 yd away in 3D
+BFD_THRESHFIN_ROWS = [
+    (0, BFD_THRESHFIN_DRY, 0),
+    (1, BFD_THRESHFIN_DRY, 0),
+    (8, (-733.630, -64.980, -36.140), 0),
+    (15, (-721.460, -80.000, -37.700), BFD_SWIM_FLAG),
+]
+
+
+def test_blackfathom_threshfin_moves():
+    """bfd-full4-0215: leg 4 leaves the three pool-floor Deep Pool Threshfins alone.
+
+    The migration moves leg 4 seq 0 to the dry floor point of seq 5 and turns the pulls of seq 1, 8 and 15 into moves at the
+    point and flags of the row before each (seq 1 = the new seq 0, seq 8 = seq 7, seq 15 = seq 14), drops their unit rows,
+    changes nothing else, carries the counts of the plan it makes (381 steps, 145 pulls, 202 unit rows), keeps leg 4 contiguous
+    0..53, puts the new seq 0 at least 22 yd (3D) from every 4827 spawn, and writes the same rows on a second run."""
+    problems = []
+    if not os.path.exists(BFD_THRESHFIN_FIX):
+        return [f'{os.path.basename(BFD_THRESHFIN_FIX)} is missing: leg 4 swims to the pool floor and the Threshfin cannot be hit']
+    text = open(BFD_THRESHFIN_FIX, encoding='utf-8').read()
+    rows, units = final_plan('blackfathom_deeps', skip='serrakis_left')
+    # The later ledge_wait file moves seq 0, 1 and 36..51 to the north ledge: judge this file's pinned points and comments on
+    # the plan without it.
+    rows_nlw, _units_nlw = final_plan('blackfathom_deeps', skip=('serrakis_left', 'ledge_wait'))
+    before_rows, before_units = final_plan('blackfathom_deeps', skip=('threshfin_moves', 'serrakis_left'))
+    # 1. The four changed rows, leg 4 contiguous 0..53, and nothing else changed.
+    leg4 = sorted(k[1] for k in rows if k[0] == 4)
+    if leg4 != list(range(54)):
+        problems.append(f'leg 4 seqs are {leg4}, not 0..53')
+    for seq, xyz, flags in BFD_THRESHFIN_ROWS:
+        row = rows_nlw.get((4, seq))
+        if row is None:
+            problems.append(f'leg 4 seq {seq} is missing')
+            continue
+        if row['kind'] != 'move' or zf_xyz(row) != xyz or int(row['flags']) != flags:
+            problems.append(f'leg 4 seq {seq} is {row["kind"]} {zf_xyz(row)} flags {row["flags"]}, not move {xyz} flags {flags}')
+        if int(row['entry']) or float(row['radius']) or int(row['item']) or int(row['param']) or int(row['timeout_s']) or row['entries']:
+            problems.append(f'leg 4 seq {seq} carries an entry, radius, item, param, timeout or entries')
+    for seq, before in ((1, 0), (8, 7), (15, 14)):
+        got, want = rows_nlw.get((4, seq)), rows_nlw.get((4, before))
+        if got is None or want is None or zf_xyz(got) != zf_xyz(want) or int(got['flags']) != int(want['flags']):
+            problems.append(f'leg 4 seq {seq} is not at the row before it (seq {before})')
+    if rows_nlw.get((4, 0), {}).get('comment') != 'to: the dry floor north of pull group 1; the Threshfin pool is left alone (bfd-full4-0215)':
+        problems.append(f'leg 4 seq 0 carries {rows_nlw.get((4, 0), {}).get("comment")!r}')
+    for seq in (1, 8, 15):
+        if rows_nlw.get((4, seq), {}).get('comment') != 'Deep Pool Threshfin left alone (pool floor, out of reach from the surface; bfd-full4-0215)':
+            problems.append(f'leg 4 seq {seq} carries {rows_nlw.get((4, seq), {}).get("comment")!r}')
+    changed = {(4, seq) for seq, _xyz, _flags in BFD_THRESHFIN_ROWS}
+    keep = lambda k: k not in changed
+    before = {k: v for k, v in before_rows.items() if keep(k)}
+    after = {k: v for k, v in rows.items() if keep(k)}
+    if before != after:
+        other = sorted(set(before) ^ set(after)) or sorted(k for k in before if before[k] != after.get(k))
+        problems.append(f'a row outside leg 4 seq 0, 1, 8 and 15 changed: {other[:5]}')
+    drop = {(4, seq) for seq in (1, 8, 15)}
+    keepu = lambda u: (int(u['leg']), int(u['seq'])) not in drop
+    if sorted(map(str, [u for u in units if keepu(u)])) != sorted(map(str, [u for u in before_units if keepu(u)])):
+        problems.append('the migration changed a unit row it does not drop')
+    # 2. No step and no unit row names 4827.
+    named = sorted(k for k, r in rows.items() if int(r['entry']) == BFD_THRESHFIN or
+                   BFD_THRESHFIN in [int(e) for e in str(r['entries']).replace(' ', '').split(',') if e])
+    if named:
+        problems.append(f'steps still name {BFD_THRESHFIN}: {named}')
+    orph = sorted((int(u['leg']), int(u['seq'])) for u in units if int(u['entry']) == BFD_THRESHFIN)
+    if orph:
+        problems.append(f'unit rows still name {BFD_THRESHFIN}: {orph}')
+    # 3. The new seq 0 is at least 22 yd (3D) from every 4827 spawn of the map.
+    spawns = os.path.join(ROOT, 'data', 'plans', 'spawns-map48.tsv')
+    if not os.path.exists(spawns):
+        problems.append(f'{os.path.basename(spawns)} is missing: the distance to the Threshfins is unchecked')
+    else:
+        near = []
+        for line in open(spawns, encoding='utf-8'):
+            field = line.rstrip('\n').split('\t')
+            if line.startswith('#') or len(field) < 5 or field[1] != str(BFD_THRESHFIN):
+                continue
+            near.append((math.dist(BFD_THRESHFIN_DRY, (float(field[2]), float(field[3]), float(field[4]))), field[0]))
+        if not near:
+            problems.append(f'{os.path.basename(spawns)} has no {BFD_THRESHFIN} spawn')
+        else:
+            close = [(yd, guid) for yd, guid in near if yd < BFD_THRESHFIN_MIN_YD]
+            if close:
+                problems.append(f'leg 4 seq 0 stands {min(close)} from a {BFD_THRESHFIN} spawn (want {BFD_THRESHFIN_MIN_YD:.0f}+)')
+    # 4. The header counts equal the plan the migration makes: 7 legs, 381 steps, 145 pulls, 202 unit rows, 8 way-back rows.
+    counts = re.search(r'-- blackfathom_deeps: map 48, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows, (\d+) way-back rows', text)
+    want = (len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units),
+            sum(1 for r in rows.values() if 'way back' in str(r['comment'])))
+    if not counts:
+        problems.append('the migration has no `-- blackfathom_deeps: map 48, N legs, N steps, N pull groups, N unit rows, N way-back rows` header')
+    elif tuple(int(g) for g in counts.groups()) != want:
+        problems.append(f'the header counts {counts.groups()} do not match the plan {want}')
+    if want != (7, 381, 145, 202, 8):
+        problems.append(f'the plan is {want}, not (7, 381, 145, 202, 8)')
+    # 5. A second run writes the same rows.
+    again_rows, again_units = apply_migration(rows_nlw, _units_nlw, text, 'blackfathom_deeps', source=os.path.basename(BFD_THRESHFIN_FIX))
+    if again_rows != rows_nlw or sorted(map(str, again_units)) != sorted(map(str, _units_nlw)):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    return problems
+
+
+# bfd-full5-0835: leg 4 seq 37 swims into the Deep Pool Threshfin pool on the way to Old Serra'kis. The party at the surface cannot
+# hit a fish (or the boss) on the pool floor (z -36.9 and -50.6) and the run paused twice at step 310: "a fight lasted more than
+# 180 s and no engaged unit lost hp in 60 s (kept on by entry 4827, attackable at 100 % / 93 %)". Old Serra'kis is optional (no gate,
+# no key; leg 5 starts back on the dry ledge at -709.867 0.0 -31.431) and the swim route to him has never been passed, so the pool
+# is left alone: seq 37..51 and 52 become dry moves at the point of seq 36 and 35 (the ledge rows the party came up by) and seq 53
+# a move at the point of seq 34 (= leg 5 seq 0); the boss step and its unit row go.
+BFD_SERRAKIS_LEFT_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_10_45_tortoisebots_plan_blackfathom_deeps_serrakis_left.sql')
+BFD_SERRAKIS = 4830
+BFD_SERRAKIS_LEDGE = (-716.800, -90.933, -29.831)        # leg 4 seq 36, the dry ledge point (bfd-full4-0215)
+BFD_SERRAKIS_MID = (-707.733, -35.200, -29.831)          # leg 4 seq 35
+BFD_SERRAKIS_DOOR = (-709.867, 0.000, -31.431)           # leg 4 seq 34 and leg 5 seq 0
+BFD_SERRAKIS_MIN_YD = 22.0                               # the nearest 4827 spawn (20026314) stands 22.7 yd from the ledge point
+BFD_SERRAKIS_MAX_HOP_YD = 60.0
+BFD_SERRAKIS_COMMENT = "Old Serra'kis pool left alone: the party stays on the dry ledge (bfd-full5-0835)"
+BFD_SERRAKIS_LEFT_COMMENT = "Old Serra'kis left alone (pool floor, out of reach from the surface; bfd-full5-0835)"
+
+
+def test_blackfathom_serrakis_left():
+    """bfd-full5-0835: leg 4 leaves the Threshfin pool and Old Serra'kis alone.
+
+    The migration puts leg 4 seq 37..51 and 52 on the dry ledge points of seq 36 and 35, turns seq 53 into a move at the point
+    of seq 34 (= leg 5 seq 0), drops the 4830 boss unit row, changes nothing else, keeps leg 4 contiguous 0..53, every row of
+    seq 36..53 at least 22 yd (3D) from every 4827 spawn, no hop from seq 36 to leg 5 seq 0 over 60 yd, carries the counts of the
+    plan it makes (381 steps, 145 pulls, 201 unit rows), and writes the same rows on a second run. The later ledge_wait file
+    moves these rows to the north ledge and is left out: its own test judges them."""
+    problems = []
+    if not os.path.exists(BFD_SERRAKIS_LEFT_FIX):
+        return [f'{os.path.basename(BFD_SERRAKIS_LEFT_FIX)} is missing: the party swims into the Threshfin pool for Old Serra\'kis']
+    text = open(BFD_SERRAKIS_LEFT_FIX, encoding='utf-8').read()
+    rows, units = final_plan('blackfathom_deeps', skip='ledge_wait')
+    before_rows, before_units = final_plan('blackfathom_deeps', skip=('serrakis_left', 'ledge_wait'))
+    # 1. The rows of leg 4 seq 37..53, leg 4 contiguous 0..53, and nothing else changed.
+    leg4 = sorted(k[1] for k in rows if k[0] == 4)
+    if leg4 != list(range(54)):
+        problems.append(f'leg 4 seqs are {leg4}, not 0..53')
+    for seq in range(37, 52):
+        row = rows.get((4, seq))
+        if row is None:
+            problems.append(f'leg 4 seq {seq} is missing')
+            continue
+        if row['kind'] != 'move' or zf_xyz(row) != BFD_SERRAKIS_LEDGE or int(row['flags']):
+            problems.append(f'leg 4 seq {seq} is {row["kind"]} {zf_xyz(row)} flags {row["flags"]}, not move {BFD_SERRAKIS_LEDGE} flags 0')
+        if row['comment'] != BFD_SERRAKIS_COMMENT:
+            problems.append(f'leg 4 seq {seq} carries {row["comment"]!r}')
+    row52 = rows.get((4, 52))
+    if row52 is None or row52['kind'] != 'move' or zf_xyz(row52) != BFD_SERRAKIS_MID or int(row52['flags']):
+        problems.append(f'leg 4 seq 52 is not the dry move row 35 {BFD_SERRAKIS_MID}')
+    elif row52['comment'] != BFD_SERRAKIS_COMMENT:
+        problems.append(f'leg 4 seq 52 carries {row52["comment"]!r}')
+    row53 = rows.get((4, 53))
+    if row53 is None or row53['kind'] != 'move' or zf_xyz(row53) != BFD_SERRAKIS_DOOR or int(row53['flags']):
+        problems.append(f'leg 4 seq 53 is not a move at the point of seq 34 {BFD_SERRAKIS_DOOR}')
+    elif (int(row53['entry']) or row53['entries'] or float(row53['radius']) or int(row53['param']) or
+          row53['comment'] != BFD_SERRAKIS_LEFT_COMMENT):
+        problems.append(f'leg 4 seq 53 carries {row53!r}')
+    if row53 is not None and (5, 0) in rows and zf_xyz(rows[(5, 0)]) != zf_xyz(row53):
+        problems.append('leg 4 seq 53 is not the point of leg 5 seq 0')
+    changed = {(4, seq) for seq in range(37, 54)}
+    keep = lambda k: k not in changed
+    before = {k: v for k, v in before_rows.items() if keep(k)}
+    after = {k: v for k, v in rows.items() if keep(k)}
+    if before != after:
+        other = sorted(set(before) ^ set(after)) or sorted(k for k in before if before[k] != after.get(k))
+        problems.append(f'a row outside leg 4 seq 37..53 changed: {other[:5]}')
+    keepu = lambda u: not (int(u['leg']) == 4 and int(u['seq']) == 53)
+    if sorted(map(str, [u for u in units if keepu(u)])) != sorted(map(str, [u for u in before_units if keepu(u)])):
+        problems.append('the migration changed a unit row it does not drop')
+    # 2. No step and no unit row names 4830, and no row of leg 4 seq 37..53 is in the water.
+    named = sorted(k for k, r in rows.items() if int(r['entry']) == BFD_SERRAKIS or
+                   BFD_SERRAKIS in [int(e) for e in str(r['entries']).replace(' ', '').split(',') if e])
+    if named:
+        problems.append(f'steps still name {BFD_SERRAKIS}: {named}')
+    orph = sorted((int(u['leg']), int(u['seq'])) for u in units if int(u['entry']) == BFD_SERRAKIS)
+    if orph:
+        problems.append(f'unit rows still name {BFD_SERRAKIS}: {orph}')
+    flagged = sorted(k for k in rows if k[0] == 4 and 37 <= k[1] <= 53 and int(rows[k]['flags']) & BFD_SWIM_FLAG)
+    if flagged:
+        problems.append(f'leg 4 seq 37..53 rows in the water: {flagged}')
+    # 3. Every row of leg 4 seq 36..53 is at least 22 yd (3D) from every 4827 spawn of the map.
+    spawns = os.path.join(ROOT, 'data', 'plans', 'spawns-map48.tsv')
+    if not os.path.exists(spawns):
+        problems.append(f'{os.path.basename(spawns)} is missing: the distance to the Threshfins is unchecked')
+    else:
+        near = []
+        for line in open(spawns, encoding='utf-8'):
+            field = line.rstrip('\n').split('\t')
+            if line.startswith('#') or len(field) < 5 or field[1] != str(BFD_THRESHFIN):
+                continue
+            near.append((field[0], (float(field[2]), float(field[3]), float(field[4]))))
+        if not near:
+            problems.append(f'{os.path.basename(spawns)} has no {BFD_THRESHFIN} spawn')
+        for seq in range(36, 54):
+            row = rows.get((4, seq))
+            if row is None:
+                problems.append(f'leg 4 seq {seq} is missing')
+                continue
+            close = [(math.dist(zf_xyz(row), xyz), guid) for guid, xyz in near if math.dist(zf_xyz(row), xyz) < BFD_SERRAKIS_MIN_YD]
+            if close:
+                problems.append(f'leg 4 seq {seq} stands {min(close)} from a {BFD_THRESHFIN} spawn (want {BFD_SERRAKIS_MIN_YD:.0f}+)')
+    # 4. No 2D hop over 60 yd from leg 4 seq 36 to leg 5 seq 0, in plan order.
+    order = sorted(rows)
+    if (4, 36) in rows and (5, 0) in rows:
+        first, last = order.index((4, 36)), order.index((5, 0))
+        for i in range(first, last):
+            a, b = zf_xyz(rows[order[i]]), zf_xyz(rows[order[i + 1]])
+            hop = math.dist(a[:2], b[:2])
+            if hop > BFD_SERRAKIS_MAX_HOP_YD:
+                problems.append(f'{order[i]} -> {order[i + 1]} is a {hop:.1f} yd hop, over {BFD_SERRAKIS_MAX_HOP_YD:.0f}')
+    # 5. The header counts equal the plan the migration makes: 7 legs, 381 steps, 145 pulls, 201 unit rows, 8 way-back rows.
+    counts = re.search(r'-- blackfathom_deeps: map 48, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows, (\d+) way-back rows', text)
+    want = (len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units),
+            sum(1 for r in rows.values() if 'way back' in str(r['comment'])))
+    if not counts:
+        problems.append('the migration has no `-- blackfathom_deeps: map 48, N legs, N steps, N pull groups, N unit rows, N way-back rows` header')
+    elif tuple(int(g) for g in counts.groups()) != want:
+        problems.append(f'the header counts {counts.groups()} do not match the plan {want}')
+    if want != (7, 381, 145, 201, 8):
+        problems.append(f'the plan is {want}, not (7, 381, 145, 201, 8)')
+    # 6. A second run writes the same rows.
+    again_rows, again_units = apply_migration(rows, units, text, 'blackfathom_deeps', source=os.path.basename(BFD_SERRAKIS_LEFT_FIX))
+    if again_rows != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    return problems
+
+
+# bfd-full6-1615: the leg 4 wait rows stood on the dry point -716.8 -90.933, only 22.7 yd (3D) from the wandering Deep Pool
+# Threshfin 20026314 (spawn -700.743 -77.355 -38.336, movetype 1). It reached them and kept step 274 paused for ~5 min ("a fight
+# lasted more than 180 s and no engaged unit lost hp in 60 s, kept on by entry 4827 at 82 %") while nobody could hit it on the
+# pool floor. The same point is used by seq 5, 36 and 37..51; the north ledge point the party walks in every run (seq 6, 35, 52)
+# stands 43.6 yd from that spawn and 60+ yd from every other 4827, so the waiting rows go there.
+BFD_LEDGE_WAIT_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_10_50_tortoisebots_plan_blackfathom_deeps_ledge_wait.sql')
+BFD_LEDGE_WAIT_POINT = (-707.733, -35.200, -29.831)      # leg 4 seq 6, the north ledge point
+BFD_LEDGE_WAIT_OLD = (-716.800, -90.933)                 # the dry point the waiting rows stood on (2D)
+BFD_LEDGE_WAIT_ROWS = (0, 1) + tuple(range(36, 52))
+BFD_LEDGE_WAIT_MIN_YD = 40.0                             # the nearest 4827 spawn (20026314) stands 43.6 yd from the ledge
+BFD_LEDGE_WAIT_MAX_HOP_YD = 60.0
+BFD_LEDGE_WAIT_COMMENT = 'wait on the north ledge, 43 yd from the wandering Threshfin 20026314 (bfd-full6-1615)'
+
+
+def test_blackfathom_ledge_wait():
+    """bfd-full6-1615: the leg 4 waiting rows stand on the north ledge, out of the wandering Threshfin's reach.
+
+    The migration puts leg 4 seq 0, 1 and 36..51 on the north ledge point of seq 6 (moves, flags 0, the reason in the comment),
+    changes nothing else, keeps leg 4 contiguous 0..53, leaves no leg 4 row on the old dry point but seq 5, every changed row at
+    least 40 yd (3D) from every 4827 spawn, the walk of seq 34..53 with no hop over 60 yd, the counts of the plan it makes (381
+    steps, 145 pulls, 201 unit rows, 8 way-back rows), and writes the same rows on a second run. The rows the file does not touch
+    are not judged here: the leg keeps the earlier long hops it already has (seq 8 -> 9 and 15 -> 17)."""
+    problems = []
+    if not os.path.exists(BFD_LEDGE_WAIT_FIX):
+        return [f'{os.path.basename(BFD_LEDGE_WAIT_FIX)} is missing: the waiting rows stand 22.7 yd from the wandering Threshfin']
+    text = open(BFD_LEDGE_WAIT_FIX, encoding='utf-8').read()
+    rows, units = final_plan('blackfathom_deeps')
+    before_rows, before_units = final_plan('blackfathom_deeps', skip='ledge_wait')
+    # 1. The rows of leg 4 seq 0, 1 and 36..51, leg 4 contiguous 0..53, and nothing else changed.
+    leg4 = sorted(k[1] for k in rows if k[0] == 4)
+    if leg4 != list(range(54)):
+        problems.append(f'leg 4 seqs are {leg4}, not 0..53')
+    for seq in BFD_LEDGE_WAIT_ROWS:
+        row = rows.get((4, seq))
+        if row is None:
+            problems.append(f'leg 4 seq {seq} is missing')
+            continue
+        if row['kind'] != 'move' or zf_xyz(row) != BFD_LEDGE_WAIT_POINT or int(row['flags']):
+            problems.append(f'leg 4 seq {seq} is {row["kind"]} {zf_xyz(row)} flags {row["flags"]}, '
+                            f'not move {BFD_LEDGE_WAIT_POINT} flags 0')
+        if int(row['entry']) or float(row['radius']) or int(row['item']) or int(row['param']) or int(row['timeout_s']) or row['entries']:
+            problems.append(f'leg 4 seq {seq} carries an entry, radius, item, param, timeout or entries')
+        if row['comment'] != BFD_LEDGE_WAIT_COMMENT:
+            problems.append(f'leg 4 seq {seq} carries {row["comment"]!r}')
+    changed = {(4, seq) for seq in BFD_LEDGE_WAIT_ROWS}
+    keep = lambda k: k not in changed
+    before = {k: v for k, v in before_rows.items() if keep(k)}
+    after = {k: v for k, v in rows.items() if keep(k)}
+    if before != after:
+        other = sorted(set(before) ^ set(after)) or sorted(k for k in before if before[k] != after.get(k))
+        problems.append(f'a row outside leg 4 seq 0, 1 and 36..51 changed: {other[:5]}')
+    if sorted(map(str, units)) != sorted(map(str, before_units)):
+        problems.append('the migration changed a unit row')
+    # 2. Every changed row is at least 40 yd (3D) from every 4827 spawn of the map (the nearest stands 43.6 yd from the ledge).
+    spawns, _paths = P.read_spawns(48)
+    near = [(s['guid'], (s['x'], s['y'], s['z'])) for s in spawns if s['entry'] == BFD_THRESHFIN]
+    if not near:
+        problems.append('the spawn list of map 48 has no 4827 spawn')
+    for seq in BFD_LEDGE_WAIT_ROWS:
+        row = rows.get((4, seq))
+        if row is None or not near:
+            continue
+        close = [(math.dist(zf_xyz(row), xyz), guid) for guid, xyz in near if math.dist(zf_xyz(row), xyz) < BFD_LEDGE_WAIT_MIN_YD]
+        if close:
+            problems.append(f'leg 4 seq {seq} stands {min(close)} from a {BFD_THRESHFIN} spawn (want {BFD_LEDGE_WAIT_MIN_YD:.0f}+)')
+    # 3. No leg 4 row keeps the old dry point, except seq 5.
+    old = sorted(k for k in rows if k[0] == 4 and abs(float(rows[k]['x']) - BFD_LEDGE_WAIT_OLD[0]) < 0.01
+                 and abs(float(rows[k]['y']) - BFD_LEDGE_WAIT_OLD[1]) < 0.01)
+    if old != [(4, 5)]:
+        problems.append(f'leg 4 rows on the old dry point are {old}, not only (4, 5)')
+    # 4. The walk of leg 4 seq 34..53 has no hop over 60 yd (the rows before it keep the hops this file does not touch).
+    for a, b in zip(range(34, 53), range(35, 54)):
+        ra, rb = rows.get((4, a)), rows.get((4, b))
+        if ra is None or rb is None:
+            problems.append(f'leg 4 seq {a} or {b} is missing')
+            continue
+        hop = math.dist(zf_xyz(ra), zf_xyz(rb))
+        if hop > BFD_LEDGE_WAIT_MAX_HOP_YD:
+            problems.append(f'leg 4 seq {a} -> {b} is a {hop:.1f} yd hop, over {BFD_LEDGE_WAIT_MAX_HOP_YD:.0f}')
+    # 5. The header counts equal the plan the migration makes: 7 legs, 381 steps, 145 pulls, 201 unit rows, 8 way-back rows.
+    counts = re.search(r'-- blackfathom_deeps: map 48, (\d+) legs, (\d+) steps, (\d+) pull groups, (\d+) unit rows, (\d+) way-back rows', text)
+    want = (len({k[0] for k in rows}), len(rows), sum(1 for r in rows.values() if r['kind'] == 'pull'), len(units),
+            sum(1 for r in rows.values() if 'way back' in str(r['comment'])))
+    if not counts:
+        problems.append('the migration has no `-- blackfathom_deeps: map 48, N legs, N steps, N pull groups, N unit rows, N way-back rows` header')
+    elif tuple(int(g) for g in counts.groups()) != want:
+        problems.append(f'the header counts {counts.groups()} do not match the plan {want}')
+    if want != (7, 381, 145, 201, 8):
+        problems.append(f'the plan is {want}, not (7, 381, 145, 201, 8)')
+    # 6. The migration writes only the waiting rows' moves, and a second run writes the same rows.
+    seqs = set()
+    for m in re.finditer(r"\b(DELETE FROM|UPDATE|INSERT INTO)\s+`(\w+)`(.*?);", text, re.S):
+        if m.group(1) != 'UPDATE' or m.group(2) != 'ai_dungeon_step' or not re.search(r"`leg` = 4\b", m.group(3)) \
+                or not re.search(r"`kind` = 'move'", m.group(3)):
+            problems.append(f'the migration does more than update leg 4 moves: {m.group(1)} {m.group(2)}')
+            continue
+        seq_m = re.search(r"`seq` = (\d+)", m.group(3))
+        if seq_m:
+            seqs.add(int(seq_m.group(1)))
+        else:
+            problems.append(f'the migration updates a leg 4 move with no seq: {m.group(0)[:80]}')
+    if seqs != set(BFD_LEDGE_WAIT_ROWS):
+        problems.append(f'the migration updates leg 4 seqs {sorted(seqs)}, not {list(BFD_LEDGE_WAIT_ROWS)}')
+    again_rows, again_units = apply_migration(rows, units, text, 'blackfathom_deeps', source=os.path.basename(BFD_LEDGE_WAIT_FIX))
+    if again_rows != rows or sorted(map(str, again_units)) != sorted(map(str, units)):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    return problems
+
+
 # TBF #1037: uldaman leg 7, the pull of group 4 (7290) beside Galgann's group.
 ULD_PLAN = os.path.join(ROOT, 'sql', 'world', '2026_12_04_00_tortoisebots_plan_uldaman.sql')
 ULD_GALGANN = os.path.join(ROOT, 'sql', 'world', '2026_12_09_01_tortoisebots_plan_uldaman_galgann_stand.sql')
@@ -5324,18 +5875,26 @@ def test_zulfarrak_foot_crew_guard():
 # The round-2 rows: one walk to a stand 25 yd short of pull group 13, then its three balcony 6212 only; pull group 14 is unchanged.
 GN_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_09_06_tortoisebots_plan_gnomeregan_ramp_packs.sql')
 GN_PINS = os.path.join(ROOT, 'data', 'plans', 'gnomeregan-clearance-pins.tsv')
+GN_G7_FIX = os.path.join(ROOT, 'sql', 'world', '2026_12_09_07_tortoisebots_plan_gnomeregan_group7_side_packs.sql')
+GN_G7_SIDE_YD = 41.0            # the hunter backed off to 43 yd; 20030128 stands 40.0 yd from the stand
+GN_SIDE_PACKS_FALLBACK = os.path.join(ROOT, 'sql', 'world',
+                                      '2026_12_10_07_tortoisebots_plan_gnomeregan_side_packs_fallback.sql')
+GN_FALLBACK_NOTE = ' (plain pull when the stand cannot see it: gnome-full-1517)'
+GN_G7_BEFORE = {20030335: 23.9, 20033459: 24.8, 20033497: 36.1, 20030128: 40.0}   # the four hits the rule must find
 GN_SAME_FLOOR_REACH_YD = 22.0   # a pack wakes at ~20 yd and these Agents have a level over a level-32 party (gnome-1083: 18.5)
 GN_CROSS_FLOOR_REACH_YD = 17.5  # gnome-1083 and gnome-1099b: 18.0-20.8 yd across a 10-13 yd drop never joined
 GN_FLOOR_GAP_YD = 8.0           # plan_clearance's storey height
 GN_OWN_YD = 0.6                 # a unit row owns the spawn it stands on this close (the plan check's one-to-one match)
 GN_LANE = 800334960             # the lane of the walk's own ramp, the Arcane Nullifier's waypoint path
 GN_STAND_FLAG = 8192            # the existing stand pull flag (no new bit is used)
-GN_FLOOR_FROM_SEQ = 45          # the round's own rows: seq 44's pack stands 9.0 yd down this ramp's continuous slope (live-clean)
+GN_G7_FLAG = GN_STAND_FLAG | 16777216   # + the existing kPlanFlagStandPullNoWalk: a fallback pauses and names the unit (round 3)
+GN_FLOOR_FROM_SEQ = 49          # the round's own rows: seq 48's pack stands 9.0 yd down this ramp's continuous slope (live-clean)
 
 
 def gn_apply_fix(rows, units, text):
-    """(steps {(leg, seq): row}, units [row]) of gnomeregan after the fix migration: its `leg = 3 AND seq >= 45` DELETEs and its
-    INSERTs, applied like the db does. A model of the generic final_plan overlay (TBF #1098) until that lands."""
+    """(steps {(leg, seq): row}, units [row]) of gnomeregan after the fix migration: its `leg = 3 AND seq >= 45` DELETEs, its
+    INSERTs and its `seq IN (...) AND flags = <old>` UPDATE, applied like the db does. A model of the generic final_plan overlay
+    (TBF #1098) until that lands."""
     rows = {k: dict(v) for k, v in rows.items()}
     units = [dict(u) for u in units]
     for m in re.finditer(r"DELETE FROM `(ai_dungeon_step|ai_dungeon_step_unit)` WHERE `plan` = 'gnomeregan' "
@@ -5345,6 +5904,14 @@ def gn_apply_fix(rows, units, text):
             rows = {k: v for k, v in rows.items() if not (k[0] == leg and k[1] >= seq)}
         else:
             units = [u for u in units if not (int(u['leg']) == leg and int(u['seq']) >= seq)]
+    for m in re.finditer(r"UPDATE `ai_dungeon_step` SET `flags` = (\d+),\s*`comment` = CONCAT\(`comment`, '([^']*)'\)\s+"
+                         r"WHERE `plan` = 'gnomeregan' AND `leg` = (\d+) AND `seq` IN \(([\d, ]+)\) AND `flags` = (\d+);",
+                         text):
+        flags, suffix, leg, was = int(m.group(1)), m.group(2), int(m.group(3)), int(m.group(5))
+        for seq in (int(s) for s in m.group(4).split(',')):
+            row = rows.get((leg, seq))
+            if row is not None and int(row['flags']) == was:
+                row['flags'], row['comment'] = str(flags), row['comment'] + suffix
     table = P.parse_sql(text)
     for s in table.get('ai_dungeon_step', (None, []))[1]:
         rows[(int(s['leg']), int(s['seq']))] = dict(s)
@@ -5353,11 +5920,24 @@ def gn_apply_fix(rows, units, text):
 
 
 def gn_base_plan():
-    """(steps, units) of the shipped gnomeregan plan file (no later gnomeregan migration exists on dev)."""
+    """(steps, units) of the shipped gnomeregan plan file."""
     path = shipped()['gnomeregan'][0]
     table = read_plan(path)
     return ({(int(s['leg']), int(s['seq'])): s for s in table['ai_dungeon_step'][1]},
             list(table['ai_dungeon_step_unit'][1]))
+
+
+def gn_final_plan(skip=()):
+    """(steps, units) of gnomeregan as the db holds it after the plan file and every gnomeregan migration in forever/sql/world,
+    applied in file-name order with `gn_apply_fix`. `skip` leaves files out (a basename or a full path), so a test can ask for the
+    plan before its own file. A model of the generic final_plan overlay (TBF #1098) until that lands."""
+    path = shipped()['gnomeregan'][0]
+    rows, units = gn_base_plan()
+    for f in sorted(glob.glob(os.path.join(ROOT, 'sql', 'world', '*_tortoisebots_plan_gnomeregan*.sql'))):
+        if f == path or os.path.basename(f) in skip or f in skip:
+            continue
+        rows, units = gn_apply_fix(rows, units, open(f, encoding='utf-8').read())
+    return rows, units
 
 
 def gn_owners(rows, units, spawns):
@@ -5469,18 +6049,19 @@ def gn_ramp_problems(rows, units):
     return problems
 
 
-def gn_floor_findings(rows, units):
-    """[(row, move row, idx, entry, guid, gap_yd)]: every unit row of a leg 3 stand pull (flag GN_STAND_FLAG) from
-    GN_FLOOR_FROM_SEQ on that stands more than GN_FLOOR_GAP_YD above or below the move row before its pull. A unit on another
-    storey is a mob pulled up or down a floor: the shipped row's 6232 20033472 stands 13.2 yd below its stand and could only be
-    reached ~250 yd round the balcony."""
+def gn_floor_findings(rows, units, from_seq=None):
+    """[(row, move row, idx, entry, guid, gap_yd)]: every unit row of a leg 3 stand pull (flag GN_STAND_FLAG) from `from_seq`
+    (GN_FLOOR_FROM_SEQ by default) on that stands more than GN_FLOOR_GAP_YD above or below the move row before its pull. A unit on
+    another storey is a mob pulled up or down a floor: the shipped row's 6232 20033472 stands 13.2 yd below its stand and could only
+    be reached ~250 yd round the balcony."""
+    from_seq = GN_FLOOR_FROM_SEQ if from_seq is None else from_seq
     spawns, _paths = P.read_spawns(90)
     spawns = [s for s in spawns if s['guid'] < 25000000 and not s['path']]
     order = sorted(rows)
     found = []
     for q in order:
         r = rows[q]
-        if q[0] != 3 or q[1] < GN_FLOOR_FROM_SEQ or r['kind'] != 'pull' or int(r['flags']) != GN_STAND_FLAG:
+        if q[0] != 3 or q[1] < from_seq or r['kind'] != 'pull' or int(r['flags']) != GN_STAND_FLAG:
             continue
         prev = [k for k in order if k < q and rows[k]['kind'] == 'move']
         if not prev:
@@ -5506,9 +6087,10 @@ def test_gnomeregan_ramp_walk_clear_1094():
     """TBF #1094 (round 2): the leg 3 rows walk to a stand 25 yd short of pull group 13 and pull its three balcony 6212 only, so no
     living spawn is inside the same-floor reach (22 yd) or the cross-floor reach (17.5 yd) of the walk, and none is within 22 yd 3D
     of the stand. Before the migration the rules find the three same-floor Agents around the old 18.5 yd stand and the lower-floor
-    6232 of the shipped pull group 13 row; after it the nearest living spawn is still the lower ramp's 20033498 across a storey. The
-    migration is idempotent, writes leg 3 from seq 45 only, leaves 48 rows (176 steps), owns exactly the three Agents, and
-    plan_clearance finds no error naming seq 45, 46 or 47 once the plan's pins file holds the stand's random mover 20033498."""
+    6232 of the shipped pull group 13 row; after the whole overlay (#1099 and TBF #1133) the nearest living spawn is still the lower
+    ramp's 20033498 across a storey. The migration is idempotent, writes leg 3 from seq 45 only, and #1133's renumbering leaves 52
+    rows (180 steps) where it owns exactly the three Agents at seq 50; plan_clearance finds no error naming seq 49, 50 or 51 once the
+    plan's pins file holds the stand's random mover 20033498."""
     rows, units = gn_base_plan()
     problems = []
     if gn_group_rows(rows) != ((3, 44), (3, 46)):
@@ -5522,18 +6104,22 @@ def test_gnomeregan_ramp_walk_clear_1094():
     before = gn_ramp_problems(rows, units)
     if len(before) != len(want_before) or got_before != want_before:
         problems.append(f'the walk/stand rules do not find the three same-floor Agents at the old 18.5 yd stand: {before}')
-    floor_before = [(q[1], guid, round(gap, 1)) for q, prev, idx, entry, guid, gap in gn_floor_findings(rows, units)]
+    floor_before = [(q[1], guid, round(gap, 1)) for q, prev, idx, entry, guid, gap
+                    in gn_floor_findings(rows, units, from_seq=45)]
     if floor_before != [(46, 20033472, 13.2)]:
         problems.append(f'the floor rule does not find the lower-floor 6232 of the shipped pull group 13 row: {floor_before}')
     if not os.path.exists(GN_FIX):
         return problems + [f'{os.path.basename(GN_FIX)} is missing']
     text = open(GN_FIX, encoding='utf-8').read()
+    # #1099's own file applied to the shipped plan: the migration's text and its idempotency stay this test's subject
     after_rows, after_units = gn_apply_fix(rows, units, text)
-    problems += gn_ramp_problems(after_rows, after_units)
-    problems += gn_floor_problems(after_rows, after_units)
+    # the plan the db ends with: the shipped file, #1099's file and TBF #1133's
+    final_rows, final_units = gn_final_plan()
+    problems += gn_ramp_problems(final_rows, final_units)
+    problems += gn_floor_problems(final_rows, final_units)
     # the fixed rows are narrow, not empty: the nearest living spawn on the walk is still the lower ramp's 20033498, 17.97 yd away
     # across a 10.8 yd drop, and the stand's nearest is the lower-floor 6234 20031988 at 24.3 yd
-    reach = gn_walk_reach(after_rows, after_units)
+    reach = gn_walk_reach(final_rows, final_units)
     near_walk = min((f for f in reach if f[1] == 'walk'), key=lambda f: f[4], default=None)
     near_stand = min((f for f in reach if f[1] == 'stand'), key=lambda f: f[4], default=None)
     if near_walk is None or near_walk[2] != 20033498 or abs(near_walk[4] - 17.97) > 0.05 or abs(near_walk[5] - 10.8) > 0.05:
@@ -5556,46 +6142,242 @@ def test_gnomeregan_ramp_walk_clear_1094():
         bad = [r for r in table.get(t, (None, []))[1] if int(r['leg']) != 3 or int(r['seq']) < 45]
         if bad:
             problems.append(f'the migration inserts {len(bad)} {t} rows outside leg 3 seq 45 and up')
-    if len([k for k in after_rows if k[0] == 3]) != 48:
-        problems.append(f'leg 3 has {len([k for k in after_rows if k[0] == 3])} rows, not 48')
-    if len(after_rows) != 176:
-        problems.append(f'the plan has {len(after_rows)} rows, not 176')
+    if len([k for k in final_rows if k[0] == 3]) != 52:
+        problems.append(f'leg 3 has {len([k for k in final_rows if k[0] == 3])} rows, not 52')
+    if len(final_rows) != 180:
+        problems.append(f'the plan has {len(final_rows)} rows, not 180')
     spawns, _paths = P.read_spawns(90)
     spawns = [s for s in spawns if s['guid'] < 25000000 and not s['path']]
-    owners = gn_owners(after_rows, after_units, spawns)
-    own13 = {g for g, o in owners.items() if o == (3, 46)}
+    owners = gn_owners(final_rows, final_units, spawns)
+    own13 = {g for g, o in owners.items() if o == (3, 50)}
     if own13 != {20031985, 20030131, 20030336}:
-        problems.append(f'leg 3 seq 46 owns {sorted(own13)}, not its three balcony 6212')
-    row = after_rows.get((3, 46))
+        problems.append(f'leg 3 seq 50 owns {sorted(own13)}, not its three balcony 6212')
+    row = final_rows.get((3, 50))
     if row is None or row['kind'] != 'pull' or int(row['flags']) != GN_STAND_FLAG or row['entries'] != '6212':
-        problems.append(f'leg 3 seq 46 is not a {GN_STAND_FLAG} stand pull of the 6212 only')
-    if after_rows.get((3, 45), {}).get('kind') != 'move':
-        problems.append('leg 3 seq 45 is not the walk/stand row before the pull')
-    if after_rows.get((3, 47)) != rows.get((3, 47)):
-        problems.append('leg 3 seq 47 is not the shipped pull group 14 row')
+        problems.append(f'leg 3 seq 50 is not a {GN_STAND_FLAG} stand pull of the 6212 only')
+    if final_rows.get((3, 49), {}).get('kind') != 'move':
+        problems.append('leg 3 seq 49 is not the walk/stand row before the pull')
+    without_seq = lambda d: {k: v for k, v in d.items() if k != 'seq'}
+    if (3, 51) not in final_rows or without_seq(final_rows[(3, 51)]) != without_seq(rows[(3, 47)]):
+        problems.append('leg 3 seq 51 is not the shipped pull group 14 row')
     was_u = sorted((u for u in units if (int(u['leg']), int(u['seq'])) == (3, 47)), key=lambda u: int(u['idx']))
-    now_u = sorted((u for u in after_units if (int(u['leg']), int(u['seq'])) == (3, 47)), key=lambda u: int(u['idx']))
-    if was_u != now_u:
-        problems.append('leg 3 seq 47 does not keep its unit rows')
-    # plan_clearance on the changed rows: no error naming seq 45, 46 or 47. The one finding left is the stand 24.7 yd from the
+    now_u = sorted((u for u in final_units if (int(u['leg']), int(u['seq'])) == (3, 51)), key=lambda u: int(u['idx']))
+    if [without_seq(u) for u in was_u] != [without_seq(u) for u in now_u]:
+        problems.append('leg 3 seq 51 does not keep its unit rows')
+    # plan_clearance on the changed rows: no error naming seq 49, 50 or 51. The one finding left is the stand 24.7 yd from the
     # random mover 20033498 on the plan's own storey 7.6 yd below: it never joined at 18.0-20.8 yd in two live runs, and no
     # point on the lane segment clears both it and 20031985 at 25 yd, so it is pinned in the plan's pins file; a stale pin fails.
     if not os.path.exists(GN_PINS):
         problems.append(f'{os.path.basename(GN_PINS)} is missing')
     else:
         pins = PC.load_pins(GN_PINS)
-        if set(pins) != {(3, 45, 'pack', 20033498)}:
-            problems.append(f'the pins file holds {sorted(pins)}, not the one pack pin of leg 3 seq 45')
-        unwaived, _warnings = PC.clearance(after_rows, after_units, 90, scope=PC.scope_rows((3, 44, 48)))
-        if not any(re.search(r'\bseq 45 stand\b', e) and '20033498' in e for e in unwaived):
+        want_pins = {(3, 49, 'pack', 20033498), (3, 33, 'lane', 800301440), (3, 34, 'join', 20031986),
+                     (3, 34, 'join', 20033457)}
+        if set(pins) != want_pins:
+            problems.append(f'the pins file holds {sorted(pins)}, not the plan\'s four pins')
+        unwaived, _warnings = PC.clearance(final_rows, final_units, 90, scope=PC.scope_rows((3, 48, 51)))
+        if not any(re.search(r'\bseq 49 stand\b', e) and '20033498' in e for e in unwaived):
             problems.append('the pin for 20033498 is stale: the stand finding is gone without it (delete the line)')
-        errors, warnings_out = PC.clearance(after_rows, after_units, 90, scope=PC.scope_rows((3, 44, 48)), waive=pins)
+        errors, warnings_out = PC.clearance(final_rows, final_units, 90, scope=PC.scope_rows((3, 48, 51)), waive=pins)
         for e in errors:
-            if re.search(r'\bseq (45|46|47)\b', e):
+            if re.search(r'\bseq (49|50|51)\b', e):
                 problems.append('plan_clearance: ' + e)
         # printed, not enforced (the helper's contract): the walk and stand lie on lane 800334960, the ramp the plan has always
         # walked (the shipped plan warns 0.0-0.1 yd on it), and the party must walk that floor
         PC.print_warnings(warnings_out)
+    return problems
+
+
+# TBF #1133: the gnome-1099c live run (2026-12-08, level 32) at step 155 (pull group 7, the leg's first wall pull) had the hunter
+# 43 yd east of the stand (a ranged back-off from the pack coming up from the west) and the fight moved east: the hunter and the rogue
+# died to 6234 at -696.8 545.1 / -695.2 545.5, the priest to 6212 at -673.9 539.7, the tank to 6234 at -663.0 531.7 (gnome-1083's
+# mage died at -669.5 533.4 to a 6212). Those spots are two packs no row of the plan owned, on the sloped floor 4-13 yd below the
+# approach (plan_clearance missed them: it judges on one storey, z within 8 yd). Two stand pulls from the group-7 approach point take
+# them before the wall, with a walk back to the stand after the south pull, and every old leg 3 row from seq 29 on moves four seqs down.
+def gn_g7_side_hits(rows, units):
+    """(the `pull group 7;` row, its stand row, [(guid, entry, yd)]): every spawn still alive at that row and not owned by it that
+    stands closer than GN_G7_SIDE_YD (41) to the row's stand (the move row right before it). A spawn is dead at rows after the first
+    pull or boss row with a unit row of its entry on it (gn_owners)."""
+    order = sorted(rows)
+    tags = [q for q in order if q[0] == 3 and str(rows[q]['comment']).startswith('pull group 7;')]
+    if len(tags) != 1:
+        return None, None, []
+    q = tags[0]
+    prev = [k for k in order if k < q and rows[k]['kind'] == 'move']
+    if not prev:
+        return q, None, []
+    stand = (float(rows[prev[-1]]['x']), float(rows[prev[-1]]['y']), float(rows[prev[-1]]['z']))
+    spawns, _paths = P.read_spawns(90)
+    spawns = [s for s in spawns if s['guid'] < 25000000 and not s['path']]
+    owners = gn_owners(rows, units, spawns)
+    hits = []
+    for s in spawns:
+        o = owners.get(s['guid'])
+        if o == q or (o is not None and o < q):   # the row's own pack, or dead at this row
+            continue
+        d = math.dist(stand, (s['x'], s['y'], s['z']))
+        if d < GN_G7_SIDE_YD:
+            hits.append((s['guid'], s['entry'], d))
+    return q, prev[-1], hits
+
+
+def test_gnomeregan_group7_side_packs_1133():
+    """TBF #1133: the two packs beside pull group 7's stand are pulled from the group-7 approach point before the wall. The rule:
+    at the `pull group 7;` row every spawn alive and not owned by it stands 41 yd or more from its stand (the hunter backed off to
+    43 yd; 20030128 stands 40.0). Before the migration the rule finds exactly the four guid/distance hits of the live runs; after it
+    the nearest spawn left is 6232 20030254 at 42.7 yd. Seq 29 and 31 are 16785408 stand pulls (8192 + the existing 16777216
+    StandPullNoWalk, so a fallback pauses and names the unit instead of plain-pulling; the later side-packs fallback migration turns
+    them into plain 8192 pulls, so this reads them before its file); both are held from the seq 28 point (round 3:
+    a stand 5 yd toward the south pack stood 18.4 yd from lane 800301430, inside its aggro; seq 28's point is 23.7 yd), each owns its
+    two spawns, and seq 32 walks back to that stand so a resume after a pause does not leave the party on the pack's point for the
+    7849 walk. Every old leg 3 row from seq 29 on moves to seq + 4 unchanged; the plan grows by four rows; the migration is
+    idempotent, writes leg 3 seq 29 and up only, and plan_clearance finds no error naming seq 28-34 on the final plan."""
+    problems = []
+    before_rows, before_units = gn_final_plan(skip=(os.path.basename(GN_G7_FIX),))
+    q, stand, hits = gn_g7_side_hits(before_rows, before_units)
+    if q is None or stand != (3, 32):
+        problems.append(f'the plan has no single `pull group 7;` row with a stand row before it ({q}, {stand})')
+    got = {guid: round(d, 1) for guid, entry, d in hits}
+    if got != GN_G7_BEFORE:
+        problems.append(f'the rule does not find the two side packs at the group 7 stand: {sorted(got.items())}')
+    if not os.path.exists(GN_G7_FIX):
+        return problems + [f'{os.path.basename(GN_G7_FIX)} is missing']
+    text = open(GN_G7_FIX, encoding='utf-8').read()
+    after_rows, after_units = gn_final_plan()
+    # this migration's own output: every gnomeregan migration but the later side-packs fallback file
+    pre_fallback_rows, pre_fallback_units = gn_final_plan(skip=(os.path.basename(GN_SIDE_PACKS_FALLBACK),))
+    q, stand, hits = gn_g7_side_hits(after_rows, after_units)
+    if q is None or stand is None:
+        return problems + ['the final plan has no `pull group 7;` row with a stand row before it']
+    for guid, entry, d in hits:
+        problems.append(f'{q[0]} seq {q[1]}: living {entry} {guid} at {d:.1f} yd from the stand (want {GN_G7_SIDE_YD:g} or more)')
+    if hits:
+        problems.append('the fix left %d spawn(s) inside %g yd of the group 7 stand' % (len(hits), GN_G7_SIDE_YD))
+    # the two new rows: 16785408 (8192 + StandPullNoWalk) pulls, each owning its own two spawns; both are held from the seq 28 point
+    # (round 3: a stand 5 yd toward the south pack stood 18.4 yd from lane 800301430, inside its aggro range). The flag is read before
+    # the side-packs fallback file, which is a later migration of the same two rows
+    g7_point = (-690.000, 526.000, -276.400)
+    for seq in (29, 31):
+        row = pre_fallback_rows.get((3, seq))
+        if row is None or row['kind'] != 'pull' or int(row['flags']) != GN_G7_FLAG:
+            problems.append(f'leg 3 seq {seq} is not a {GN_G7_FLAG} stand pull')
+        pre = after_rows.get((3, seq - 1))
+        if pre is None or pre['kind'] != 'move' or max(abs(float(pre[c]) - v) for c, v in zip('xyz', g7_point)) > 0.001:
+            problems.append(f'leg 3 seq {seq} has no move row right before it at {" ".join("%.3f" % v for v in g7_point)}')
+    # seq 32 walks back to the stand: a paused fallback resumes on the south pack's point, and the next row is the 7849 approach
+    # whose line passes pull group 7's pack
+    back = after_rows.get((3, 32))
+    if back is None or back['kind'] != 'move' or max(abs(float(back[c]) - v) for c, v in zip('xyz', g7_point)) > 0.001:
+        problems.append(f'leg 3 seq 32 is not a move back to the stand at {" ".join("%.3f" % v for v in g7_point)}')
+    all_spawns, _paths = P.read_spawns(90)
+    spawns = [s for s in all_spawns if s['guid'] < 25000000 and not s['path']]
+    owners = gn_owners(after_rows, after_units, spawns)
+    own29 = {g for g, o in owners.items() if o == (3, 29)}
+    own31 = {g for g, o in owners.items() if o == (3, 31)}
+    if own29 != {20030128, 20033497}:
+        problems.append(f'leg 3 seq 29 owns {sorted(own29)}, not the east pack')
+    if own31 != {20030335, 20033459}:
+        problems.append(f'leg 3 seq 31 owns {sorted(own31)}, not the south pack')
+    # the nearest living spawn the fix leaves at the stand is the 6232 20030254 at 42.7 yd (a stand moved closer fails here)
+    stand_pt = tuple(float(after_rows[stand][c]) for c in 'xyz')
+    live = sorted((math.dist(stand_pt, (s['x'], s['y'], s['z'])), s['guid']) for s in spawns
+                  if owners.get(s['guid']) != q and not (owners.get(s['guid']) is not None and owners[s['guid']] < q))
+    if not live or live[0][1] != 20030254 or abs(live[0][0] - 42.7) > 0.05:
+        problems.append(f'the nearest living spawn left of the group 7 stand is not 6232 20030254 at 42.7 yd: {live[:3]}')
+    # round 3 of the review: the stand stays at the seq 28 point; from it the south pack stands 30.3/34.5 yd away (3D) and no spawn
+    # of any kind is inside 20 yd, so the stand is not walked into a lane's aggro range
+    south = {20030335, 20033459}
+    south_d = {s['guid']: math.dist(g7_point, (s['x'], s['y'], s['z'])) for s in all_spawns if s['guid'] in south}
+    if set(south_d) != south or not all(28.0 <= d <= 36.0 for d in south_d.values()):
+        problems.append(f'the south pack does not stand 28-36 yd from the seq 28 stand: {south_d}')
+    near = sorted((round(math.dist(g7_point, (s['x'], s['y'], s['z'])), 1), s['guid']) for s in all_spawns
+                  if s['guid'] < 25000000 and math.dist(g7_point, (s['x'], s['y'], s['z'])) < 20.0)
+    if near:
+        problems.append(f'spawn(s) within 20 yd 3D of the seq 28 stand: {near}')
+    # the renumbering: every old leg 3 row from seq 29 on is the new row at seq + 4, byte for byte apart from the seq
+    without_seq = lambda d: {k: v for k, v in d.items() if k != 'seq'}
+    for (leg, seq) in sorted(before_rows):
+        if leg != 3 or seq < 29:
+            continue
+        new = after_rows.get((3, seq + 4))
+        if new is None or without_seq(new) != without_seq(before_rows[(leg, seq)]):
+            problems.append(f'leg 3 seq {seq} is not the old row at seq {seq + 4}')
+    for u in before_units:
+        if int(u['leg']) != 3 or int(u['seq']) < 29:
+            continue
+        new = next((v for v in after_units if (int(v['leg']), int(v['seq']), int(v['idx']))
+                    == (3, int(u['seq']) + 4, int(u['idx']))), None)
+        if new is None or without_seq(new) != without_seq(u):
+            problems.append(f'leg 3 seq {u["seq"]} unit {u["idx"]} is not the old unit at seq {int(u["seq"]) + 4}')
+    if len([k for k in after_rows if k[0] == 3]) != len([k for k in before_rows if k[0] == 3]) + 4:
+        problems.append('leg 3 did not grow by four rows')
+    if len(after_rows) != len(before_rows) + 4:
+        problems.append('the plan did not grow by four steps')
+    # the migration: idempotent, leg 3 seq 29 and up only. Its own output is read before the side-packs fallback file, which changes
+    # the two rows again (flags and comment), so applying this file to the final plan would not be a second run of it
+    again_rows, again_units = gn_apply_fix(pre_fallback_rows, pre_fallback_units, text)
+    if again_rows != pre_fallback_rows or sorted(map(str, again_units)) != sorted(map(str, pre_fallback_units)):
+        problems.append('the migration is not idempotent: a second run writes other rows')
+    legs = set(re.findall(r"`leg` = (\d+)", text)) | set(re.findall(r"^\('gnomeregan', (\d+),", text, re.M))
+    if legs != {'3'}:
+        problems.append(f'the migration writes legs {sorted(legs)}, not leg 3 only')
+    if not re.search(r"DELETE FROM `ai_dungeon_step_unit` WHERE `plan` = 'gnomeregan' AND `leg` = 3 AND `seq` >= 29;.*?"
+                     r"DELETE FROM `ai_dungeon_step` WHERE `plan` = 'gnomeregan' AND `leg` = 3 AND `seq` >= 29;.*?"
+                     r"INSERT INTO `ai_dungeon_step`", text, re.S):
+        problems.append('the migration does not delete leg 3 rows from seq 29 (children first) before inserting them')
+    table = P.parse_sql(text)
+    for t in ('ai_dungeon_step', 'ai_dungeon_step_unit'):
+        bad = [r for r in table.get(t, (None, []))[1] if int(r['leg']) != 3 or int(r['seq']) < 29]
+        if bad:
+            problems.append(f'the migration inserts {len(bad)} {t} rows outside leg 3 seq 29 and up')
+    # plan_clearance on the changed rows: no error naming seq 28-34 (the pins file holds the accepted findings)
+    if not os.path.exists(GN_PINS):
+        problems.append(f'{os.path.basename(GN_PINS)} is missing')
+    else:
+        errors, warnings_out = PC.clearance(after_rows, after_units, 90, scope=PC.scope_rows((3, 28, 34)),
+                                            waive=PC.load_pins(GN_PINS))
+        for e in errors:
+            if re.search(r'\bseq (28|29|30|31|32|33|34)\b', e):
+                problems.append('plan_clearance: ' + e)
+        PC.print_warnings(warnings_out)
+    return problems
+
+
+def test_gnomeregan_side_packs_fallback():
+    """TBF #1517: the two group 7 side-pack rows fall back to plain pulls when the stand cannot see them. In the gnome-full-1517 run
+    (level 34) step 151 (east pack 6234 20030128 + 6212 20033497) and step 153 (south pack 6234 20030335 + 6212 20033459) paused with
+    `stand pull: ... cannot be shot from the stand ... out of the 28.5 yd shot or out of sight`, and the `stand-pull-no-los` event
+    named 6212 at 19.5 yd: both packs stand 9-19 yd below the seq 28 stand on the slope. The two resumes ran as plain pulls from the
+    pack's point and cleared them with no death, and seq 30 and 32 walked back to the stand, so the rows lose the StandPullNoWalk bit.
+    The migration is one UPDATE of leg 3 seq 29 and 31 (flags 16785408 -> 8192 and the note appended to the comment, guarded by the
+    old flag, so a second run writes nothing); every other step and unit row, and the 180-step count, stay the plan without the file."""
+    problems = []
+    if not os.path.exists(GN_SIDE_PACKS_FALLBACK):
+        return [f'{os.path.basename(GN_SIDE_PACKS_FALLBACK)} is missing']
+    text = open(GN_SIDE_PACKS_FALLBACK, encoding='utf-8').read()
+    before_rows, before_units = gn_final_plan(skip=(os.path.basename(GN_SIDE_PACKS_FALLBACK),))
+    after_rows, after_units = gn_final_plan()
+    for seq in (29, 31):
+        row = after_rows.get((3, seq))
+        if row is None or row['kind'] != 'pull' or int(row['flags']) != GN_STAND_FLAG:
+            problems.append(f'leg 3 seq {seq} is not a {GN_STAND_FLAG} stand pull')
+        old = before_rows.get((3, seq))
+        if old is None or old['kind'] != 'pull' or int(old['flags']) != GN_G7_FLAG:
+            problems.append(f'leg 3 seq {seq} is not the {GN_G7_FLAG} stand pull this migration changes')
+        elif row is not None and row['comment'] != old['comment'] + GN_FALLBACK_NOTE:
+            problems.append(f'leg 3 seq {seq} comment is not the old one plus the fallback note: {row["comment"]!r}')
+    if len(after_rows) != 180:
+        problems.append(f'the plan has {len(after_rows)} steps, not 180')
+    changed = {(3, 29), (3, 31)}
+    for key in sorted(set(before_rows) | set(after_rows)):
+        if key not in changed and before_rows.get(key) != after_rows.get(key):
+            problems.append(f'leg {key[0]} seq {key[1]} changed')
+    if sorted(map(str, after_units)) != sorted(map(str, before_units)):
+        problems.append('the migration changed the unit rows')
+    # idempotent: its `flags = 16785408` guard matches nothing once the two rows are 8192
+    again_rows, again_units = gn_apply_fix(after_rows, after_units, text)
+    if again_rows != after_rows or sorted(map(str, again_units)) != sorted(map(str, after_units)):
+        problems.append('the migration is not idempotent: a second run writes other rows')
     return problems
 
 
@@ -5902,6 +6684,31 @@ def main():
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)
+    problems = test_blackfathom_sarevess_way_back()
+    print('blackfathom Sarevess way back:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_blackfathom_ledge_way_back()
+    print('blackfathom ledge way back:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_blackfathom_threshfin_moves()
+    print('blackfathom threshfin moves:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_blackfathom_serrakis_left()
+    print('blackfathom serrakis left:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_blackfathom_ledge_wait()
+    print('blackfathom ledge wait:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
     problems = test_uldaman_galgann_stand_pull()
     print('uldaman galgann stand pull:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
@@ -5959,6 +6766,16 @@ def main():
     bad += bool(problems)
     problems = test_gnomeregan_ramp_walk_clear_1094()
     print('gnomeregan ramp walk clear:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_gnomeregan_group7_side_packs_1133()
+    print('gnomeregan group 7 side packs:', 'PASS' if not problems else 'FAIL')
+    for problem in problems:
+        print('   ', problem)
+    bad += bool(problems)
+    problems = test_gnomeregan_side_packs_fallback()
+    print('gnomeregan side packs fallback:', 'PASS' if not problems else 'FAIL')
     for problem in problems:
         print('   ', problem)
     bad += bool(problems)

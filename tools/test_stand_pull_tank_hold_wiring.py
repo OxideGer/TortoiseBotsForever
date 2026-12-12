@@ -75,7 +75,7 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertIn("order == ctx.runRec->run.standHoldSentWalk", walk)
         self.assertIn("batch.Back().standHoldToken = DungeonRun::StandHoldWalkToken(ctx.runRec->run);", walk)
         # ... and the host drops it at execution when the hold is no longer the run's live one, before it resets anything
-        run = body(ORDERS, "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)")
+        run = body(ORDERS, "std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)")
         self.assertIn("StandHoldWalkLiveFor(bot, o)", run)
         self.assertIn('return "fail:cancelled";', run[run.index("o.standHoldToken"):])
         self.assertLess(run.index("StandHoldWalkLiveFor(bot, o)"), run.index("ai->Reset();"))
@@ -110,8 +110,8 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
             self.assertIn("!staleHoldWalk", loop[loop.index(errand) - 120:loop.index(errand)])
         # it runs nothing and keeps the word the run's answer relies on
         self.assertIn('staleHoldWalk ? "fail:cancelled"', loop)
-        # Run() itself still answers a stale walk through the same check
-        run = body(ORDERS, "std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)")
+        # the verb dispatch itself still answers a stale walk through the same check
+        run = body(ORDERS, "std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)")
         self.assertIn("StandHoldWalkLiveFor(bot, o)", run)
         self.assertIn('return "fail:cancelled";', run[run.index("o.standHoldToken"):])
 
@@ -120,6 +120,18 @@ class StandPullTankHoldWiringTest(unittest.TestCase):
         self.assertIn("run::RunRec* const holdRec = RunOf(bot);", fn)
         self.assertIn("holdRec->leader == bot->GetGUID()", fn)
         self.assertIn("DungeonRun::StandHoldWalkLive(holdRec->run, o.standHoldToken)", fn)
+
+    def test_a_replaced_walk_is_settled_by_its_own_outcome(self):
+        # #1108 follow-up: a stand walk a newer walk replaced is looked up by its own sequence's outcome, so its fail:cancelled still
+        # reaches the hold; and the last walk outlives the hold (a late drop after the hold ended is no other order's refusal).
+        late = body(RUN_ORDERS, "void TakeLateFailures(RunRec& rec,")
+        self.assertIn("standHoldLastWalk", late)
+        self.assertIn("h3::OrderOutcome(", late)
+        cleared = body(POLICY, "inline void ClearStandTankHold(Run& r)")
+        self.assertNotIn("standHoldLastWalk", cleared)
+        # a step change drops the hold but not its last walk: that walk may still be queued, and its late drop must settle as the stand's
+        step_reset = body(POLICY, "inline void ResetStep(Run& r)")
+        self.assertNotIn("standHoldLastWalk", step_reset)
 
     def test_the_hold_leash_is_asked_in_both_tank_paths(self):
         # fu-holdleash: a sweeping hold's own leash on the tank, after the stand-pull hold in the tank's reach, and in the per-tick
