@@ -545,11 +545,7 @@ bool PartyGroupInCombat(Player* leader)
 {
     if (!leader)
         return false;
-    auto const fighting = [](Player* unit)
-    {
-        combat::FightRead const read = FightReadOf(unit);
-        return read.alive && (read.hasVictim || read.hasAttackers || read.petHasVictim || read.petHasAttackers);
-    };
+    auto const fighting = [](Player* unit) { return combat::InFight(FightReadOf(unit)); };
     if (fighting(leader))
         return true;
     Group* group = leader->GetGroup();

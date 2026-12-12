@@ -90,9 +90,9 @@ class RunReplanWiring(unittest.TestCase):
         # A stopped run has no bindings left, so a retry must read the group as it stands: a follower that picked its own fight is in it.
         run_cpp = text("forever/src/host/run/TbRun.cpp")
         self.assertIn("PartyGroupInCombat(InWorld(rec->leader))", run_cpp)
-        helper = run_cpp[run_cpp.index("bool PartyGroupInCombat(Player* leader)"):run_cpp.index("combat::FightRead FightReadOf(")]
+        helper = run_cpp[run_cpp.index("bool PartyGroupInCombat(Player* leader)"):run_cpp.index("bool PartyFighting(RunRec const& rec)")]
         self.assertIn("group->GetMemberSlots()", helper)
-        self.assertIn("InCombatWithPet(member)", helper)
+        self.assertIn("combat::InFight(FightReadOf(", helper)
 
     def test_the_replies_name_what_happened(self):
         body = replan_path()

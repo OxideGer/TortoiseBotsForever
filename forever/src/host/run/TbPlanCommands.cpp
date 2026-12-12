@@ -82,6 +82,10 @@ std::string UnitsUnchangedFor(std::unordered_map<std::string, std::vector<StepUn
         if (!SameUnitRows(UnitsOfPlan(plan->name), rows == staged.end() ? none : rows->second))
             return changed(plan->name);
     }
+    // A plan the edit adds has no rows now, so the first loop never reaches it: its rows enter the index where none stood.
+    for (auto const& rows : staged)
+        if (!ai::GetDungeonPlans().Find(rows.first) && !rows.second.empty())
+            return changed(rows.first);
     return std::string();
 }
 }
