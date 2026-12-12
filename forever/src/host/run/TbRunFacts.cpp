@@ -159,6 +159,26 @@ bool IsStealthed(Unit const* unit)
     return unit->HasAuraType(SPELL_AURA_MOD_STEALTH) || unit->HasAuraType(SPELL_AURA_MOD_INVISIBILITY);
 }
 
+// Whether a creature's whole formation is stealthed: every alive loaded member of its group (the map's spawn store, not only a
+// row's own spawns) carries a stealth or invisibility aura and none is in combat, with at least one alive. No group: the creature.
+bool FormationAllStealthed(Map const* map, Creature* creature)
+{
+    CreatureGroup const* const group = creature->GetFormation();
+    if (!group)
+        return creature->IsAlive() && IsStealthed(creature) && !creature->IsInCombat();
+    bool any = false;
+    for (auto const& entry : map->GetCreatureBySpawnIdStore())
+    {
+        Creature* const member = entry.second;
+        if (!member || member->GetFormation() != group || !member->IsAlive())
+            continue;
+        if (!IsStealthed(member) || member->IsInCombat())
+            return false;
+        any = true;
+    }
+    return any;
+}
+
 bool MemberInCombat(Player* bot)
 {
     Pet* const pet = bot->GetPet();
@@ -2022,6 +2042,7 @@ public:
                 o.bodyAlive = creature->IsAlive();
                 o.stealthed = IsStealthed(creature);
                 o.inCombat = creature->IsInCombat();
+                o.formationStealthed = o.bodyAlive && o.stealthed && !o.inCombat && FormationAllStealthed(_c.map, creature);
                 if (group)
                     noteFormation(std::uint32_t(group->GetLeaderSpawnId()));
                 out.push_back(o);

@@ -382,6 +382,15 @@ public:
             o.bodyAlive = m.alive;
             o.stealthed = m.stealthed;
             o.inCombat = m.inCombat;
+            // The whole formation, escorts the row does not list included (the host's FormationAllStealthed).
+            bool anyAlive = false, allStealth = true;
+            for (Mob const& other : mobs)
+                if (other.alive && (other.formation ? other.formation : other.handle) == o.formation)
+                {
+                    anyAlive = true;
+                    allStealth = allStealth && other.stealthed && !other.inCombat;
+                }
+            o.formationStealthed = anyAlive && allStealth;
             for (Mob const& other : mobs)
                 o.alive = o.alive || (other.alive && (other.formation ? other.formation : other.handle) == o.formation);
             out.push_back(o);
@@ -1985,12 +1994,28 @@ void StandPullFillChecks(std::vector<std::string>& failures)
                 fx::ReadStepFacts(rf, out, lead, probe, w2);
                 return rf;
             };
+            // A visible escort of the same formation that the row does not list (no pack spawn, so no own observation): the
+            // formation is not stealthed whatever the listed bodies carry (partial observation = unknown = the wait as before).
+            Run escortR;
+            Facts escortFacts;
+            {
+                escortR = Start(&pullPlan, 1);
+                ScriptWorld w3;
+                w3.Prepare(escortR);
+                Mob r3 = rider, b3 = bat, escort = rider;
+                r3.stealthed = b3.stealthed = true;
+                escort.handle = 90; escort.packSpawn = false; escort.stealthed = false; escort.x = pull.x + 3.0f;
+                w3.mobs = {r3, b3, escort};
+                w3.x = stand.x; w3.y = stand.y; w3.z = stand.z;
+                fx::ReadStepFacts(escortFacts, escortR, lead, probe, w3);
+            }
             Run allR, someR, combatR;
             Facts const all = readStealth(true, true, false, allR);
             Facts const some = readStealth(true, false, false, someR);
             Facts const combat = readStealth(true, true, true, combatR);
             bool const listed = all.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e} && some.standPullOwnStealthed.empty() &&
-                combat.standPullOwnStealthed.empty() && f.standPullOwnStealthed.empty();
+                combat.standPullOwnStealthed.empty() && f.standPullOwnStealthed.empty() && escortFacts.standPullOwnStealthed.empty() &&
+                escortFacts.standPullOwnAlive == std::vector<std::uint64_t>{0x3e};
             auto carry = [&](Facts const& read, bool seen)
             {
                 Facts g = pullFacts(22.0f, false); // the lead's own facts at the stand, the row's own read laid over them
