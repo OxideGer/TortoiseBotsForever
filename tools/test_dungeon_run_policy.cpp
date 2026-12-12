@@ -25149,6 +25149,9 @@ static void TestStrandedJoinTriesTheNextMember()
     plan.steps = {Step(PlanStepKind::Move, -460.0f, 50.0f, -172.9f),
         Step(PlanStepKind::Move, -422.4f, 82.4f, -172.9f), Step(PlanStepKind::Move, -422.9f, 104.3f, -172.9f),
         Step(PlanStepKind::Rest)};
+    // Codex r6: the preferred member may instead stand in water (no scan needed to refuse it): the next, dry member is read and joined.
+    for (bool const wetFirst : {false, true})
+    {
     Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
     MemberFact a = Mem("Aaa", 0);
     a.x = -400.0f;
@@ -25161,6 +25164,8 @@ static void TestStrandedJoinTriesTheNextMember()
     b.z = -172.9f;
     b.yd = 110.0f;
     f.members = {f.members[0], a, b};
+    if (wetFirst)
+        f.pointLiquid = [](float x, float y, float) { return x == -400.0f && y == 120.0f; };
     Run r = Start(&plan, 2);
     NoteCheckpoint(r, 0);
     r.walkBack = true;
@@ -25200,9 +25205,10 @@ static void TestStrandedJoinTriesTheNextMember()
         }
         order = Tick(r, g);
     }
-    CHECK(askedA && askedB);
+    CHECK((wetFirst || askedA) && askedB);
     CHECK(order == "rescue from -960.0 620.0 -172.9 to -385.0 135.0 -172.9");
     CHECK(r.strandParty && r.strandPartyX == -385.0f && r.strandPartyY == 135.0f);
+    }
 }
 
 // The same party join when its spot's read is clear on the first answer: it goes out at once.
