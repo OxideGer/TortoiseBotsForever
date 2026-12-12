@@ -250,6 +250,21 @@ namespace ai
         // A chain request that takes over a trigger/default entry starts the expiry clock from its own request time.
         void setCreatedMs(uint32_t ms) { createdMs = ms; }
         uint32_t getLastSeenTick() const { return lastSeenTick; }
+        // A trigger/default request that outranks a chain-owned entry lends its relevance and event only while it keeps
+        // re-pushing; the chain's own are kept aside and put back by restoreLent() (Engine::RevalidateQueue).
+        void lend(float lentRelevance, const Event& lentEvent)
+        {
+            if (!lent) { ownRelevance = relevance; ownEvent = event; lent = true; }
+            relevance = lentRelevance;
+            event = lentEvent;
+        }
+        // A chain request merging into a lent entry updates what the entry falls back to.
+        void noteChainRequest(float chainRelevance, const Event& chainEvent)
+        {
+            if (lent && ownRelevance < chainRelevance) { ownRelevance = chainRelevance; ownEvent = chainEvent; }
+        }
+        bool isLent() const { return lent; }
+        void restoreLent() { if (lent) { relevance = ownRelevance; event = ownEvent; lent = false; } }
         // A higher-relevance request owns the entry's provenance, as if it had been pushed first.
         void setOrigin(Origin origin, Trigger* source) { this->origin = origin; this->source = source; }
         // A fresh request re-observes the entry, but expiry stays the original entry's hard cap.
@@ -265,6 +280,9 @@ namespace ai
         uint32_t createdMs;           // expiry clock (WorldTimer::getMSTime())
         uint32_t createdTick;         // engine tick when first queued
         uint32_t lastSeenTick;        // last tick a fresh request re-observed it
+        bool lent = false;            // relevance/event are borrowed from a trigger/default refresh of a chain-owned entry
+        float ownRelevance = 0.0f;    // the chain's own, restored when the lender stops re-pushing
+        Event ownEvent;
 	};
 }
 

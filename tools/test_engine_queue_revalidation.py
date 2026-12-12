@@ -134,11 +134,11 @@ class SourceWiringTest(unittest.TestCase):
                          "chat commands and packet handlers are orders")
 
     def test_chain_request_takes_a_trigger_entry(self):
-        push = function_body(QUEUE_CPP.read_text(), "void Queue::Push(")
+        push = function_body(QUEUE_CPP.read_text(), "static void MergeIntoEntry(")
         # It is the else-branch of the relevance comparison (the lost-relevance case), and the entry takes the
         # chain's relevance, event, origin and seen tick.
         m = re.search(r"\}\s*(?://[^\n]*\s*)*else if \(ChainTakesEntry\(basket->getOrigin\(\), action->getOrigin\(\)\)\)"
-                      r"\s*\{(.*?)\n            \}", push, re.S)
+                      r"\s*\{(.*?)\n    \}", push, re.S)
         self.assertIsNotNone(m, "the takeover must be the else of `basket->getRelevance() < action->getRelevance()`")
         self.assertIn("if (basket->getRelevance() < action->getRelevance())", push[:m.start()])
         for call in ("basket->setCreatedMs(action->getCreatedMs());", "basket->setRelevance(action->getRelevance());", "basket->setEvent(action->getEvent());",
@@ -148,11 +148,21 @@ class SourceWiringTest(unittest.TestCase):
         self.assertIn("inline bool ChainTakesEntry(", PROVENANCE_H.read_text())
         # Ownership never moves back to a trigger: the outranking branch guards its setOrigin.
         self.assertIn("if (!EntryKeepsChainOwnership(basket->getOrigin(), action->getOrigin()))\n"
-                      "                    basket->setOrigin(action->getOrigin(), action->getSource());", push)
+                      "            basket->setOrigin(action->getOrigin(), action->getSource());", push)
+        # The lent boost: a trigger/default lends relevance and event, and a tick without the refresh restores the
+        # chain's own (Engine::RevalidateQueue); duplicate folding goes through the same merge as a push.
+        self.assertIn("basket->lend(action->getRelevance(), action->getEvent());", push)
+        queue = QUEUE_CPP.read_text()
+        fold = function_body(queue, "void Queue::Push(")
+        self.assertIn("MergeIntoEntry(basket, queued);", fold)
+        self.assertIn("MergeIntoEntry(basket, action);", fold)
+        revalidate = function_body(ENGINE_CPP.read_text(), "void Engine::RevalidateQueue(")
+        self.assertIn("basket->restoreLent();", revalidate)
+        self.assertLess(revalidate.index("basket->restoreLent();"), revalidate.index("BasketSurvivesRevalidation"))
         self.assertIn("inline bool EntryKeepsChainOwnership(", PROVENANCE_H.read_text())
 
     def test_merge_refreshes_seen_not_created(self):
-        push = function_body(QUEUE_CPP.read_text(), "void Queue::Push(")
+        push = function_body(QUEUE_CPP.read_text(), "static void MergeIntoEntry(")
         self.assertIn("basket->setLastSeenTick(action->getCreatedTick());", push)
         self.assertIn("OriginObservesWorld(action->getOrigin())", push)
         self.assertIn("basket->setOrigin(action->getOrigin(), action->getSource());", push)
@@ -191,6 +201,8 @@ class Basket:
     last_seen: int = 0
     skip: bool = False
     slot: int = 0
+    lent: bool = False
+    own_relevance: float = 0
 
 
 class SimQueue:
@@ -213,9 +225,14 @@ class SimQueue:
         for basket in self.baskets:
             if basket.name != name:
                 continue
+            if origin in CHAINS and basket.lent and basket.own_relevance < relevance:
+                basket.own_relevance = relevance
             if basket.relevance < relevance:
                 if origin in CHAINS and basket.origin in (TRIGGER, DEFAULT):
                     basket.created_ms = self.now_ms  # the chain's own request time starts the expiry clock
+                if basket.origin in CHAINS and origin in (TRIGGER, DEFAULT):
+                    if not basket.lent:  # the trigger lends its relevance; the chain's own is kept aside
+                        basket.own_relevance, basket.lent = basket.relevance, True
                 basket.relevance = relevance
                 if not (basket.origin in CHAINS and origin in (TRIGGER, DEFAULT)):
                     basket.origin = origin
@@ -240,6 +257,8 @@ class SimQueue:
         kept = []
         for basket in self.baskets:
             seen = basket.last_seen >= self.tick
+            if not seen and basket.lent:  # the lender stopped re-pushing: the chain's own relevance comes back
+                basket.relevance, basket.lent = basket.own_relevance, False
             if seen:
                 kept.append(basket)
             elif basket.origin == TRIGGER and source_active(basket.source):
@@ -505,6 +524,28 @@ class CarriedBasketTest(unittest.TestCase):
         sim.begin()
         sim.revalidate(lambda src: False)
         self.assertEqual(sim.names(), [])
+
+    def test_lent_priority_ends_with_the_lender(self):
+        """Codex r4: a cleanup ranked between the chain (10) and the trigger's refresh (30) runs first once the
+        refresh stops; while the trigger keeps re-pushing, its rank holds."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("pull start", 30, TRIGGER, source="pull start")
+        sim.push("pull action", 30, TRIGGER, source="pull start")
+        sim.pop("pull start")
+        sim.push("pull action", 10, CONTINUER)
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start")  # lends 30
+        sim.revalidate(lambda src: True)
+        self.assertEqual(sim.baskets[0].relevance, 30)
+        sim.push("pull end", 20, TRIGGER, source="pull end")
+        sim.begin()                                                 # no refresh this tick
+        sim.push("pull end", 20, TRIGGER, source="pull end")
+        sim.revalidate(lambda src: True)
+        self.assertEqual(sim.baskets[0].relevance, 10, "the chain's own relevance is back")
+        self.assertFalse(sim.baskets[0].lent)
+        self.assertEqual(sim.pop().name, "pull end")
+        self.assertEqual(sim.names(), ["pull action"])
 
     def test_stale_trigger_only_entry_is_still_dropped(self):
         """Only an entry nothing but a stale trigger wants is dropped (the w26 protection stays)."""

@@ -12,6 +12,82 @@
 using namespace ai;
 
 
+// Merges one request into the queue entry of the same spell: the one rule for a push and for the fold of two baskets
+// already queued (a reload that turned the school switch off leaves a spell's plain and filler baskets side by side).
+// Consumes `action` (the request basket and its node). `name` is the request's action name.
+static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
+{
+    std::string const name = action->getAction()->getName();
+    // A chain request carries its own relevance and event: record them as the chain's before any lending below.
+    if (IsChainOrigin(action->getOrigin()))
+        basket->noteChainRequest(action->getRelevance(), action->getEvent());
+    if (basket->getRelevance() < action->getRelevance())
+    {
+        // A trigger or default request lends its relevance and event to a chain-owned entry only while it keeps
+        // re-pushing (a tick without the refresh puts the chain's own back, Engine::RevalidateQueue).
+        if (EntryKeepsChainOwnership(basket->getOrigin(), action->getOrigin()))
+            basket->lend(action->getRelevance(), action->getEvent());
+        else
+        {
+            basket->setRelevance(action->getRelevance());
+            basket->setEvent(action->getEvent());
+        }
+        // The higher-relevance request is the entry's, as if it had been pushed first (dev kept one node, the same
+        // action either way). A leftover filler basket must not run its switch where the plain row asked this tick.
+        if (name != basket->getAction()->getName())
+        {
+            delete basket->getAction();
+            basket->setAction(action->getAction());
+            basket->setSkipPrerequisites(action->isSkipPrerequisites());
+        }
+        // A chain request that outranks a trigger/default entry also starts the entry's expiry clock afresh.
+        if (ChainTakesEntry(basket->getOrigin(), action->getOrigin()))
+            basket->setCreatedMs(action->getCreatedMs());
+        // A chain-owned entry stays the chain's when a trigger or default request outranks it: the trigger lends
+        // its relevance while it is active, and the entry still outlives it once it goes quiet.
+        if (!EntryKeepsChainOwnership(basket->getOrigin(), action->getOrigin()))
+            basket->setOrigin(action->getOrigin(), action->getSource());
+    }
+    // A chain request (continuer, prerequisite, again, alternative) merging into a trigger or default entry
+    // takes the entry over whatever the relevance: a lower-relevance continuer that lost above would leave
+    // the entry on its trigger origin, and the next tick's revalidation drops it once that trigger is quiet
+    // (stand pull: "pull start" clears its own condition, the chained "pull action" was dropped unrun). The
+    // action a chain asked for stays until its normal expiry. The entry also takes the chain's relevance and
+    // event: it is the chain's request now, so it must not keep the quiet trigger's higher rank and run ahead
+    // of the work that ended it (a pull-end cleanup queued at that rank would lose a tie to the older entry).
+    else if (ChainTakesEntry(basket->getOrigin(), action->getOrigin()))
+    {
+        basket->setRelevance(action->getRelevance());
+        basket->setEvent(action->getEvent());
+        // The chain's own request time starts the expiry clock: kept at the trigger entry's creation time, a
+        // chain asked for at the end of its five seconds expires in the sweep before its first run (a delayed
+        // "pull start" merges "pull action" into the old entry, then ends the turn). Only a chain takeover
+        // resets it; a trigger or default observation that merges keeps the original cap.
+        basket->setCreatedMs(action->getCreatedMs());
+        basket->setOrigin(action->getOrigin(), action->getSource());
+        basket->setLastSeenTick(action->getCreatedTick());
+    }
+    // A fresh request (trigger, default, alternative, continuer)
+    // re-arms the prerequisites. The skip mark only belongs to the
+    // PushAgain after a prerequisite: kept across ticks, every other
+    // tick ran the action without its walk-up (out of reach, so
+    // impossible) and a lower action such as follow ran instead.
+    if (!action->isSkipPrerequisites())
+        basket->clearSkipPrerequisites();
+    // A trigger or default request that merges proves its condition is
+    // current even when it loses on relevance; it does not extend the
+    // entry's ms expiry, which stays the original request's cap.
+    if (OriginObservesWorld(action->getOrigin()))
+        basket->setLastSeenTick(action->getCreatedTick());
+    if (basket->getAction() != action->getAction())
+    {
+        ActionNode *actionNode = action->getAction();
+        if (actionNode)
+            delete actionNode;
+    }
+    delete action;
+}
+
 void Queue::Push(ActionBasket *action)
 {
 	if (action)
@@ -26,7 +102,7 @@ void Queue::Push(ActionBasket *action)
 
         // One basket per entry, also right after a reload flipped the switch: the same spell then sits under both "<spell>
         // filler" and "<spell>", and the extra basket would let the cast be tried twice a tick for its lifetime. The later
-        // basket folds into the first with the same rule the merge below applies (the higher-relevance request owns the node).
+        // basket folds into the first with the same merge rule a push uses (ownership, relevance, payload and expiry).
         ActionBasket* basket = nullptr;
         for (std::list<ActionBasket*>::iterator iter = actions.begin(); iter != actions.end();)
         {
@@ -43,84 +119,14 @@ void Queue::Push(ActionBasket *action)
                 continue;
             }
             iter = actions.erase(iter);
-            if (basket->getRelevance() < queued->getRelevance())
-            {
-                basket->setRelevance(queued->getRelevance());
-                basket->setEvent(queued->getEvent());
-                if (basket->getAction()->getName() != queued->getAction()->getName())
-                {
-                    delete basket->getAction();
-                    basket->setAction(queued->getAction());
-                    basket->setSkipPrerequisites(queued->isSkipPrerequisites());
-                    queued->setAction(nullptr);
-                }
-                basket->setOrigin(queued->getOrigin(), queued->getSource());
-                basket->setLastSeenTick(queued->getLastSeenTick());
-            }
-            delete queued->getAction();
-            delete queued;
+            uint32_t const queuedSeen = queued->getLastSeenTick();
+            MergeIntoEntry(basket, queued);
+            basket->setLastSeenTick(queuedSeen);
         }
 
         if (basket)
         {
-            if (basket->getRelevance() < action->getRelevance())
-            {
-                basket->setRelevance(action->getRelevance());
-                basket->setEvent(action->getEvent());
-                // The higher-relevance request is the entry's, as if it had been pushed first (dev kept one node, the same
-                // action either way). A leftover filler basket must not run its switch where the plain row asked this tick.
-                if (name != basket->getAction()->getName())
-                {
-                    delete basket->getAction();
-                    basket->setAction(action->getAction());
-                    basket->setSkipPrerequisites(action->isSkipPrerequisites());
-                }
-                // A chain request that outranks a trigger/default entry also starts the entry's expiry clock afresh (below).
-                if (ChainTakesEntry(basket->getOrigin(), action->getOrigin()))
-                    basket->setCreatedMs(action->getCreatedMs());
-                // A chain-owned entry stays the chain's when a trigger or default request outranks it: the trigger lends
-                // its relevance while it is active, and the entry still outlives it once it goes quiet.
-                if (!EntryKeepsChainOwnership(basket->getOrigin(), action->getOrigin()))
-                    basket->setOrigin(action->getOrigin(), action->getSource());
-            }
-            // A chain request (continuer, prerequisite, again, alternative) merging into a trigger or default entry
-            // takes the entry over whatever the relevance: a lower-relevance continuer that lost above would leave
-            // the entry on its trigger origin, and the next tick's revalidation drops it once that trigger is quiet
-            // (stand pull: "pull start" clears its own condition, the chained "pull action" was dropped unrun). The
-            // action a chain asked for stays until its normal expiry. The entry also takes the chain's relevance and
-            // event: it is the chain's request now, so it must not keep the quiet trigger's higher rank and run ahead
-            // of the work that ended it (a pull-end cleanup queued at that rank would lose a tie to the older entry).
-            else if (ChainTakesEntry(basket->getOrigin(), action->getOrigin()))
-            {
-                basket->setRelevance(action->getRelevance());
-                basket->setEvent(action->getEvent());
-                // The chain's own request time starts the expiry clock: kept at the trigger entry's creation time, a
-                // chain asked for at the end of its five seconds expires in the sweep before its first run (a delayed
-                // "pull start" merges "pull action" into the old entry, then ends the turn). Only a chain takeover
-                // resets it; a trigger or default observation that merges keeps the original cap.
-                basket->setCreatedMs(action->getCreatedMs());
-                basket->setOrigin(action->getOrigin(), action->getSource());
-                basket->setLastSeenTick(action->getCreatedTick());
-            }
-            // A fresh request (trigger, default, alternative, continuer)
-            // re-arms the prerequisites. The skip mark only belongs to the
-            // PushAgain after a prerequisite: kept across ticks, every other
-            // tick ran the action without its walk-up (out of reach, so
-            // impossible) and a lower action such as follow ran instead.
-            if (!action->isSkipPrerequisites())
-                basket->clearSkipPrerequisites();
-            // A trigger or default request that merges proves its condition is
-            // current even when it loses on relevance; it does not extend the
-            // entry's ms expiry, which stays the original request's cap.
-            if (OriginObservesWorld(action->getOrigin()))
-                basket->setLastSeenTick(action->getCreatedTick());
-            if (basket->getAction() != action->getAction())
-            {
-                ActionNode *actionNode = action->getAction();
-                if (actionNode)
-                    delete actionNode;
-            }
-            delete action;
+            MergeIntoEntry(basket, action);
             return;
         }
 		actions.push_back(action);
