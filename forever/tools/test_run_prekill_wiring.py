@@ -16,7 +16,9 @@ twin) still acts, (7) a creature in combat is skipped and counted as
 `skipped: in combat`, (8) it kills through the victim-as-killer form of Unit::Kill, which pays no tapper (no loot,
 XP, reputation or honor), (9) on a raid map no boss is killed (`raid boss`), because its linked bosses sit in
 different rows, while a 5-man keeps the per-encounter rule, and (10) both manuals carry the entry, marked test setup
-and administrator only. The pure selection runs here too, from tools/test_forever_plan_match.cpp.
+and administrator only, (11) the grids of the targets the map has no creature for are loaded before the kill loop and
+counted in the reply, so a pack the instance never loaded is killed instead of left for the run. The pure selection runs
+here too, from tools/test_forever_plan_match.cpp.
 
 Run: python3 -m unittest forever/tools/test_run_prekill_wiring.py
 """
@@ -160,8 +162,21 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("PrekillPlanRowEncounterKey(plan, row.entry)", later)
         # The linked death counts with the kill that ran it, and the reply names the encounter skip.
         self.assertIn("encounter later %u", body)
-        self.assertIn("killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, already dead %u", body)
+        self.assertIn("killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, grids loaded %u, already dead %u", body)
         self.assertIn("skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun", body)
+
+    def test_it_loads_the_grids_of_its_missing_targets(self):
+        body = prekill_body()
+        # A target the map has no creature for and no pending respawn for is read from its spawn row and its grid is
+        # loaded before the kill loop; a spawn with no creature row stays `not loaded`.
+        self.assertIn("sObjectMgr->GetCreatureData(target.spawnId)", body)
+        self.assertIn("map->GetCreatureRespawnTime(target.spawnId) > GameTime::GetGameTime()", body)
+        self.assertIn("PrekillGridsToLoad(missing, cellOf)", body)
+        self.assertIn("map->LoadGrid(grid.x, grid.y)", body)
+        self.assertIn("grids loaded %u", body)
+        # The distinct cells are the core's own grid maths, and the pure decision runs in the standalone test.
+        self.assertIn("Trinity::ComputeGridCoord(x, y)", body)
+        self.assertIn("PrekillLoadsTheGridsOfItsMissingTargets", text("tools/test_forever_plan_match.cpp"))
 
     def test_a_row_that_read_nothing_does_not_claim_its_encounter(self):
         # A row whose creature is not loaded or already dead decides nothing: it must not claim the encounter, or the

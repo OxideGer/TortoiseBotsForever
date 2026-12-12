@@ -214,6 +214,30 @@ static void PrekillSelectsOnlyTheListedEarlierRows()
     CHECK(farSel.targets.size() == 1 && farSel.targets[0].spawnId == 10 && farSel.notLoaded == 1);
 }
 
+// The grids a prekill loads: one per distinct cell of the targets the map has no creature for, at the first missing
+// spawn's own point, and none for a spawn whose respawn is pending (its grid already holds the spawn, so a load cannot
+// bring the creature back).
+static void PrekillLoadsTheGridsOfItsMissingTargets()
+{
+    PrekillGridCellOf const cellOf = [](float x, float y)
+    {
+        return PrekillGridCell{ x < 100.0f ? 0u : 1u, y < 0.0f ? 0u : 1u };
+    };
+    std::vector<PrekillMissingSpawn> const missing{
+        { 10.0f, 5.0f, false },     // cell (0, 1)
+        { 20.0f, -5.0f, false },    // cell (0, 0)
+        { 150.0f, 5.0f, true },     // a pending respawn: its cell is not loaded
+        { 30.0f, -5.0f, false } };  // cell (0, 0) again: one load for both
+    std::vector<PrekillGridLoad> const loads = PrekillGridsToLoad(missing, cellOf);
+    CHECK(loads.size() == 2);
+    CHECK(loads[0].cell.x == 0 && loads[0].cell.y == 1 && loads[0].x == 10.0f && loads[0].y == 5.0f);
+    CHECK(loads[1].cell.x == 0 && loads[1].cell.y == 0 && loads[1].x == 20.0f && loads[1].y == -5.0f);
+    // The pending respawn alone loads nothing, and no missing spawn loads nothing.
+    std::vector<PrekillMissingSpawn> const pendingOnly{ { 10.0f, 5.0f, true } };
+    CHECK(PrekillGridsToLoad(pendingOnly, cellOf).empty());
+    CHECK(PrekillGridsToLoad({}, cellOf).empty());
+}
+
 // A plan boss step names its whole encounter (the step's own entry and its `entries`): a prekill kills it whole or not at
 // all, because a kill of one creature runs its death scripts and a linked death (the Twin Emperors) would take another.
 static void PrekillKeepsAnEncounterWhole()
@@ -444,6 +468,7 @@ int main()
     MatchedSpawnsOfAStep();
     CacheHoldsAcrossReloadAndEviction();
     PrekillSelectsOnlyTheListedEarlierRows();
+    PrekillLoadsTheGridsOfItsMissingTargets();
     PrekillKeepsAnEncounterWhole();
     PrekillLeavesRaidBossesAlive();
     PrekillStopsAtTheStartStep();

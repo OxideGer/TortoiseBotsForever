@@ -389,6 +389,49 @@ struct PrekillTarget
     std::uint64_t encounter = 0;
 };
 
+// A target the map has no creature for, with its spawn point and whether the map holds a pending respawn for it: a dead
+// creature's body is gone but its respawn is still to come, which is a creature the prekill read, not one to load for.
+struct PrekillMissingSpawn
+{
+    float x = 0.0f, y = 0.0f;
+    bool respawnPending = false;
+};
+
+// The grid cell of a point, as the core's own grid maths gives it (the host passes Trinity::ComputeGridCoord).
+struct PrekillGridCell
+{
+    std::uint32_t x = 0, y = 0;
+    bool operator<(PrekillGridCell const& o) const { return std::tie(x, y) < std::tie(o.x, o.y); }
+};
+using PrekillGridCellOf = std::function<PrekillGridCell(float x, float y)>;
+
+// One grid to load, at the first missing spawn's own point inside it.
+struct PrekillGridLoad
+{
+    PrekillGridCell cell;
+    float x = 0.0f, y = 0.0f;
+};
+
+// The grids a prekill loads before its kill loop: one per distinct cell of the missing targets whose respawn is not
+// pending (its grid already holds the spawn, so loading it cannot bring the creature back). A target with no creature
+// data is left out and stays `not loaded`: the map has no spawn point to load.
+inline std::vector<PrekillGridLoad> PrekillGridsToLoad(std::vector<PrekillMissingSpawn> const& missing,
+    PrekillGridCellOf const& cellOf)
+{
+    std::set<PrekillGridCell> seen;
+    std::vector<PrekillGridLoad> out;
+    for (PrekillMissingSpawn const& spawn : missing)
+    {
+        if (spawn.respawnPending)
+            continue;
+        PrekillGridCell const cell = cellOf(spawn.x, spawn.y);
+        if (!seen.insert(cell).second)
+            continue;
+        out.push_back(PrekillGridLoad{ cell, spawn.x, spawn.y });
+    }
+    return out;
+}
+
 // The encounter of a creature (0 = none). A plan boss step is keyed by its step index + 1: its own boss and the entries
 // it names are one encounter (the Twin Emperors). A boss the plan names nowhere is keyed by the caller from the instance
 // (InstanceScript), in a range of its own, so the two never meet.

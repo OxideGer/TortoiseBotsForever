@@ -24,6 +24,7 @@
 #include "InstanceScript.h"
 #include "Map.h"
 #include "ObjectAccessor.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 #include "WorldSession.h"
 
@@ -476,6 +477,32 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         uint32 notLoaded = selection.notLoaded, keptForRun = uint32(selection.kept.size()), encounterLater = selection.encounterLater;
         uint32 raidBoss = selection.raidBoss;
         uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;
+        // The grids of the targets the map cannot see are read before the kill loop: a creature in a grid nobody has
+        // loaded is not dead, and the loop's own `not loaded` would leave its pack for the run to walk into.
+        std::vector<PrekillMissingSpawn> missing;
+        for (PrekillTarget const& target : selection.targets)
+        {
+            if (map->GetCreatureBySpawnId(target.spawnId))
+                continue;
+            CreatureData const* const data = sObjectMgr->GetCreatureData(target.spawnId);
+            if (!data)
+                continue;   // no spawn point to load: the loop still counts it `not loaded`
+            missing.push_back(PrekillMissingSpawn{ data->spawnPoint.GetPositionX(), data->spawnPoint.GetPositionY(),
+                map->GetCreatureRespawnTime(target.spawnId) > GameTime::GetGameTime() });
+        }
+        PrekillGridCellOf const cellOf = [](float x, float y)
+        {
+            GridCoord const cell = Trinity::ComputeGridCoord(x, y);
+            return PrekillGridCell{ cell.x_coord, cell.y_coord };
+        };
+        std::vector<PrekillGridLoad> const grids = PrekillGridsToLoad(missing, cellOf);
+        uint32 gridsLoaded = 0;
+        for (PrekillGridLoad const& grid : grids)
+            if (!map->IsGridLoaded(grid.x, grid.y))
+            {
+                map->LoadGrid(grid.x, grid.y);
+                ++gridsLoaded;
+            }
         PrekillEncounterClaims claims(raid);
         for (PrekillTarget const& target : selection.targets)
         {
@@ -554,10 +581,10 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             // Every path that reaches here decided the encounter: killed or skipped whole.
             claims.Claim(target.encounter);
         }
-        handler->PSendSysMessage("prekill: plan %s before step %zu: killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, already dead %u, kept for the run %u)",
+        handler->PSendSysMessage("prekill: plan %s before step %zu: killed %u of %u (skipped: in combat %u, encounter later %u, raid boss %u, not loaded %u, grids loaded %u, already dead %u, kept for the run %u)",
             plan->name.c_str(), beforeStep, killed,
             killed + skippedCombat + encounterLater + raidBoss + notLoaded + alreadyDead + keptForRun,
-            skippedCombat, encounterLater, raidBoss, notLoaded, alreadyDead, keptForRun);
+            skippedCombat, encounterLater, raidBoss, notLoaded, gridsLoaded, alreadyDead, keptForRun);
         return true;
     }
 
