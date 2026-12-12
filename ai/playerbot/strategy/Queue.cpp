@@ -75,6 +75,9 @@ void Queue::Push(ActionBasket *action)
                     basket->setAction(action->getAction());
                     basket->setSkipPrerequisites(action->isSkipPrerequisites());
                 }
+                // A chain request that outranks a trigger/default entry also starts the entry's expiry clock afresh (below).
+                if (ChainTakesEntry(basket->getOrigin(), action->getOrigin()))
+                    basket->setCreatedMs(action->getCreatedMs());
                 basket->setOrigin(action->getOrigin(), action->getSource());
             }
             // A chain request (continuer, prerequisite, again, alternative) merging into a trigger or default entry
@@ -88,6 +91,11 @@ void Queue::Push(ActionBasket *action)
             {
                 basket->setRelevance(action->getRelevance());
                 basket->setEvent(action->getEvent());
+                // The chain's own request time starts the expiry clock: kept at the trigger entry's creation time, a
+                // chain asked for at the end of its five seconds expires in the sweep before its first run (a delayed
+                // "pull start" merges "pull action" into the old entry, then ends the turn). Only a chain takeover
+                // resets it; a trigger or default observation that merges keeps the original cap.
+                basket->setCreatedMs(action->getCreatedMs());
                 basket->setOrigin(action->getOrigin(), action->getSource());
                 basket->setLastSeenTick(action->getCreatedTick());
             }

@@ -246,6 +246,9 @@ namespace ai
         Origin getOrigin() const { return origin; }
         Trigger* getSource() const { return source; }
         uint32_t getCreatedTick() const { return createdTick; }
+        uint32_t getCreatedMs() const { return createdMs; }
+        // A chain request that takes over a trigger/default entry starts the expiry clock from its own request time.
+        void setCreatedMs(uint32_t ms) { createdMs = ms; }
         uint32_t getLastSeenTick() const { return lastSeenTick; }
         // A higher-relevance request owns the entry's provenance, as if it had been pushed first.
         void setOrigin(Origin origin, Trigger* source) { this->origin = origin; this->source = source; }

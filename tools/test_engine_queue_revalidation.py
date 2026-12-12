@@ -141,7 +141,7 @@ class SourceWiringTest(unittest.TestCase):
                       r"\s*\{(.*?)\n            \}", push, re.S)
         self.assertIsNotNone(m, "the takeover must be the else of `basket->getRelevance() < action->getRelevance()`")
         self.assertIn("if (basket->getRelevance() < action->getRelevance())", push[:m.start()])
-        for call in ("basket->setRelevance(action->getRelevance());", "basket->setEvent(action->getEvent());",
+        for call in ("basket->setCreatedMs(action->getCreatedMs());", "basket->setRelevance(action->getRelevance());", "basket->setEvent(action->getEvent());",
                      "basket->setOrigin(action->getOrigin(), action->getSource());",
                      "basket->setLastSeenTick(action->getCreatedTick());"):
             self.assertIn(call, m.group(1))
@@ -152,8 +152,11 @@ class SourceWiringTest(unittest.TestCase):
         self.assertIn("basket->setLastSeenTick(action->getCreatedTick());", push)
         self.assertIn("OriginObservesWorld(action->getOrigin())", push)
         self.assertIn("basket->setOrigin(action->getOrigin(), action->getSource());", push)
-        self.assertNotIn("setCreated", push)
+        self.assertNotIn("setCreatedTick", push)
         self.assertNotIn("createdMs =", push)
+        # The expiry clock restarts only on a chain takeover, never on a trigger/default observation.
+        self.assertEqual(push.count("setCreatedMs("), 2)
+        self.assertIn("basket->setCreatedMs(action->getCreatedMs());", push)
 
     def test_expiry_is_milliseconds(self):
         remove = function_body(QUEUE_CPP.read_text(), "void Queue::RemoveExpired(")
@@ -207,12 +210,15 @@ class SimQueue:
             if basket.name != name:
                 continue
             if basket.relevance < relevance:
+                if origin in CHAINS and basket.origin in (TRIGGER, DEFAULT):
+                    basket.created_ms = self.now_ms  # the chain's own request time starts the expiry clock
                 basket.relevance = relevance
                 basket.origin = origin
                 basket.source = source
                 basket.skip = skip
             elif origin in CHAINS and basket.origin in (TRIGGER, DEFAULT):
                 # Queue::Push: a chain request takes a trigger/default entry whatever the relevance.
+                basket.created_ms = self.now_ms
                 basket.relevance = relevance
                 basket.origin = origin
                 basket.source = source
@@ -442,6 +448,30 @@ class CarriedBasketTest(unittest.TestCase):
         sim.revalidate(lambda src: src == "pull end")
         self.assertEqual(sim.pop().name, "pull end")
         self.assertEqual(sim.names(), ["pull action"])
+
+    def test_chain_takeover_restarts_the_expiry_clock(self):
+        """Codex r2: "pull start" is delayed to the end of the trigger entry's five seconds; it merges "pull action"
+        into the old entry and ends the turn. The chain's own request time starts the clock, so the sweep keeps it."""
+        sim = SimQueue()
+        sim.begin(advance_ms=0)
+        sim.push("pull start", 30, TRIGGER, source="pull start")
+        sim.push("pull action", 30, TRIGGER, source="pull start")
+        sim.begin(advance_ms=4990)
+        sim.pop("pull start")
+        sim.push("pull action", 10, CONTINUER)
+        sim.begin(advance_ms=20)  # past the original 5000 ms cap, 20 ms after the chain asked
+        sim.revalidate(lambda src: False)
+        sim.expire()
+        self.assertEqual(sim.names(), ["pull action"])
+        # A trigger observation that merges still keeps the original cap.
+        sim = SimQueue()
+        sim.begin(advance_ms=0)
+        sim.push("fire blast", 20, TRIGGER, source="fire spells locked")
+        sim.begin(advance_ms=4990)
+        sim.push("fire blast", 5, TRIGGER, source="fire spells locked")
+        sim.begin(advance_ms=20)
+        sim.expire()
+        self.assertEqual(sim.names(), [])
 
     def test_stale_trigger_only_entry_is_still_dropped(self):
         """Only an entry nothing but a stale trigger wants is dropped (the w26 protection stays)."""
