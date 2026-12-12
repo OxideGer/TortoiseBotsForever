@@ -920,7 +920,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("StandHoldTargetPoint(r, f, *st, hx, hy, hz);", hold)
         self.assertIn("r.standHoldWalkOrder = WalkOrder(f.carrier, hx, hy, hz);", hold)
         self.assertIn("if (holdAway <= kHoldReturnYd)", hold)
-        pick = body(RUN_POLICY, "inline void StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, float& x, float& y, float& z)")
+        pick = body(RUN_POLICY, "inline bool StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, float& x, float& y, float& z)")
         self.assertIn("ai::FindCreatureAuraKeepout(r.plan->map, u.entry)", pick)
         self.assertIn("ai::StandHoldInterceptPoint(", pick)
         self.assertIn("r.standHoldInterceptOn = true;", pick)

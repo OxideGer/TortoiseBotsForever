@@ -50014,6 +50014,42 @@ static void TestStandLeashPurple171PackOnTheStand()
     CHECK(!ai::StandLeashRingStepOutPoint(standX, standY, standX, standY, rings, lurker, ox, oy));
 }
 
+// The meeting point goes out while the members still wait out their join delay (the join clears when the pack stands on the stand,
+// where a meeting point is refused: a tank that waits for the join has nothing left to meet). The tank on the stand, a ringed pack
+// 25 yd out and a member still held: the tank is walked 10 yd out to it; before the pull's handoff no walk goes out.
+static void TestStandLeashInterceptWhileTheMembersStillWait()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    plan.map = 349;
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts incoming = EngagedStandFacts(calm, 0.0f);
+    incoming.standPullLeash = true;
+    incoming.engagedUnits[0].entry = 12222;
+    incoming.engagedUnits[0].x = -12250.0f + 25.0f;
+    incoming.engagedUnits[0].y = -1497.5f;
+    incoming.engagedUnits[0].z = 132.8f;
+    incoming.members[1].inCombat = false;
+    incoming.members[1].pullHeld = true; // still in its join delay
+    Facts pulling = incoming;
+    pulling.leadPullActive = true; // the lead's pull strategy still runs
+    CHECK(Tick(r, pulling).empty());
+    CHECK(!r.standHoldInterceptOn && CountEvents(r, "stand-pull-intercept") == 0);
+    CHECK(Tick(r, incoming) == "walk Tanky -12240.0 -1497.5 132.8");
+    CHECK(r.standHoldInterceptOn && CountEvents(r, "stand-pull-intercept") == 1);
+    CHECK(StandTankHoldKeeps(r));
+    // A pack at the stand is no meeting point: the join delay alone sends nothing.
+    Run onStand = Start(&plan, 1);
+    CHECK(Tick(onStand, calm) == "pullback 9");
+    Facts atStand = incoming;
+    atStand.engagedUnits[0].x = -12250.0f + 3.0f;
+    CHECK(Tick(onStand, atStand).empty());
+    CHECK(!onStand.standHoldInterceptOn && !StandTankHoldKeeps(onStand));
+}
+
 static void TestStandPullTankWalksBackToTheStandOnceEngaged()
 {
     DungeonPlan plan = PatrolPullPlan();
@@ -72426,6 +72462,7 @@ int main()
     TestStandPullWithNoLineOfSightPausesInsteadOfWalkingOff();
     TestStandLeashSludgePackInterceptAndRingClear();
     TestStandLeashPurple171PackOnTheStand();
+    TestStandLeashInterceptWhileTheMembersStillWait();
     TestStandPullTankWalksBackToTheStandOnceEngaged();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();
