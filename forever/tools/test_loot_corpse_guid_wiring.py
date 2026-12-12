@@ -104,29 +104,23 @@ class LootCorpseGuidWiring(unittest.TestCase):
         self.assertIn("NextLootBot(r, f, s)", between, "a pause asks the next bot first (a path failure is per bot)")
         self.assertIn("LootTargetKind::Done", between)
 
-    def test_the_loot_rules_retries_are_capped_per_corpse(self):
+    def test_the_loot_rules_roster_is_per_corpse_and_bot(self):
         self.assertRegex(POLICY, r"constexpr std::size_t kLootRightsTriesPerCorpse = [1-9]")
-        body = function_body(POLICY, r"inline bool LootCorpseDeferrable\(const Run& r, const Facts& f, const std::string& bot\)")
-        self.assertIn("r.lootTried.size() < kLootRightsTriesPerCorpse", body)
-        self.assertIn("r.lootDeferred.begin()", body, "a corpse is deferred once only")
-        self.assertIn("c.guid != guid", body, "only when another corpse can be tried")
-        deferred = function_body(POLICY, r"inline void LootCorpseDeferred\(Run& r, const PlanStep& s\)")
-        self.assertIn("r.lootDeferred.push_back", deferred)
-        self.assertIn("r.lootTried.clear()", deferred, "the next corpse gets the whole roster")
-        task = function_body(POLICY, r"inline void TaskStep\(Run& r, const Facts& f, const PlanStep& s, std::string& order\)")
-        self.assertLess(task.index("LootCorpseDeferrable(r, f,"), task.index("next = NextLootBot(r, f, s);"))
-        decide = function_body(POLICY, r"inline LootTargetDecision DecideLootTarget\(const std::vector<LootCandidate>& cands, bool itemRow, bool itemInParty\)")
-        self.assertIn("cands[i].deferred == (late == 1)", decide)
-
-    def test_an_exhausted_corpse_hands_the_row_back_to_a_deferred_one(self):
-        body = function_body(POLICY, r"inline bool LootCorpseExhausted\(Run& r, const Facts& f, const PlanStep& s, const std::string& bot\)")
-        self.assertIn("r.lootExhausted.push_back(guid)", body)
-        self.assertIn("c.guid != guid", body, "only when another corpse can still be tried")
-        self.assertIn("r.lootTried.clear()", body, "the other corpse gets the whole roster")
         cands = function_body(POLICY, r"inline std::vector<LootCandidate> LootCandidatesOf\(const Run& r, const Facts& f, const std::string& bot\)")
-        self.assertIn("r.lootExhausted.begin()", cands, "an exhausted corpse reads rejected for the decision")
+        self.assertIn("r.lootAsked", cands, "the pairs asked decide rejected and deferred")
+        self.assertIn("p.first == bot", cands, "a refusal is held against that bot's corpse only")
+        self.assertIn("kLootRightsTriesPerCorpse", cands)
+        nxt = function_body(POLICY, r"inline std::string NextLootCandidateBot\(const Run& r, const Facts& f, const PlanStep& s, std::uint64_t current\)")
+        self.assertIn("DecideLootRow(r, f, s, bot, cands)", nxt, "each bot is asked about the corpse the decision names for it")
         task = function_body(POLICY, r"inline void TaskStep\(Run& r, const Facts& f, const PlanStep& s, std::string& order\)")
-        self.assertLess(task.index("LootCorpseExhausted(r, f, s,"), task.index("LootGivenUp(r, f, s);"))
+        self.assertIn("r.lootAsked.emplace_back(", task)
+        self.assertLess(task.index("NextLootCandidateBot(r, f, s, r.lootOrderCorpseGuid)"), task.index("LootGivenUp(r, f, s);"))
+        self.assertNotIn("lootDeferred", POLICY)
+        self.assertNotIn("lootExhausted", POLICY)
+
+    def test_a_corpse_beyond_one_bots_reach_stays_a_candidate(self):
+        body = function_body(POLICY, r"inline std::vector<LootCandidate> LootCandidatesOf\(const Run& r, const Facts& f, const std::string& bot\)")
+        self.assertIn("k.reachable = inReach &&", body, "the reach is a per-bot reachability, not a drop from the list")
 
     def test_a_spent_corpse_is_rejected_after_a_refusal(self):
         spent = function_body(POLICY, r"inline bool LootCandidateSpent\(const Facts& f, std::uint64_t guid\)")

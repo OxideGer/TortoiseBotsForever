@@ -66615,14 +66615,15 @@ static void TestLootCandidatesOfTheFacts()
     CHECK(LootCandidatesOf(r, f, "Tanky").size() == 1); // one yard past it: the walk is not made
     f.lootCands[1].x = 140.0f;
     f.moveReachYd = 30.0f;
-    CHECK(LootCandidatesOf(r, f, "Tanky").size() == 1); // beyond the looter's own reach (the host's too-far): not listed
+    // r8: beyond the looter's own reach (the host's too-far) the corpse stays listed, unreachable for that bot (another bot near it is asked)
+    CHECK(LootCandidatesOf(r, f, "Tanky").size() == 2 && !LootCandidatesOf(r, f, "Tanky")[1].reachable);
     f.moveReachYd = 0.0f;
-    CHECK(LootCandidatesOf(r, f, "Tanky").size() == 2); // unread reach: no limit
+    CHECK(LootCandidatesOf(r, f, "Tanky").size() == 2 && LootCandidatesOf(r, f, "Tanky")[1].reachable); // unread reach: no limit
     f.moveReachYd = 100.0f;
-    CHECK(LootCandidatesOf(r, f, "Unknown").size() == 1); // a looter not in the facts: its distance is unknown
+    CHECK(LootCandidatesOf(r, f, "Unknown").size() == 2 && !LootCandidatesOf(r, f, "Unknown")[1].reachable); // a looter not in the facts: its distance is unknown
     // the plan-point corpse is listed whatever the reach: it is the point the row always searched
     f.moveReachYd = 1.0f;
-    CHECK(LootCandidatesOf(r, f, "Tanky").size() == 1 && LootCandidatesOf(r, f, "Tanky")[0].guid == 1);
+    CHECK(LootCandidatesOf(r, f, "Tanky").size() == 2 && LootCandidatesOf(r, f, "Tanky")[0].guid == 1 && LootCandidatesOf(r, f, "Tanky")[0].reachable);
     // the row's memory: a corpse answered gone is rejected for everyone, a failed walk is that bot's alone
     f.moveReachYd = 0.0f;
     r.lootRejected.push_back(1);
@@ -66631,6 +66632,19 @@ static void TestLootCandidatesOfTheFacts()
     CHECK(c.size() == 2 && c[0].rejected && !c[1].rejected && !c[1].reachable);
     c = LootCandidatesOf(r, f, "Healy");
     CHECK(c.size() == 2 && c[0].rejected && c[1].reachable);
+    // r8: the loot rules' refusals are per (bot, corpse): the bot refused a corpse reads it rejected, the others do not; two of them defer it
+    r.lootRejected.clear();
+    r.lootBotRejected.clear();
+    r.lootAsked.emplace_back("Tanky", 2);
+    c = LootCandidatesOf(r, f, "Tanky");
+    CHECK(c[1].rejected && !c[1].deferred && !c[0].rejected);
+    c = LootCandidatesOf(r, f, "Healy");
+    CHECK(!c[1].rejected && !c[1].deferred);
+    r.lootAsked.emplace_back("Healy", 2);
+    CHECK(LootCandidatesOf(r, f, "Mage")[1].deferred && !LootCandidatesOf(r, f, "Mage")[1].rejected && !LootCandidatesOf(r, f, "Mage")[0].deferred);
+    r.lootAsked.clear();
+    r.lootRejected.push_back(1);
+    r.lootBotRejected.emplace_back("Tanky", 2);
     // r5: the glue's path read is each member's own: the lead's missing path vetoes the lead only, any member with a path may loot
     f.lootCands[1].unreachableFor = {"Tanky"};
     r.lootBotRejected.clear();
@@ -66796,31 +66810,28 @@ static void TestLootRowDecisionThroughTheRun()
         CHECK(nextOrder(q, g) == entryOrder + " skip:" + GuidArg(A));
     }
     // r6: the bots asked for one corpse on the loot rules are capped: after two answers the row tries its next corpse with the whole
-    // roster, and comes back to the first one last (once)
+    // roster. r7/r8: the roster is per corpse and bot: a bot refused A is still asked for B, a bot never asked about A comes back to it
     {
         std::string const rights = "failed: This corpse has nothing this bot may loot under the group's loot rules (another member's turn, "
             "already looted, or not tapped by the group).";
         Run r = Start(&plan);
         Facts f = facts();
+        f.members.push_back(MemberAt("Mage", loot.x + 6.0f, loot.y, loot.z, 6.0f));
         f.lootCands = {LootCandFactAt(A, loot.x + 1.0f, loot.y, loot.z, true), LootCandFactAt(B, loot.x + 40.0f, loot.y, loot.z, false)};
         CHECK(Tick(r, f) == orderOn(A));
         answer(r, f, rights);
         CHECK(nextOrder(r, f) == orderOn(A, "Healy"));
         answer(r, f, rights);
-        CHECK(nextOrder(r, f) == orderOn(B) && r.lootDeferred.size() == 1 && r.lootDeferred[0] == A && r.lootTried.size() == 1);
-        // the second corpse is gone: the deferred one is the target again, with a fresh roster
+        CHECK(nextOrder(r, f) == orderOn(B) && r.lootAsked.size() == 2); // the cap: the second corpse goes next, to the first bot (never asked about it)
+        // the second corpse is gone: the first one is the target again, for the bot that was never asked about it
         answer(r, f, "invalid-target: The object is gone.");
-        CHECK(nextOrder(r, f) == orderOn(A));
-        // it answers on the loot rules for both bots again: deferred already, so the roster runs out and the row pauses
+        CHECK(nextOrder(r, f) == orderOn(A, "Mage"));
+        // every bot has been refused the first corpse and the second is gone: the row pauses
         answer(r, f, rights);
-        CHECK(nextOrder(r, f) == orderOn(A, "Healy"));
-        answer(r, f, rights);
-        CHECK(nextOrder(r, f).empty() && r.state == State::Paused && r.lootDeferred.size() == 1);
-        // r7: the second corpse stays visible and refuses every bot: the deferred first corpse comes back with a fresh roster (it is
-        // not given up on while a bot has not been asked about it since), and only when that is spent too does the row pause
+        CHECK(nextOrder(r, f).empty() && r.state == State::Paused);
+        // the second corpse stays visible and refuses the bots: the third bot, never asked about the first corpse, takes it there
         Run u = Start(&plan);
-        Facts h = facts();
-        h.lootCands = {LootCandFactAt(A, loot.x + 1.0f, loot.y, loot.z, true), LootCandFactAt(B, loot.x + 40.0f, loot.y, loot.z, false)};
+        Facts h = f;
         CHECK(Tick(u, h) == orderOn(A));
         answer(u, h, rights);
         CHECK(nextOrder(u, h) == orderOn(A, "Healy"));
@@ -66829,32 +66840,53 @@ static void TestLootRowDecisionThroughTheRun()
         answer(u, h, rights);
         CHECK(nextOrder(u, h) == orderOn(B, "Healy"));
         answer(u, h, rights);
-        CHECK(nextOrder(u, h) == orderOn(A) && u.state == State::Running && u.lootExhausted.size() == 1 && u.lootExhausted[0] == B &&
-            u.lootTried.size() == 1);
+        CHECK(nextOrder(u, h) == orderOn(A, "Mage") && u.state == State::Running); // never asked about the first corpse: it comes back
         answer(u, h, rights);
-        CHECK(nextOrder(u, h) == orderOn(A, "Healy"));
+        CHECK(nextOrder(u, h) == orderOn(B, "Mage") && u.state == State::Running);
         answer(u, h, rights);
-        CHECK(nextOrder(u, h).empty() && u.state == State::Paused && u.lootExhausted.size() == 1);
-        // ... and the bot that was not asked about the first corpse before takes it there
-        Run w = Start(&plan);
-        Facts i = facts();
-        i.lootCands = h.lootCands;
-        CHECK(Tick(w, i) == orderOn(A));
-        answer(w, i, rights);
-        CHECK(nextOrder(w, i) == orderOn(A, "Healy"));
-        answer(w, i, rights);
-        CHECK(nextOrder(w, i) == orderOn(B));
-        answer(w, i, rights);
-        CHECK(nextOrder(w, i) == orderOn(B, "Healy"));
-        answer(w, i, rights);
-        CHECK(nextOrder(w, i) == orderOn(A) && w.lootOrderCorpseGuid == A);
+        CHECK(nextOrder(u, h).empty() && u.state == State::Paused && u.lootAsked.size() == 6);
         // with no other corpse to try, the roster is never cut short
         Run q = Start(&plan);
         Facts g = facts();
         g.lootCands = {LootCandFactAt(A, loot.x + 1.0f, loot.y, loot.z, true)};
         CHECK(Tick(q, g) == orderOn(A));
         answer(q, g, rights);
-        CHECK(nextOrder(q, g) == orderOn(A, "Healy") && q.lootDeferred.empty());
+        CHECK(nextOrder(q, g) == orderOn(A, "Healy") && q.lootAsked.size() == 1);
+    }
+    // r8 (1): changing the bot changes the corpse: the round-robin turn is Healy's, who cannot path to the second corpse. Tanky is
+    // refused the first corpse, Healy is refused it too, and the carrier is then asked about the second one (never skipped for having
+    // been tried on another corpse)
+    {
+        std::string const rights = "failed: This corpse has nothing this bot may loot under the group's loot rules (another member's turn, "
+            "already looted, or not tapped by the group).";
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootTurn = "Healy";
+        f.lootCands = {LootCandFactAt(A, loot.x + 1.0f, loot.y, loot.z, true), LootCandFactAt(B, loot.x + 40.0f, loot.y, loot.z, false)};
+        f.lootCands[1].unreachableFor = {"Healy"};
+        CHECK(Tick(r, f) == orderOn(A));
+        answer(r, f, rights);
+        CHECK(nextOrder(r, f) == orderOn(A, "Healy"));
+        answer(r, f, rights);
+        CHECK(nextOrder(r, f) == orderOn(B) && r.state == State::Running);
+        answer(r, f, rights);
+        CHECK(nextOrder(r, f).empty() && r.state == State::Paused); // every eligible pair was asked
+    }
+    // r8 (2): the displaced corpse is beyond the first bot's reach and it is the only body that holds the item: the bot that stands
+    // near it is asked (no plan-point search, no pause)
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.moveReachYd = 30.0f;
+        f.members = {MemberAt("Tanky", loot.x, loot.y, loot.z, 0.0f), MemberAt("Healy", loot.x + 30.0f, loot.y, loot.z, 30.0f)};
+        f.lootCands = {unitCand()};
+        CHECK(nextOrder(r, f) == orderOn(A, "Healy"));
+        // no bot near it: the row pauses (never a plan-point search that fails as target missing)
+        Run q = Start(&plan);
+        Facts g = f;
+        g.moveReachYd = 5.0f;
+        std::string const none = nextOrder(q, g);
+        CHECK(none.empty() && q.state == State::Paused);
     }
     {
         Run r = Start(&plan);

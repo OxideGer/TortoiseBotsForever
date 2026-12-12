@@ -657,7 +657,7 @@ constexpr std::uint32_t kTaskCapMs = 90000;       // loot, open, use: the comman
 // fight dies away from its spawn, where the row's entry@point search (about 5 yd) never looks; a body farther than this is
 // not walked to and the row's spawn search stands.
 constexpr float kLootCorpsePartyYd = 80.0f;
-constexpr std::size_t kLootRightsTriesPerCorpse = 2; // bots asked for one corpse on the loot rules before the row tries its next corpse
+constexpr std::size_t kLootRightsTriesPerCorpse = 2; // bots asked for one corpse on the loot rules before the row tries its next corpse first
 constexpr std::size_t kLootSkipHandles = 8;       // the most `skip:` handles one loot order carries (RemoteCommanderPolicy.h kLootSkipMax)
 constexpr std::uint32_t kUseOnResends = 1;        // use_on: an answer that says the cast did not happen is sent again once
 constexpr std::uint32_t kUseOnProofMs = 30000;    // use_on: after the ACK, the object's change or its boss must show this soon
@@ -3714,12 +3714,10 @@ struct Run
     std::uint64_t lootOrderCorpseGuid = 0;
     std::vector<std::uint64_t> lootRejected;
     std::vector<std::pair<std::string, std::uint64_t>> lootBotRejected;
-    // lootDeferred: corpses whose first kLootRightsTriesPerCorpse bots all answered on the loot rules: the row tries its next corpse
-    // with a fresh roster and comes back to these last (once: a deferred corpse then keeps its roster to the end).
-    std::vector<std::uint64_t> lootDeferred;
-    // lootExhausted: corpses whose whole roster answered on the loot rules while the row had another corpse left to try (a deferred
-    // corpse comes back with a fresh roster once the others are exhausted; only when none is left does the row give up).
-    std::vector<std::uint64_t> lootExhausted;
+    // lootAsked: the (bot, corpse) pairs an order has named and the loot rules refused: the roster is per corpse, never the
+    // previous corpse's refusals. The next order goes to a pair not asked yet (NextLootCandidateBot); the row gives up only when
+    // no eligible pair is left.
+    std::vector<std::pair<std::string, std::uint64_t>> lootAsked;
     bool lootRights = false;            // the refusal was the loot rules (another member's turn ...)
     bool lootQuestOnly = false;         // the refusal was a chest of quest items only (#1008): the next bot is asked, done when none is left
     std::vector<std::string> lootQuestRefused; // the bots that answered quest-only (each confirmed, none assumed)
@@ -5748,8 +5746,7 @@ inline void ResetStep(Run& r)
     r.lootOrderCorpseGuid = 0;
     r.lootRejected.clear();
     r.lootBotRejected.clear();
-    r.lootDeferred.clear();
-    r.lootExhausted.clear();
+    r.lootAsked.clear();
     r.lootFfa = LootFfa::Idle; // lootFfaLive stays: the next running tick orders the method back (LootFfaRestoreTick)
     r.lootFfaUsed = false;
     r.dataAtOrder = -1;
@@ -10849,7 +10846,7 @@ inline bool LootBotRejected(const Run& r, const std::string& bot, std::uint64_t 
 // The candidates of a loot row for the bot the order will name: the glue's facts, with this row's memory (corpses answered gone
 // or empty; this bot's failed walks) and the reach rules applied. A displaced unit corpse beyond kLootCorpsePartyYd of the lead
 // bot, or beyond the looter's own reach (the host refuses a target farther than AiPlayerbot.ReactDistance of that bot,
-// Facts::moveReachYd, unread: no limit), is not listed: it is not walked to, and the row's entry@point search stands.
+// Facts::moveReachYd, unread: no limit), is listed unreachable for that bot (a bot that stands near it is asked, not the plan point).
 inline std::vector<LootCandidate> LootCandidatesOf(const Run& r, const Facts& f, const std::string& bot)
 {
     std::vector<LootCandidate> out;
@@ -10857,18 +10854,19 @@ inline std::vector<LootCandidate> LootCandidatesOf(const Run& r, const Facts& f,
     {
         if (!c.guid)
             continue;
+        bool inReach = true;
         if (!c.planPoint)
         {
             if (ai::PlanDistance(c.x, c.y, c.z, f.leadX, f.leadY, f.leadZ) > kLootCorpsePartyYd)
                 continue;
+            // Beyond THIS bot's reach (the host refuses it as too far): the corpse stays a candidate, unreachable for this bot, so the
+            // row asks a bot that stands near it before it falls back to the plan point.
             if (f.moveReachYd > 0.0f)
             {
-                bool inReach = false;
+                inReach = false;
                 for (const MemberFact& m : f.members)
                     if (m.name == bot)
                         inReach = ai::PlanDistance(c.x, c.y, c.z, m.x, m.y, m.z) <= f.moveReachYd;
-                if (!inReach)
-                    continue;
             }
         }
         LootCandidate k;
@@ -10879,11 +10877,19 @@ inline std::vector<LootCandidate> LootCandidatesOf(const Run& r, const Facts& f,
         k.planPoint = c.planPoint;
         k.lootable = c.lootable;
         k.hasItem = c.hasItem;
-        k.reachable = std::find(c.unreachableFor.begin(), c.unreachableFor.end(), bot) == c.unreachableFor.end() &&
+        k.reachable = inReach && std::find(c.unreachableFor.begin(), c.unreachableFor.end(), bot) == c.unreachableFor.end() &&
             !LootBotRejected(r, bot, c.guid);
-        k.rejected = std::find(r.lootRejected.begin(), r.lootRejected.end(), c.guid) != r.lootRejected.end() ||
-            std::find(r.lootExhausted.begin(), r.lootExhausted.end(), c.guid) != r.lootExhausted.end();
-        k.deferred = std::find(r.lootDeferred.begin(), r.lootDeferred.end(), c.guid) != r.lootDeferred.end();
+        k.rejected = std::find(r.lootRejected.begin(), r.lootRejected.end(), c.guid) != r.lootRejected.end();
+        std::size_t askedOnIt = 0;
+        for (const auto& p : r.lootAsked)
+        {
+            if (p.second != c.guid)
+                continue;
+            ++askedOnIt;
+            if (p.first == bot)
+                k.rejected = true; // this bot was refused this corpse already: another corpse for it, or another bot for this one
+        }
+        k.deferred = askedOnIt >= kLootRightsTriesPerCorpse;
         out.push_back(k);
     }
     return out;
@@ -10934,56 +10940,6 @@ inline void LootCorpseRejected(Run& r, const PlanStep& s, const std::string& ans
     }
     r.note = "loot: the corpse of " + std::to_string(s.entry) + " cannot be looted (" +
         (botOnly ? "by this bot" : "gone") + ": " + answer + "): the next candidate or the plan's point is tried";
-}
-
-// loot: the bots asked for the corpse the last order named have all answered on the loot rules (another member's turn, no loot view,
-// no item for them: kLootRightsTriesPerCorpse of them) and the row has another corpse that can be tried: that corpse is deferred, the
-// roster starts over for the next one, and the deferred corpse is the last candidate. Only once per corpse: a deferred corpse comes back
-// when the others are exhausted (LootCorpseExhausted), with a fresh roster, and keeps it to the end, so the rows cannot swap forever.
-inline bool LootCorpseDeferrable(const Run& r, const Facts& f, const std::string& bot)
-{
-    std::uint64_t const guid = r.lootOrderCorpseGuid;
-    if (!guid || !r.lootRights || r.lootTried.size() < kLootRightsTriesPerCorpse ||
-        std::find(r.lootDeferred.begin(), r.lootDeferred.end(), guid) != r.lootDeferred.end())
-        return false;
-    for (const LootCandidate& c : LootCandidatesOf(r, f, bot))
-        if (c.guid != guid && c.exists && !c.rejected && !c.deferred && c.lootable && c.hasItem && c.reachable)
-            return true;
-    return false;
-}
-
-inline void LootCorpseDeferred(Run& r, const PlanStep& s)
-{
-    r.lootDeferred.push_back(r.lootOrderCorpseGuid);
-    LootForgetAnswers(r);
-    r.taskBot.clear();
-    r.lootTried.clear();
-    r.note = "loot: the first bots asked answered on the loot rules for the corpse of " + std::to_string(s.entry) +
-        ": the row's next corpse is tried first";
-}
-
-// loot: the roster of the corpse the last order named ran out (every bot answered on the loot rules). When another corpse of the row
-// can still be tried (a deferred one, whose first bots may not be all who could take the item), this one is exhausted, the roster
-// starts over, and the row decides again; false when no corpse is left, and the row gives up.
-inline bool LootCorpseExhausted(Run& r, const Facts& f, const PlanStep& s, const std::string& bot)
-{
-    std::uint64_t const guid = r.lootOrderCorpseGuid;
-    if (!guid || !r.lootRights ||
-        std::find(r.lootExhausted.begin(), r.lootExhausted.end(), guid) != r.lootExhausted.end())
-        return false;
-    bool other = false;
-    for (const LootCandidate& c : LootCandidatesOf(r, f, bot))
-        if (c.guid != guid && c.exists && !c.rejected && c.lootable && c.hasItem && c.reachable)
-            other = true;
-    if (!other)
-        return false;
-    r.lootExhausted.push_back(guid);
-    LootForgetAnswers(r);
-    r.taskBot.clear();
-    r.lootTried.clear();
-    r.note = "loot: every bot answered on the loot rules for this corpse of " + std::to_string(s.entry) +
-        ": the row's other corpse is tried again with the whole roster";
-    return true;
 }
 
 // The island escape (Zul'Farrak r3-19z20, kGoodPathMinYd). The glue's reading
@@ -26998,6 +26954,42 @@ inline std::string NextLootBot(const Run& r, const Facts& f, const PlanStep& s)
     return std::string();
 }
 
+// loot: the next bot to ask on a row whose orders name corpses from the candidate list: the first bot (the round-robin turn's, then
+// the roster's order) for whom the decision names a corpse that bot was not refused yet. The asked set is per (bot, corpse): a bot
+// that was refused corpse A is still asked for corpse B, and the row gives up only when no bot has a corpse left to be asked.
+// Three passes: the corpse the last order named while its first bots are being asked (kLootRightsTriesPerCorpse), then any corpse
+// that is not deferred, then the deferred ones (they come back last, to the bots that were not asked about them).
+inline std::string NextLootCandidateBot(const Run& r, const Facts& f, const PlanStep& s, std::uint64_t current)
+{
+    std::vector<std::string> roster;
+    auto add = [&](const std::string& name)
+    {
+        if (name.empty() || std::find(roster.begin(), roster.end(), name) != roster.end())
+            return;
+        for (const MemberFact& m : f.members)
+            if (m.name == name && !m.frozen && m.yd < 1000.0f)
+                roster.push_back(name);
+    };
+    add(f.lootTurn);
+    for (const MemberFact& m : f.members)
+        add(m.name);
+    for (int pass = current ? 0 : 1; pass < 3; ++pass)
+        for (const std::string& bot : roster)
+        {
+            std::vector<LootCandidate> cands;
+            LootTargetDecision const d = DecideLootRow(r, f, s, bot, cands);
+            if (d.kind != LootTargetKind::Target)
+                continue;
+            LootCandidate const& c = cands[d.index];
+            if (pass == 0 && !(c.guid == current && !c.deferred))
+                continue;
+            if (pass == 1 && c.deferred)
+                continue;
+            return bot;
+        }
+    return std::string();
+}
+
 // loot: no bot is left to try (or the refusal was not about the loot rules).
 inline void LootGivenUp(Run& r, const Facts& f, const PlanStep& s)
 {
@@ -27313,13 +27305,6 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
                 LootCorpseRejected(r, s, std::string(r.lootRefusal), false);
                 return;
             }
-            // The first bots asked for this corpse all answered on the loot rules and another corpse can be tried: it goes first, with
-            // the whole roster, before the rest of the roster is spent on this one (kLootRightsTriesPerCorpse).
-            if (LootCorpseDeferrable(r, f, !r.taskBot.empty() ? r.taskBot : f.carrier))
-            {
-                LootCorpseDeferred(r, s);
-                return;
-            }
             std::string next;
             // The item gone from the corpse (and in no bag): no bot can take it.
             if ((r.lootRights || r.lootQuestOnly) && !(s.item && f.corpseChecked && !f.corpseHasItem))
@@ -27329,7 +27314,22 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
                     LootFfaStart(r, f, order);
                     return;
                 }
-                next = NextLootBot(r, f, s);
+                if (r.lootOrderCorpseGuid && r.lootRights && !r.lootQuestOnly)
+                {
+                    // The loot rules refused this bot this corpse: that pair is spent. The next order goes to a pair not asked yet, over
+                    // every corpse (the roster is per corpse: a bot refused A is still asked for B).
+                    r.lootAsked.emplace_back(!r.taskBot.empty() ? r.taskBot : f.carrier, r.lootOrderCorpseGuid);
+                    next = NextLootCandidateBot(r, f, s, r.lootOrderCorpseGuid);
+                    if (!next.empty())
+                    {
+                        LootForgetAnswers(r);
+                        r.taskBot = next;
+                        r.note = "loot: the loot rules refused the corpse for this bot: asking " + next;
+                        return;
+                    }
+                }
+                else
+                    next = NextLootBot(r, f, s);
             }
             if (next.empty())
             {
@@ -27338,8 +27338,6 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
                     NextStep(r, LootQuestOnlyNote(r, s));
                     return;
                 }
-                if (LootCorpseExhausted(r, f, s, !r.taskBot.empty() ? r.taskBot : f.carrier))
-                    return;
                 LootGivenUp(r, f, s);
                 return;
             }
@@ -27418,7 +27416,7 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
                 // This bot cannot get there: another bot may (each is asked once), then the row pauses.
                 if (r.lootTried.empty() || r.lootTried.back() != looter)
                     r.lootTried.push_back(looter);
-                std::string const other = NextLootBot(r, f, s);
+                std::string const other = f.lootCandsRead ? NextLootCandidateBot(r, f, s, 0) : NextLootBot(r, f, s);
                 if (!other.empty())
                 {
                     r.taskBot = other;
@@ -27429,6 +27427,18 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
                     r.pendingMissing = s.item;
                 Pause(r, kind + ": " + d.why + MissingHint(r));
                 return;
+            }
+            // This bot has no corpse to be asked about (every candidate was refused it already, or none holds the item for it) while
+            // another bot has one: that bot is asked, never the plan point's blind search first.
+            if (d.kind == LootTargetKind::Entry && f.lootCandsRead && !r.lootAsked.empty())
+            {
+                std::string const other = NextLootCandidateBot(r, f, s, 0);
+                if (!other.empty() && other != looter)
+                {
+                    r.taskBot = other;
+                    r.note = kind + ": " + looter + " was refused every corpse left: asking " + other;
+                    return;
+                }
             }
         }
         r.orderSent = true;
