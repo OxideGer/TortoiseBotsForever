@@ -37030,6 +37030,58 @@ static void TestWaitClearWalkerPullIsStationary()
         f.waitWalkerShotYd = 30.0f;
         CHECK(WaitWalkerToPull(r, f, plan.steps[1]) != nullptr);
     }
+    // (g) CODEX r6 HIGH: the walker unloaded between the facts read and the dispatch, so the module refused the pull as an
+    // invalid target. The living walker is not left out for the run: no unreachable entry, the pending mark is cleared, the
+    // pull stays spent, and the walker read again is pulled on the next tick (bounded by the row's kWaitWalkerPulls).
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.waitWalkerShotYd = 30.0f;
+        f.waitClearSpawns = {Walker(20.0f)};
+        CHECK(Tick(r, f) == "pullback 119 stand");
+        CHECK(r.waitWalkerPulls == 1 && r.waitWalkerOutGuid == 0x77);
+        OrderRefused(r, "pullback 119 stand", "invalid-target: No unit with that GUID is on the group's map and instance.");
+        CHECK(!r.unreachable.count(0x77) && !r.passed.count(0x77) && !r.neverCame.count(0x77));
+        CHECK(r.waitWalkerOutGuid == 0 && r.pullGuid == 0 && r.phase != Phase::AwaitPull);
+        CHECK(r.state == State::Running && r.step == 1);
+        CHECK(WaitClearSpawnHolds(r, f.waitClearSpawns[0]));      // the guard still holds the wait
+        CHECK(Tick(r, f) == "pullback 119 stand");                // read again: pulled again
+        CHECK(r.waitWalkerPulls == 2);
+        // The step's own plain pullback keeps the generic rule: an invalid target is left out.
+        Run other = Start(&plan);
+        other.pullGuid = 0x55;
+        OrderRefused(other, "pullback 85", "invalid-target: No unit with that GUID is on the group's map and instance.");
+        CHECK(other.unreachable.count(85));
+    }
+    // (h) CODEX r6 MEDIUM: a walker pull sent just before the wait's own deadline that starts no fight does not hold the wait
+    // to AwaitPull's own 25 s: the deadline settles it on the tick it passes and the wait pauses on the living guard.
+    {
+        DungeonPlan plan;
+        PlanStep pull = Step(PlanStepKind::Pull, 0.0f, 0.0f, 0.0f);
+        pull.entries = {13533};
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = 30;
+        plan.steps = {pull, clear, Step(PlanStepKind::Move, 90.0f)};
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.waitWalkerShotYd = 0.0f;                     // no shot yet: the wait only waits
+        f.waitClearSpawns = {Walker(20.0f)};
+        Tick(r, f, 28 * 1000);                         // 28 s of the 30 s wait: nothing out yet
+        CHECK(r.state == State::Running);
+        f.waitWalkerShotYd = 30.0f;                    // the walker is in the shot now
+        CHECK(Tick(r, f) == "pullback 119 stand");     // the pull goes out two seconds short of the deadline
+        CHECK(r.phase == Phase::AwaitPull);
+        Tick(r, f, 1500);                               // still short of it: the pull is awaited
+        CHECK(r.state == State::Running && r.phase == Phase::AwaitPull);
+        Tick(r, f, 1500);                               // the deadline passes (AwaitPull's own 25 s is far off)
+        CHECK(r.state == State::Paused);
+        CHECK(Has(r.note, "waited 30 s"));
+        CHECK(r.waitWalkerOutGuid == 0);
+    }
     // (c) A pull of the step's own pack (no walker) never carries `stand`.
     {
         DungeonPlan plan = Plan();

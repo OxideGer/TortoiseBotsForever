@@ -178,5 +178,22 @@ class ReviewRoundFixes(unittest.TestCase):
         self.assertIn("if (r.phase != Phase::AwaitPull)\n                r.waitWalkerOutGuid = 0;", policy)
 
 
+class ReviewRoundSix(unittest.TestCase):
+    """Codex r6 on 67ce2c2eb."""
+
+    def test_a_refused_walker_pull_never_leaves_the_walker_out(self):
+        policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
+        walker = policy.index('order.compare(order.size() - 6, 6, " stand") == 0')
+        generic = policy.index("r.unreachable.insert(guid);", walker)
+        self.assertNotIn("unreachable", policy[walker:policy.index("return;", walker)])
+        self.assertLess(walker, generic)
+
+    def test_the_wait_deadline_settles_an_outstanding_walker_pull(self):
+        policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
+        at = policy.index("r.phase == Phase::AwaitPull && r.waitWalkerOutGuid && r.guardWaitSaved &&")
+        self.assertLess(at, policy.index("AwaitPull(r);", at))
+        self.assertIn(">= s->timeoutS * 1000)", policy[at:at + 300])
+
+
 if __name__ == "__main__":
     unittest.main()

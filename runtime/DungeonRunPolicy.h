@@ -12479,6 +12479,20 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     // unavailable) pause as before.
     bool const rangedPullOrder = order.compare(0, 9, "pullback ") == 0;
     bool const bodyPullOrder = !r.bodyPullOrder.empty() && order == r.bodyPullOrder;
+    // The wait's walker pull (`pullback <guid> stand`) refused as an invalid target: the walker may only have unloaded
+    // between the facts read and the dispatch, so a living guard is never left out for the run. Its pull stays spent (the
+    // row's kWaitWalkerPulls bounds the retries), the pending mark is cleared and the wait takes its clock back.
+    if (rangedPullOrder && order.size() >= 6 && order.compare(order.size() - 6, 6, " stand") == 0 &&
+        answer.compare(0, 14, "invalid-target") == 0)
+    {
+        std::uint64_t const guid = std::strtoull(order.c_str() + 9, nullptr, 10);
+        if (r.pullGuid == guid)
+            r.pullGuid = 0;
+        r.waitWalkerOutGuid = 0;
+        EnterPhase(r, Phase::Begin);
+        r.note = "the walker pull was refused (" + answer + "): the walker is read again, not left out";
+        return;
+    }
     if ((rangedPullOrder || bodyPullOrder) && answer.compare(0, 14, "invalid-target") == 0)
     {
         std::uint64_t const guid = std::strtoull(order.c_str() + (rangedPullOrder ? 9 : 5), nullptr, 10);
@@ -39612,6 +39626,20 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.waitUnreadMs = 0; // a walk to the spot is no steady unread
                 ApproachHop(r, f, *s, dt, order, "spot to watch");
                 break;
+            }
+            // The step's own deadline outranks an outstanding walker pull: a pull sent just before it that starts no fight
+            // is settled here (withdrawn: nothing awaits it any more) and the wait is judged against this tick's guards,
+            // not 25 s later when AwaitPull gives up.
+            if (r.phase == Phase::AwaitPull && r.waitWalkerOutGuid && r.guardWaitSaved &&
+                r.guardWaitMs + static_cast<std::uint32_t>(r.runMs - r.guardWaitAtMs) >= s->timeoutS * 1000)
+            {
+                std::uint32_t const waitedAtDeadline = r.guardWaitMs + static_cast<std::uint32_t>(r.runMs - r.guardWaitAtMs);
+                r.pullGuid = 0;
+                r.pullHop = false;
+                r.waitWalkerOutGuid = 0;
+                EnterPhase(r, Phase::Wait);
+                r.phaseMs = waitedAtDeadline;
+                r.guardWaitSaved = false;
             }
             // The walker pull out is only awaited in AwaitPull: a fight that took the run out of it leaves no stale mark.
             if (r.phase != Phase::AwaitPull)
