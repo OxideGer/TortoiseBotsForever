@@ -49132,6 +49132,33 @@ static void TestStandPullStepOffBeyondEightYardsPausesWhateverTheKey()
     CHECK(TickUntilOrderOrPause(strict, strictFacts) == "pullback 9");
 }
 
+// #1057 r3: the glue's first point with a line of sight on the way can be two steps off the stand (its search starts two yards out).
+// The plain three-yard arrival called that point reached while the tank still stood on the stand, so the first attempt paused there
+// and the run never took the step it allows. The walk goes out to the point first, and only a tank that stands on it, still without
+// sight, pauses. Fail-before: a pause with no order on the first tick.
+static void TestStandPullStepOffTwoYardsWalksBeforeItPauses()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = StepOffStandFacts(false, 2.0f); // the first point with a line of sight: 2 yd east of the stand
+    CHECK(TickUntilOrderOrPause(r, f) == "move -12248.0 -1497.5 132.8" && r.state == State::Running);
+    CHECK(CountEvents(r, "stand-pull-no-los") == 1);
+    // A tank still on the stand a tick later keeps walking: no pause short of the point, and no order repeated.
+    CHECK(Tick(r, f, kTickMs).empty() && r.state == State::Running);
+    // On the point with no line of sight from it: the bounded approach failed, so the run pauses there.
+    Facts blind = f;
+    blind.leadX = -12248.0f;
+    CHECK(TickUntilOrderOrPause(r, blind).empty() && r.state == State::Paused);
+    CHECK(r.note.find("the tank stands 2.0 yd off the stand at the first point with a line of sight to it and still has no "
+        "line of sight to it") != std::string::npos);
+    // The same point with the tank's own sight: the pull goes out from it.
+    Run seen = Start(&plan, 1);
+    Facts seenFacts = f;
+    seenFacts.leadX = -12248.0f;
+    seenFacts.units.front().losLead = true;
+    CHECK(TickUntilOrderOrPause(seen, seenFacts) == "pullback 9" && seen.standStepOffGuid == 0);
+}
+
 // #1057 r2: the step off is judged on the sight read of the attempt that goes out, never by an earlier attempt's. The tank stands six
 // yards off the stand and sees the unit from there, so the no-sight check lets the pull through; the party is not gathered, so the gather
 // holds the order. The unit moves meanwhile: its first point with a line of sight is now 24 yd off the stand. The second attempt reads that
@@ -49184,6 +49211,78 @@ static void TestPatrolStandPullWaitsForAPatrolNearTheStepOffPoint()
     f.standPatrols.back().x = -12224.0f;
     f.standPatrols.back().distLead = 26.0f;
     CHECK(Tick(r, f) == "pullback 9");
+}
+
+// #1057 r3: a patrol of the row in the tank's shot that the stand cannot see and whose loop never crosses the stand's sight spent the
+// row's wait and ended in the fallback's pause, although the row's own few steps off the stand would open it. The gate now starts that
+// step for it: the walk goes out, the row's wait does not tick, and the pull follows the tank's own sight from the point. A first point
+// past the bound is no gate decision: the row waits as before (the no-sight check's pause is not the gate's to give).
+static void TestPatrolStandPullWalksToTheStepOffForAHiddenPatrol()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(18.0f, false); // in the row's shot, out of the stand's sight
+    f.units.front().losStandKnown = true;
+    f.units.front().losStand = false;
+    f.units.front().stepOffKnown = true;
+    f.units.front().stepOffX = -12244.0f; // 6 yd east of the stand
+    f.units.front().stepOffY = -1497.5f;
+    f.units.front().stepOffZ = kPatrolPullFloorZ;
+    CHECK(Tick(r, f) == "move -12244.0 -1497.5 130.9" && r.state == State::Running);
+    CHECK(r.standStepOffGuid == 9 && r.standPullMs == 0 && r.standPullShotGuid == 0);
+    // From the point with its own sight: the pull goes out there, and the walk with it.
+    Facts seen = f;
+    seen.leadX = -12244.0f;
+    seen.units.front().losLead = true;
+    CHECK(TickUntilOrderOrPause(r, seen) == "pullback 9" && r.standStepOffGuid == 0);
+    // Twelve yards off the stand for the first point: past the row's few steps, so the gate waits as it did (and the check's pause
+    // for a farther step is the plain pull's, once the row is spent).
+    Run far = Start(&plan, 1);
+    Facts farFacts = f;
+    farFacts.units.front().stepOffX = -12238.0f;
+    CHECK(Tick(far, farFacts).empty() && far.state == State::Running && far.standPullMs == kTickMs);
+}
+
+// #1057 r3: the tank walks to the step-off point it opened from, and that walk can bow past the stand's bound on the way (a route
+// around a corner) with the unit in sight from out there. The gate's exception was any active walk on the row, so it authorized a
+// shot from past kHoldReturnYd (the no-sight check had handed the walk to it); a pick change mid-walk took the same shot. The walk is
+// the picked unit's and never authorizes a shot from beyond the bound: the tank goes on to the point, or back to the stand.
+static void TestPatrolStandPullNeverShootsFromBeyondTheStandBound()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(18.0f, false); // in the row's shot, out of the stand's sight
+    f.units.front().losStandKnown = true;
+    f.units.front().losStand = false;
+    f.units.front().stepOffKnown = true;
+    f.units.front().stepOffX = -12244.0f; // 6 yd east of the stand
+    f.units.front().stepOffY = -1497.5f;
+    f.units.front().stepOffZ = kPatrolPullFloorZ;
+    CHECK(Tick(r, f) == "move -12244.0 -1497.5 130.9" && r.standStepOffGuid == 9);
+    // Twelve yards off the stand, the route bends and the tank gains sight of its pick there: no shot from out there, on to the point.
+    Facts bend = f;
+    bend.leadX = -12238.0f;
+    bend.units.front().losLead = true;
+    CHECK(Tick(r, bend).empty() && r.state == State::Running);
+    CHECK(r.standPullShotGuid == 0 && r.standStepOffGuid == 9);
+    // Back within the bound and in sight: the pull goes out from the point, its walk over.
+    Facts atPoint = f;
+    atPoint.leadX = -12244.0f;
+    atPoint.units.front().losLead = true;
+    CHECK(TickUntilOrderOrPause(r, atPoint) == "pullback 9" && r.standStepOffGuid == 0);
+    // A second unit of the row becomes the pick while the walk is owed for the first: the walk was not for it, and a shot from out
+    // there is the one the bound forbids. The row walks back to the stand, the second unit's pull decided from there.
+    Run changed = Start(&plan, 1);
+    CHECK(Tick(changed, f) == "move -12244.0 -1497.5 130.9" && changed.standStepOffGuid == 9);
+    Facts bent = f;
+    bent.leadX = -12238.0f;
+    UnitFact second = PatrolUnit(21, 14751, 8.0f, 100);
+    second.x = -12240.0f;
+    second.y = -1497.5f;
+    bent.units.push_back(second);
+    bent.standPatrols.push_back(second);
+    CHECK(Tick(changed, bent) == "move -12250.0 -1497.5 132.8" && changed.state == State::Running);
+    CHECK(changed.standPullShotGuid == 0);
 }
 
 // #1016 part 3: after the stand pull's pullback the pack is engaged (a unit of it has a party member as its victim) with the tank 25 yd
@@ -71607,8 +71706,11 @@ int main()
     TestStandLeashMembersFreeWhileTheLeadRoams();
     TestStandPullWithNoLineOfSightPausesInsteadOfWalkingOff();
     TestStandPullStepOffBeyondEightYardsPausesWhateverTheKey();
+    TestStandPullStepOffTwoYardsWalksBeforeItPauses();
     TestStandPullNoLosIsReadAgainAfterADeferredPull();
     TestPatrolStandPullWaitsForAPatrolNearTheStepOffPoint();
+    TestPatrolStandPullWalksToTheStepOffForAHiddenPatrol();
+    TestPatrolStandPullNeverShootsFromBeyondTheStandBound();
     TestStandPullTankWalksBackToTheStandOnceEngaged();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();
