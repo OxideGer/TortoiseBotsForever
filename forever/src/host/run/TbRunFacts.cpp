@@ -2052,6 +2052,29 @@ public:
             if (ReadSpawnFact(row, fact))
             {
                 fact.walksPath = addon && addon->PathId;
+                // #1043 f3: the walker's own spot, whether the lead bot sees it, its fight state and the glue's count of
+                // other living hostiles beside it (RescueHostileNear: alive, not evading, hostile to the lead), read only
+                // for an alive role "pack" walker within a pull's reach plus a margin.
+                if (fact.walksPath && fact.role == "pack" && fact.alive)
+                    if (Creature* creature = _c.map->GetCreatureBySpawnId(row.spawnId))
+                        if (_c.lead->GetDistance(creature) <= DungeonRun::kWaitWalkerPullYd + 10.0f)
+                        {
+                            fact.posRead = true;
+                            fact.x = creature->GetPositionX();
+                            fact.y = creature->GetPositionY();
+                            fact.z = creature->GetPositionZ();
+                            fact.inSight = IsWithinLOSInMapCompat(_c.lead, creature);
+                            fact.engaged = creature->IsInCombat();
+                            fact.fleeing = IsFleeingMob(creature);
+                            fact.evading = creature->IsInEvadeMode();
+                            std::list<Creature*> near;
+                            RescueHostileNear check{_c.lead, fact.x, fact.y, fact.z, DungeonRun::kWaitWalkerPackYd};
+                            Trinity::CreatureListSearcher<RescueHostileNear> searcher(_c.lead, near, check);
+                            Cell::VisitAllObjects(fact.x, fact.y, _c.map, searcher, DungeonRun::kWaitWalkerPackYd);
+                            for (Creature* other : near)
+                                if (other != creature)
+                                    ++fact.othersNear;
+                        }
                 out.push_back(fact);
             }
             else if (row.role == "pack" && addon && addon->PathId)
@@ -2970,6 +2993,16 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
             if (f.packNearestLeft.guid && f.packNearestLeft.formation)
                 f.packNearestLeft.cycleMs = lapOf(f.packNearestLeft.guid);
         }
+    }
+    // #1043 f3: a wait_clear's returning-walker pull opens from where the party waits with the same ranged `pullback`, so the
+    // wait reads the lead bot's shot too: DungeonRun::WaitWalkerToPull pulls the walker only within it and otherwise waits as
+    // before, so the tank never walks at it. 0 on every other step.
+    if (const ai::PlanStep* const wait = DungeonRun::Current(rec.run);
+        wait && wait->kind == ai::PlanStepKind::WaitClear && c.lead->IsAlive() && c.lead->IsInWorld())
+    {
+        PlayerbotAI* const leadAi = PlayerbotAIStorage::Instance().GetAI(c.lead);
+        ai::PullStrategy* const pull = leadAi ? ai::PullStrategy::Get(leadAi) : nullptr;
+        f.leadShotYd = fx::LeadShotYd(true, pull ? pull->GetRangedOpeningRange() : 0.0f);
     }
     fx::AnswerShotStandUnread(f, rec.run.shotStandFor);
     NotKnownField(c, "members.actedMs(exact)");
