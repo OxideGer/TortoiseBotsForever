@@ -37123,43 +37123,43 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
         CHECK(r.step == 1 && r.state == State::Running);
         CHECK(Has(r.note, "6212 0x0000000000000101 last 20% (not found by the map)"));
     }
-    // #1248 (Stratholme step 142): a runner whose last read stood at 0 % hp is dead, not fled: the Crimson Guardsman despawns on
-    // death to summon Timmy. Gone (or Unknown) after that read is accounted for: the row clears and names it, no hold and no
-    // flee pause. The same unit gone at 40 % still holds as before.
-    for (OwnUnitState lost : {OwnUnitState::Gone})
+    // #1248 (Stratholme step 142): a runner the run has positive proof dead (the fight's death watch recorded its guid in
+    // Run::fightShape.killed: the Crimson Guardsman despawns on death to summon Timmy) is accounted for when the record's lookup
+    // then finds it Gone or Unknown: the row clears, no hold and no flee pause. Without a recorded death it still holds, at 0 %
+    // (a truncated percent proves nothing) and at 40 % alike.
+    for (OwnUnitState lost : {OwnUnitState::Gone, OwnUnitState::Unknown})
     {
-        Run r = Start(&plan);
-        fought(r, 8, true);
-        CHECK(r.stepFightFled.count(0x101));
-        r.stepFightLast[0x101].health = 0; // its last read: 0 %
-        Facts after = Party(0);
-        after.packClearRepulls = 3;
-        after.stepFightRead = true;
         OwnUnitFact gone;
         gone.guid = 0x101;
         gone.state = lost;
+        Facts after = Party(0);
+        after.packClearRepulls = 3;
+        after.stepFightRead = true;
         after.stepFightUnits = {gone};
-        CHECK(!StepFightUnreadHolds(r, gone));
-        std::string const order = Tick(r, after);
-        CHECK(order.compare(0, 9, "pullback ") != 0);
-        CHECK(r.step == 1 && r.state == State::Running);
-        for (std::uint32_t ms = kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
-            Tick(r, after);
-        CHECK(r.state == State::Running && r.step == 1); // never a "pack left alive" pause
-        // Gone at 40 %: still held (the unit may be a runner out of the lookup).
-        Run h = Start(&plan);
-        fought(h, 8, true);
-        h.stepFightLast[0x101].health = 40;
-        CHECK(StepFightUnreadHolds(h, gone));
-        Tick(h, after);
-        CHECK(h.step == 0 && h.state == State::Running && h.stepOwnFought.count(0x101));
-        // Unknown (not resolved, no proof of a death) at a 0 % read (truncated: 0.4 % reads 0) still holds.
-        Run u = Start(&plan);
-        fought(u, 8, true);
-        u.stepFightLast[0x101].health = 0;
-        OwnUnitFact unknown = gone;
-        unknown.state = OwnUnitState::Unknown;
-        CHECK(StepFightUnreadHolds(u, unknown));
+        // A recorded death: accounted for.
+        {
+            Run r = Start(&plan);
+            fought(r, 8, true);
+            CHECK(r.stepFightFled.count(0x101));
+            r.fightShape.killed.insert(0x101);
+            CHECK(!StepFightUnreadHolds(r, gone));
+            std::string const order = Tick(r, after);
+            CHECK(order.compare(0, 9, "pullback ") != 0);
+            CHECK(r.step == 1 && r.state == State::Running);
+            for (std::uint32_t ms = kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
+                Tick(r, after);
+            CHECK(r.state == State::Running && r.step == 1); // never a "pack left alive" pause
+        }
+        // No death event: held at a 0 % read and at a 40 % read.
+        for (std::uint32_t pct : {0u, 40u})
+        {
+            Run h = Start(&plan);
+            fought(h, 8, true);
+            h.stepFightLast[0x101].health = pct;
+            CHECK(StepFightUnreadHolds(h, gone));
+            Tick(h, after);
+            CHECK(h.step == 0 && h.state == State::Running && h.stepOwnFought.count(0x101));
+        }
     }
     // A fled summon that leaves the map is never held.
     {

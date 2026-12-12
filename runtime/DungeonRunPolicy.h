@@ -24650,20 +24650,21 @@ inline bool StepFightUnitRan(Run const& r, std::uint64_t guid)
 // or could not read (Unknown) is alive for the hold when it ran: leaving the lookup is no death and no despawn the run can
 // prove (a runner for help that crosses into a grid the map unloads leaves the object store and comes back). It holds on its
 // last alive read, under the same give-up rules as a unit read alive. One that did not run (an add despawned whole) does
-// not hold, and neither does one whose last read was 0 % (dead: #1248).
+// not hold, and neither does one the run has a recorded death for (#1248).
 inline bool StepFightUnreadHolds(Run const& r, OwnUnitFact const& u)
 {
     if (!u.guid || (u.state != OwnUnitState::Gone && u.state != OwnUnitState::Unknown) || r.fledPaused.count(u.guid))
         return false;
+    // #1248 (Stratholme step 142): a unit the run has positive proof dead is accounted for, never held as fled: the Crimson
+    // Guardsman despawns on death to summon Timmy, so the lookup of the step's record says Gone while the fight's own death
+    // watch already read its corpse (Run::fightShape.killed holds the exact guid). Only that evidence counts: a last read at 0 % hp
+    // proves nothing (the percent is truncated: a runner at 0.4 % reads 0), and a unit gone at any health without a recorded
+    // death still holds as before.
+    if (r.fightShape.killed.count(u.guid))
+        return false;
     OwnUnitFact const* const last = StepFightLastRead(r, u.guid);
     if (!last || !last->hostile || !last->attackable || last->summon || FightRecordIgnoresEntry(last->entry) ||
         !StepFightUnitRan(r, u.guid))
-        return false;
-    // #1248 (Stratholme step 142): a unit whose last read stood at 0 % hp is dead, not fled: the Crimson Guardsman despawns on
-    // death to summon Timmy, and the read before it (after it fled at low health) said 0 %. Gone with nothing left of it is
-    // accounted for, never held. A unit gone at more than 0 % still holds as before. Only for Gone (the map did not find it):
-    // the percent is truncated (a unit at 0.4 % reads 0), and Unknown (the glue could not resolve it) proves no death.
-    if (last->health == 0 && u.state == OwnUnitState::Gone)
         return false;
     // Gone (the map did not find it) holds only a unit a read saw fleeing: a unit killed between two ticks whose corpse
     // left the map at once (a summon, a despawn on death) also last read low, and is no runner.
