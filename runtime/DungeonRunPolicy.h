@@ -24073,6 +24073,18 @@ inline bool StandPullStealthedDecision(const Run& r, const Facts& f, std::string
     // unit: the row's fight hold (StepFightHoldTick: re-pull, pause) owns it, never this pass.
     if (StepFightUnitsHold(r, f))
         return false;
+    // Only from the stand, with the creature scan the stand's read enables (UnseenStandPullRead): off it (after a summon or a
+    // resume) the empty target lists are no evidence that nothing is pullable, and the gate's walk back comes first. An authored
+    // ambush row still owes its walk-through (the plain pack row's rule) before anything passes it.
+    if (!f.leadAlive)
+        return false;
+    {
+        const PlanStep* const stand = StandPullStand(r, *Current(r));
+        if (!stand || ai::PlanDistance(f.leadX, f.leadY, f.leadZ, stand->x, stand->y, stand->z) > kHoldReturnYd)
+            return false;
+    }
+    if ((Current(r)->flags & ai::kPlanFlagAmbush) && !r.walkedThrough)
+        return false;
     const PlanStep* const s = Current(r);
     bool boss = s && PlanBossEntry(r, s->entry);
     if (s)

@@ -45038,6 +45038,31 @@ static void TestStandPullPassesAStealthedOwnFormation()
         Tick(r, g);
         CHECK(r.step == 1 && r.note.find("walked through a stealthed pack") == std::string::npos);
     }
+    // Off the stand (a summon or a resume left the lead away): no evidence, no pass; the gate walks back first. An ambush row
+    // owes its walk-through first: no pass until it is done.
+    {
+        Run r = Start(&plan, 1);
+        Facts g = f;
+        g.seen = false;
+        g.leadX += 60.0f; // far past kHoldReturnYd from the stand
+        ScopeStandPullFacts(r, g);
+        CHECK(!StandPullStealthedDecision(r, g));
+        Tick(r, g);
+        CHECK(r.step == 1 && r.note.find("walked through a stealthed pack") == std::string::npos);
+        g.leadX = f.leadX;
+        CHECK(StandPullStealthedDecision(r, g)); // back on the stand: passes
+    }
+    {
+        DungeonPlan ambush = PatrolPullPlan();
+        ambush.steps[1].flags |= ai::kPlanFlagAmbush;
+        Run r = Start(&ambush, 1);
+        Facts g = f;
+        g.seen = false;
+        ScopeStandPullFacts(r, g);
+        CHECK(!StandPullStealthedDecision(r, g));
+        r.walkedThrough = true;
+        CHECK(StandPullStealthedDecision(r, g));
+    }
     // A known survivor of this row's fight (alive, out of every scan, leashed home) is no idle stealthed unit: the pass never
     // takes the row while the fight record holds it (StepFightHoldTick re-pulls or pauses), from either call site; once the
     // survivor is dead the pass goes ahead.
