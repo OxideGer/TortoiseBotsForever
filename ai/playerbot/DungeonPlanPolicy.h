@@ -430,7 +430,7 @@ namespace ai
         SwimPlanMapList& list = SwimPlanMaps();
         std::uint32_t const n = list.count.load(std::memory_order_relaxed);
         if (n >= kSwimPlanMapSlots)
-            return;   // 64 maps with swim rows: the current table's own answer still serves them
+            return;   // 64 maps with swim rows: far above the dungeon maps one world has
         list.ids[n].store(map, std::memory_order_relaxed);
         list.count.store(n + 1, std::memory_order_release);
     }
@@ -1255,6 +1255,14 @@ namespace ai
     inline bool SwimModeOn(bool knob, std::uint32_t map, const DungeonPlanTable& table)
     {
         return knob || SwimPlanMapNoted(map) || table.MapHasSwimRows(map);
+    }
+
+    // The same answer for a caller on a map thread (ai::DungeonRunSwimOn): no table is read, so a plan reload that replaces and frees
+    // the table cannot race it. Every accepted table's swim maps are in the lock-free mark list (PublishSwimMaps, after the startup
+    // load and each committed reload), which is the table's own answer plus the maps an earlier table had.
+    inline bool SwimModeOn(bool knob, std::uint32_t map)
+    {
+        return knob || SwimPlanMapNoted(map);
     }
 
     // Distance in 3D.

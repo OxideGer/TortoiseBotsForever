@@ -25,9 +25,15 @@ DungeonPlanTable& ai::GetDungeonPlans()
     return DungeonPlanHolder().Current();
 }
 
+std::shared_ptr<DungeonPlanTable const> ai::DungeonPlanSnapshot()
+{
+    return DungeonPlanHolder().Snapshot();
+}
+
 bool ai::DungeonRunSwimOn(std::uint32_t mapId)
 {
-    return SwimModeOn(sPlayerbotAIConfig.dungeonRunSwim, mapId, GetDungeonPlans());
+    // No plan table is read: map threads call this while a reload may replace and free the table (DungeonPlanReloadPolicy.h).
+    return SwimModeOn(sPlayerbotAIConfig.dungeonRunSwim, mapId);
 }
 
 namespace

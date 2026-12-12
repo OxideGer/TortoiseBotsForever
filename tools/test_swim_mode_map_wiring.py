@@ -59,8 +59,14 @@ class SwimModeMapWiring(unittest.TestCase):
         self.assertIn("swimMaps_.insert(entry.second.map);", body)
         self.assertIn("return Sealed() && swimMaps_.count(map) != 0;", body)
         mgr = read("ai/playerbot/DungeonPlanMgr.cpp")
-        self.assertIn("SwimModeOn(sPlayerbotAIConfig.dungeonRunSwim, mapId, GetDungeonPlans())", mgr)
         self.assertIn("return knob || SwimPlanMapNoted(map) || table.MapHasSwimRows(map);", body)
+        # The map-thread lookup reads no plan table (Codex 12-12: a reload frees the table it would read).
+        self.assertIn("return knob || SwimPlanMapNoted(map);", body)
+        fn = re.search(r"bool ai::DungeonRunSwimOn\(std::uint32_t mapId\)\s*\{(.*?)\n\}", mgr, re.S)
+        self.assertIsNotNone(fn)
+        self.assertIn("SwimModeOn(sPlayerbotAIConfig.dungeonRunSwim, mapId);", fn.group(1))
+        self.assertNotIn("GetDungeonPlans", fn.group(1))
+        self.assertNotIn("Snapshot", fn.group(1))
         # Published for the startup table and a committed reload only, never at a candidate's seal.
         self.assertNotIn("NoteSwimPlanMap(entry.second.map);", body)
         self.assertIn("NoteSwimPlanMap(map);", body)
