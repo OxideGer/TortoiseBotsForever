@@ -13285,6 +13285,8 @@ inline bool StallFallback(Run& r, const Facts& f, float x, float y, float z, boo
 
 inline std::size_t SafePointAtOrBefore(const Run& r, std::uint32_t team, std::size_t last, const Facts* live = nullptr,
     std::vector<std::size_t>* tried = nullptr, const PlanStep* ownPack = nullptr, bool wipeLiveOnly = false);
+inline std::size_t OffFloorCandidateBefore(const Run& r, std::uint32_t team, std::size_t from, std::size_t lastMove,
+    const Facts* live); // defined below (after SafePointAtOrBefore)
 inline bool ApproachWalkStuck(Run& r, const Facts& f, float dist, float x, float y, float z);
 
 // A party in combat only by left-over flags: every member (or the lead bot) flagged in combat has a complete
@@ -13793,13 +13795,16 @@ inline bool OffFloorRescue(Run& r, const Facts& f)
     if (r.state != State::Running || !r.plan || !f.leadAlive || !f.leadOffFloor || f.leadInCombat ||
         !RescueAllowed(r, f) || !OffFloorTeleportAuthorized(OffFloorFactsOf(r, f)))
         return false;
-    std::size_t const last = LastReachedBefore(r, r.step);
-    if (last == static_cast<std::size_t>(-1) || last >= r.plan->steps.size())
+    std::size_t last = LastReachedBefore(r, r.step);
+    if (last != static_cast<std::size_t>(-1) && last >= r.plan->steps.size())
+        last = static_cast<std::size_t>(-1);
+    // The landing is the newest usable candidate: a cleared fight or a reached move point, newest first, the first one whose
+    // landing is a floor and dry (RescueSpotOf) and that no live pack is near. A candidate that fails either check is
+    // passed over for the next older one, a cleared fight before the first move point included.
+    std::size_t const newest = std::min(r.step, r.plan->steps.size());
+    if (newest == 0)
         return false;
-    std::size_t target = SafePointAtOrBefore(r, f.team, last, &f);
-    std::size_t const cleared = LastClearedFight(r, f.team, last);
-    if (cleared != static_cast<std::size_t>(-1) && SafePointAtOrBefore(r, f.team, cleared, &f) == cleared)
-        target = cleared;
+    std::size_t const target = OffFloorCandidateBefore(r, f.team, newest - 1, last, &f);
     if (target == static_cast<std::size_t>(-1))
         return false;
     const PlanStep& p = r.plan->steps[target];
@@ -20757,6 +20762,35 @@ inline std::size_t SafePointAtOrBefore(const Run& r, std::uint32_t team, std::si
     return ClearPointBefore(r, team, last, 0.0f, live, tried, ownPack, wipeLiveOnly);
 }
 
+// The off-floor rescue's landing candidate at or before `from`, newest first: a cleared fight (a pull or boss row of the
+// party's team the party cleared) or a reached move point (at or before `lastMove`, npos for none), whose landing is a floor
+// and dry (RescueSpotOf) and that no live pack is near. A candidate that fails is passed over for the next older one; the
+// search never goes back over a hole (a direct step) or before the run's start step. npos when none is usable.
+inline std::size_t OffFloorCandidateBefore(const Run& r, std::uint32_t team, std::size_t from, std::size_t lastMove,
+    const Facts* live)
+{
+    if (!r.plan || r.plan->steps.empty())
+        return static_cast<std::size_t>(-1);
+    if (from >= r.plan->steps.size())
+        from = r.plan->steps.size() - 1;
+    for (std::size_t j = from + 1; j-- > r.startStep;)
+    {
+        const PlanStep& p = r.plan->steps[j];
+        if (p.kind == PlanStepKind::MoveDirect)
+            break;
+        bool const cleared = (p.kind == PlanStepKind::Pull || p.kind == PlanStepKind::Boss) && j < r.step &&
+            ai::StepForTeam(p, team) && !r.notCleared.count(j);
+        bool const move = p.kind == PlanStepKind::Move && lastMove != static_cast<std::size_t>(-1) && j <= lastMove;
+        if (!cleared && !move)
+            continue;
+        if (live && !RescueSpotOf(live, p.x, p.y, p.z).Ok())
+            continue;
+        if (!PointNearLivePack(r, team, p.x, p.y, p.z, live, nullptr, nullptr, false))
+            return j;
+    }
+    return static_cast<std::size_t>(-1);
+}
+
 // The straight walk back's target: the safe point (SafePointAtOrBefore), or `last` itself when there is none (the walk
 // goes there as before; only the rescue's teleport refuses an unsafe point).
 inline std::size_t StraightWalkBackTarget(const Run& r, std::uint32_t team, std::size_t last,
@@ -22956,7 +22990,11 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         if (r.rescueBackReads < kRescueBackReads)
         {
             std::size_t const from = r.rescueBackFrom == static_cast<std::size_t>(-1) ? r.strandIdx + 1 : r.rescueBackFrom;
-            std::size_t const back = ClearPointBeforeExclusive(r, f.team, from, &f);
+            // The off-floor rescue's earlier candidates are the cleared fights too, newest first (not only move points).
+            std::size_t const back = r.strandOffFloor
+                ? (from == 0 ? static_cast<std::size_t>(-1)
+                             : OffFloorCandidateBefore(r, f.team, from - 1, LastReachedBefore(r, r.step), &f))
+                : ClearPointBeforeExclusive(r, f.team, from, &f);
             if (back != static_cast<std::size_t>(-1))
             {
                 ++r.rescueBackReads;

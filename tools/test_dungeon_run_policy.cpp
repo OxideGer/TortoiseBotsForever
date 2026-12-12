@@ -40814,7 +40814,7 @@ static void TestOffFloorRescueLandsOnTheLastClearedPull()
         CHECK(r.strandIdx == 2);
     }
     {
-        // A live pack within reach of the last cleared pull's point: today's point, the move row of step 1.
+        // A live pack within reach of the last cleared pull's point: the cleared pull before it (step 3), never given up on.
         Run r = Start(&plan, 4);
         Facts f = offFloor();
         f.rescueRead = true;
@@ -40830,7 +40830,7 @@ static void TestOffFloorRescueLandsOnTheLastClearedPull()
         rescue(r, f);
         CHECK(r.state == State::Running);
         CHECK(r.strandDue);
-        CHECK(r.strandIdx == 0);
+        CHECK(r.strandIdx == 2); // the newest candidate failed: the next older cleared pull is the point
     }
 }
 
@@ -40866,7 +40866,7 @@ static void TestOffFloorRescueSkipsAnUncheckedLanding()
     };
     {
         // The last cleared pull's row is dry at its own z, but its floor lies 1.5 yd down and the landing there is water:
-        // the move row of step 1 is the rescue's point, never the wet lower floor.
+        // the cleared pull of step 3 is the rescue's point, never the wet lower floor.
         Run r = Start(&plan, 4);
         Facts f = offFloor();
         f.pointFloorZ = [](float x, float, float z) { return x > 100.0f ? z - 1.5f : z; };
@@ -40874,7 +40874,7 @@ static void TestOffFloorRescueSkipsAnUncheckedLanding()
         rescue(r, f);
         CHECK(r.state == State::Running);
         CHECK(r.strandDue);
-        CHECK(r.strandIdx == 0);
+        CHECK(r.strandIdx == 2); // the newest candidate failed: the next older cleared pull is the point
     }
     {
         // A floor outside the row's band (a stacked landing) is no landing either.
@@ -40884,7 +40884,7 @@ static void TestOffFloorRescueSkipsAnUncheckedLanding()
         rescue(r, f);
         CHECK(r.state == State::Running);
         CHECK(r.strandDue);
-        CHECK(r.strandIdx == 0);
+        CHECK(r.strandIdx == 2); // the newest candidate failed: the next older cleared pull is the point
     }
     {
         // Control: on its own floor the last cleared pull is the point, as before.
@@ -40895,6 +40895,64 @@ static void TestOffFloorRescueSkipsAnUncheckedLanding()
         CHECK(r.state == State::Running);
         CHECK(r.strandDue);
         CHECK(r.strandIdx == 3);
+    }
+}
+
+// The off-floor rescue walks its candidates newest first and takes the first usable one: a rejected newest fight (a pack at it,
+// no dry floor) never ends the search, every cleared fight is a candidate before the move row, and a cleared fight before
+// the first move point is one too.
+static void TestOffFloorRescueTakesTheFirstUsableCandidateNewestFirst()
+{
+    auto offFloor = []()
+    {
+        Facts f = Party(0);
+        f.raid.on = true;
+        f.leadAlive = true;
+        f.leadZ = 90.0f;
+        f.leadFloorZ = 77.68f;
+        f.leadOffFloor = true;
+        f.members = {Mem("Tanky", 0.0f), Mem("Rhan", 150.0f)};
+        f.maxMemberYd = 150.0f;
+        f.units = {Unit(7, 1, 20)};
+        return f;
+    };
+    auto pick = [](Run& r, Facts& f)
+    {
+        r.leadOffFloorMs = kLeadOffFloorPauseMs;
+        OffFloorProven(r, f);
+        return OffFloorRescue(r, f);
+    };
+    {
+        DungeonPlan plan;
+        plan.steps = {Step(PlanStepKind::Move, 0.0f), PullStep(40.0f, {1}), PullStep(80.0f, {2}), PullStep(120.0f, {3}),
+            Step(PlanStepKind::Move, 160.0f)};
+        // The two newest cleared pulls fail their floor: the oldest cleared pull (step 2) is the point.
+        Run r = Start(&plan, 4);
+        Facts f = offFloor();
+        f.pointFloorZ = [](float x, float, float z) { return x > 60.0f ? z - 5.0f : z; };
+        CHECK(pick(r, f) && r.strandIdx == 1);
+        // Every cleared pull fails: the reached move row is the last resort.
+        Run r2 = Start(&plan, 4);
+        Facts g = offFloor();
+        g.pointFloorZ = [](float x, float, float z) { return x > 20.0f ? z - 5.0f : z; };
+        CHECK(pick(r2, g) && r2.strandIdx == 0);
+        // Nothing usable at all: no rescue is armed.
+        Run r3 = Start(&plan, 4);
+        Facts h = offFloor();
+        h.pointFloorZ = [](float, float, float z) { return z - 5.0f; };
+        CHECK(!pick(r3, h) && !r3.rescueArmed);
+    }
+    {
+        // No move row has been reached yet: the cleared fights are still candidates, newest first.
+        DungeonPlan plan;
+        plan.steps = {PullStep(40.0f, {1}), PullStep(80.0f, {2}), Step(PlanStepKind::Move, 160.0f)};
+        Run r = Start(&plan, 2);
+        Facts f = offFloor();
+        CHECK(pick(r, f) && r.strandIdx == 1);
+        Run r2 = Start(&plan, 2);
+        Facts g = offFloor();
+        g.pointFloorZ = [](float x, float, float z) { return x > 60.0f ? z - 5.0f : z; };
+        CHECK(pick(r2, g) && r2.strandIdx == 0);
     }
 }
 
@@ -69143,6 +69201,7 @@ int main()
     TestRescueLifecycleEveryExitDisarms();
     TestOffFloorRescueLandsDisarms();
     TestOffFloorRescueScansOnTheOneClock();
+    TestOffFloorRescueTakesTheFirstUsableCandidateNewestFirst();
     TestIncompleteRescueReadSpendsTheScanBudget();
     TestRescueScanOpenTable();
     TestPartyJoinAskRefusedByTheClockReadsUnread();
