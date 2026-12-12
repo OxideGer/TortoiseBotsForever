@@ -85,7 +85,9 @@ namespace ai
     void StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot);
     // The host's walk-backs (TbOrders.cpp): refused when the route to the point passes an idle pack; the move they start is recorded.
     bool StandLeashWalkBackVetoed(PlayerbotAI* ai, Player* bot, float x, float y, float z);
-    void StandLeashWalkBackRemember(Player* bot);
+    // Records the launched point move AND reads the spline the core launched against the live idle packs at once (stopped on the spot when
+    // it fails; false then). The recheck clock starts after the read.
+    bool StandLeashWalkBackRemember(PlayerbotAI* ai, Player* bot);
     // Maraudon orange step 286: a leashed member keeps the row's keep-out + kStandLeashRingClearYd from every ringed unit
     // (StandPullLeashPolicy.h). StandLeashEndRinged: the point lies in an ordinary keep-out ring OR in that wider clear radius (every
     // leash walk and hold point asks it). StandLeashRingStepOut: a leashed member inside the clear radius gets the point to step out

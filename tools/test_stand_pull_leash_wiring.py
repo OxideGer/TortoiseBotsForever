@@ -691,7 +691,11 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("< kStandLeashRouteRecheckMs", sup[keep:keep + 500])
         self.assertIn("break;", sup[keep:keep + 700])                      # due: falls through to the route judge
         self.assertLess(keep, sup.index("route.emplace_back(bot);"))
-        self.assertIn("record.checkedMs = WorldTimer::getMSTime();", body(REACH, "void ai::StandLeashRouteRemember("))
+        # Codex r18: remembering a launch is not inspecting it: the record is due at once, and the clock starts only after a read passed
+        self.assertIn("record.checkedMs = WorldTimer::getMSTime() - kStandLeashRouteRecheckMs;", body(REACH, "void ai::StandLeashRouteRemember("))
+        self.assertLess(sup.index("StandLeashRouteVetoed(ai, bot, StandLeashSource::PointMove, route)"),
+                        sup.index("it->second.checkedMs = WorldTimer::getMSTime();"))
+        self.assertNotIn("it->second.checkedMs = WorldTimer::getMSTime();\n            break;", sup)
 
     def test_idle_pack_excludes_crowd_controlled_and_engaged_units(self):
         # Opus F1
@@ -754,7 +758,11 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
             fn = body(ORDERS, start, "\n}\n")
             veto = fn.index("ai::StandLeashWalkBackVetoed(ai, bot, wx, wy, wz)")
             self.assertLess(veto, fn.index("MovePointCompat("))
-            self.assertLess(fn.index("MovePointCompat("), fn.index("ai::StandLeashWalkBackRemember(bot);"))
+            remember = fn.index("ai::StandLeashWalkBackRemember(ai, bot)")
+            self.assertLess(fn.index("MovePointCompat(", veto), remember)
+            # Codex r18: the launched route is read first (a failing one holds the member in place), and only then is the walk recorded
+            self.assertLess(remember, fn.index("RecordGuardedPartyWalk(bot, wx, wy, wz);", remember))
+            self.assertIn("if (!ai::StandLeashWalkBackRemember(ai, bot))", fn)
         glue = body(REACH, "bool ai::StandLeashWalkBackVetoed(PlayerbotAI* ai, Player* bot, float x, float y, float z)", "\n}\n")
         self.assertIn("from.GetPathTo(to, bot)", glue)
         self.assertIn("StandLeashRouteVetoed(ai, bot, StandLeashSource::LeashWalk, route)", glue)
@@ -815,6 +823,17 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         sup = body(orders, "bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
         self.assertLess(sup.index("ai::StandLeashRingStepOut(ai, bot, wx, wy, wz)"), sup.index("ai::StandPullLeashSupervise(ai, bot, wx, wy, wz)"))
         self.assertIn("return !ai::StandLeashEndRinged(ai, wx, wy, wz) &&", body(orders, "bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)"))
+
+    def test_launched_walk_back_route_is_read_before_it_is_trusted_and_the_ordered_target_is_no_ring(self):
+        # Codex r18 high 1 and 2.
+        rem = body(REACH, "bool ai::StandLeashWalkBackRemember(PlayerbotAI* ai, Player* bot)")
+        self.assertIn("StandLeashLaunchedSplineHeld(ai, bot, StandLeashSource::LeashWalk)", rem)
+        self.assertLess(rem.index("StandLeashRouteRemember(bot, StandLeashSource::LeashWalk);"), rem.index("StandLeashLaunchedSplineHeld("))
+        self.assertIn("mm.MoveIdle();", rem)                                      # a failing route holds the member in place
+        self.assertIn("return false;", rem[rem.index("MoveIdle"):])
+        units = body(REACH, "static void StandLeashRingUnitsOf(PlayerbotAI* ai, std::vector<ai::StandLeashRingUnit>& out)")
+        self.assertIn('GetValue<ObjectGuid>("explicit attack target")', units)
+        self.assertIn("unit->GetGUID() == explicitTarget", units)
 
 
 if __name__ == "__main__":

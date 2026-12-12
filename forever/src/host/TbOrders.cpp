@@ -94,7 +94,7 @@
 namespace ai { bool StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz); }
 // dmn-r10: the one stand-leash policy's per-tick supervision (ReachTargetActions.cpp, GenericActions.cpp).
 namespace ai { bool StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z); bool StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz); void StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot); void StandLeashPetSupervise(PlayerbotAI* ai, Player* bot);
-              bool StandLeashWalkBackVetoed(PlayerbotAI* ai, Player* bot, float x, float y, float z); void StandLeashWalkBackRemember(Player* bot); }
+              bool StandLeashWalkBackVetoed(PlayerbotAI* ai, Player* bot, float x, float y, float z); bool StandLeashWalkBackRemember(PlayerbotAI* ai, Player* bot); }
 // #1088 r4: ReachTargetActions.cpp (the party walks' live-mine-ring check, asked by PartyWalkAllowed below).
 namespace ai { bool StandPullWalkEntersMineRing(Player* bot, float x, float y, float z); }
 
@@ -702,8 +702,9 @@ bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
         if (!PartyWalkAllowed(ai, wx, wy, wz) || ai::StandLeashWalkBackVetoed(ai, bot, wx, wy, wz))
             return false;
         MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
+        if (!ai::StandLeashWalkBackRemember(ai, bot)) // Codex r18: the core's launched route is read first; a failing one is stopped (hold in place)
+            return false;
         RecordGuardedPartyWalk(bot, wx, wy, wz);
-        ai::StandLeashWalkBackRemember(bot);
         sLog.outString("TortoiseBots: the stand-pull leash steps %s out of a keep-out ring (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
         return true;
     }
@@ -730,8 +731,9 @@ bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
     if (ai::StandLeashWalkBackVetoed(ai, bot, wx, wy, wz))
         return false;
     MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
+    if (!ai::StandLeashWalkBackRemember(ai, bot))
+        return false;
     RecordGuardedPartyWalk(bot, wx, wy, wz);
-    ai::StandLeashWalkBackRemember(bot);
     sLog.outString("TortoiseBots: the stand-pull leash walks %s back inside the stand's edge (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
     return true;
 }
@@ -749,8 +751,9 @@ void SuperviseFightTether(Player* bot, PlayerbotAI* ai, bool leashWalked)
     if (ai::StandLeashWalkBackVetoed(ai, bot, wx, wy, wz)) // Codex r15: the same idle-pack route guard
         return;
     MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
+    if (!ai::StandLeashWalkBackRemember(ai, bot))
+        return;
     RecordGuardedPartyWalk(bot, wx, wy, wz);
-    ai::StandLeashWalkBackRemember(bot);
     sLog.outString("TortoiseBots: the fight tether walks %s back inside the bound (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
 }
 

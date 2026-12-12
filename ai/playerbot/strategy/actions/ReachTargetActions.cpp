@@ -495,11 +495,14 @@ static void StandLeashRingUnitsOf(PlayerbotAI* ai, std::vector<ai::StandLeashRin
 {
     if (!sPlayerbotAIConfig.avoidCreatureAuras || !ai || !ai->GetAiObjectContext())
         return;
+    // Codex r18: the creature the player ordered this bot to attack is no ring of its (the existing explicit-target exemption of every
+    // keep-out check): a member that attacks its own ordered target is neither refused its walk nor stepped out of melee range.
+    ObjectGuid const explicitTarget = ai->GetAiObjectContext()->GetValue<ObjectGuid>("explicit attack target")->Get();
     for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible triggers")->Get())
     {
         Unit* const unit = ai->GetUnit(guid);
         ai::CreatureAuraKeepout const* const row = PossibleTriggersValue::KeepoutFor(unit);
-        if (!row)
+        if (!row || unit->GetGUID() == explicitTarget)
             continue;
         ai::StandLeashRingUnit ru;
         ru.x = unit->GetPositionX();
@@ -595,9 +598,45 @@ bool ai::StandLeashWalkBackVetoed(PlayerbotAI* ai, Player* bot, float x, float y
 
 // ... and the point move it starts is recorded like a guarded launch: the supervision judges the spline the core's point generator launches
 // (and the one it launches again after a root or a cast), against the live idle packs.
-void ai::StandLeashWalkBackRemember(Player* bot)
+// Codex r18 (high): the route the core's point generator launched is read BEFORE it is trusted. A walk back is previewed on a separate
+// path query, and the generator may plan another route; the launched spline's remaining vertices are read against the live idle packs
+// here, at once, and a spline that fails it is stopped on the spot (the member holds in place). The recheck clock starts only after it passed.
+static bool StandLeashLaunchedSplineHeld(PlayerbotAI* ai, Player* bot, StandLeashSource source)
 {
+    std::vector<WorldPosition> route;
+    route.emplace_back(bot);
+    auto const& spline = bot->movespline->_Spline();
+    for (int32 i = std::max(0, bot->movespline->_currentSplineIdx()) + 1; i <= spline.last() && i < spline.getPointCount(); ++i)
+    {
+        G3D::Vector3 const& p = spline.getPoint(i);
+        route.emplace_back(bot->GetMapId(), p.x, p.y, p.z);
+    }
+    return route.size() >= 2 && StandLeashRouteVetoed(ai, bot, source, route);
+}
+
+bool ai::StandLeashWalkBackRemember(PlayerbotAI* ai, Player* bot)
+{
+    if (!ai || !bot)
+        return false;
     StandLeashRouteRemember(bot, StandLeashSource::LeashWalk);
+    if (bot->movespline->Finalized() || !StandLeashLaunchedSplineHeld(ai, bot, StandLeashSource::LeashWalk))
+    {
+        // Not yet inspected unless it passed: the record's clock starts now only for a spline that did.
+        auto& routes = StandLeashRoutes();
+        auto const it = routes.find(TortoiseBots::guid::Key(bot->GetGUID()));
+        if (it != routes.end() && !bot->movespline->Finalized())
+            it->second.checkedMs = WorldTimer::getMSTime();
+        return true;
+    }
+    MotionMaster& mm = *bot->GetMotionMaster();
+    mm.Clear();
+    mm.Clear(MOTION_SLOT_DEFAULT);
+    mm.MoveIdle();
+    bot->StopMoving();
+    StandLeashRoutes().erase(TortoiseBots::guid::Key(bot->GetGUID()));
+    sLog.outString("TortoiseBots: the route the core launched for %s's walk back crosses an idle pack during the stand pull: the walk is stopped",
+        bot->GetName().c_str());
+    return false;
 }
 
 bool ai::StandLeashRouteGuardOn(PlayerbotAI* ai, Player* bot, StandLeashSource source)
@@ -717,7 +756,10 @@ void ai::StandLeashRouteRemember(Player* bot, StandLeashSource source)
     StandLeashRouteRecord& record = routes[TortoiseBots::guid::Key(bot->GetGUID())];
     record.splineId = bot->movespline->GetId();
     record.source = source;
-    record.checkedMs = WorldTimer::getMSTime();
+    // Codex r18: remembering a launch is not inspecting it. The exact-route callers (MovementActions: dispatched unchanged after their own
+    // check) are covered by that check; the host walk-backs inspect the launched spline in StandLeashWalkBackRemember before the clock
+    // starts. A record nobody inspected is due at once.
+    record.checkedMs = WorldTimer::getMSTime() - kStandLeashRouteRecheckMs;
 }
 
 // Called every engine tick for every member (TbOrders.cpp). A different spline under a guarded one (the point generator's re-path after a
@@ -786,8 +828,7 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
             // walks into a later segment after the launch is no route the launch approved.
             if (bot->movespline->Finalized() || WorldTimer::getMSTime() - it->second.checkedMs < kStandLeashRouteRecheckMs)
                 return; // a paused move (rooted, casting: the generator resumes with a new spline) has no route to read until it does
-            it->second.checkedMs = WorldTimer::getMSTime();
-            break;
+            break; // the clock is restarted below, only once the route has passed
         case StandLeashRouteCheck::Judge:
             break;
     }
@@ -803,6 +844,7 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
     if (route.size() < 2 || !StandLeashRouteVetoed(ai, bot, StandLeashSource::PointMove, route))
     {
         it->second.splineId = current; // it passes the same guard: it is the guarded route now
+        it->second.checkedMs = WorldTimer::getMSTime();
         return;
     }
     MotionMaster& mm = *bot->GetMotionMaster();
