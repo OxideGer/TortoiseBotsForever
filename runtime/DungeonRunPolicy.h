@@ -33310,7 +33310,7 @@ inline bool UnitLetGoOrReleased(const Run& r, const Facts& f, const UnitFact& u)
 // is in combat (a fight of his own: the run never walks out on him, as NestOnlyCombat).
 inline bool WaterReleaseAllowed(const Run& r, const Facts& f)
 {
-    if (!UnattackableLetGoStep(r) || EscortEventStep(r))
+    if (!UnattackableLetGoStep(r) || EscortEventOn(r))
         return false;
     for (const PlayerFact& p : f.players)
         if (p.alive && p.inCombat)
