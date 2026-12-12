@@ -3500,10 +3500,11 @@ struct Run
     // a read after the resume must not move the deadline the pause ran out.
     std::uint32_t standPullCapMs = 0;
     // The step's stand-pull wait gave its answer (MarkStandPullSpent: the row's pause, or the plain pull the key allows),
-    // whichever path read the row last (the name is the NoWalk pause it first served). A resume keeps it, as it keeps the
-    // clocks, so the same wait never pauses twice; DecideStandPull reads it as `resumed` and ends a wait that has a
-    // unit to pull there, no read reopening it (an unlocated own formation keeps its bounded hold at the stand instead).
-    // Not set when the counter simply reached the ceiling: the gate then pauses once for such a row before the plain pull.
+    // whichever path read the row last (the name is the NoWalk pause it first served). For no-walk rows with a stand, a
+    // resume (StandPullResumeLap) clears it and gives one more lap at the stand; other rows keep it with the clocks and
+    // pull on resume (DecideStandPull reads it as `resumed` and ends a wait that has a unit to pull there, no read
+    // reopening it; an unlocated own formation keeps its bounded hold at the stand instead). Not set when the counter simply
+    // reached the ceiling: the gate then pauses once for such a row before the plain pull.
     bool standPullNoWalkAsked = false;
     std::uint64_t standPullShotGuid = 0;
     // AiPlayerbot.DungeonRunStandPullPreCc, the approach row (NextStandPull): the row the hold point was asked for
@@ -24315,9 +24316,11 @@ inline std::uint32_t StandPullRowTimeoutMs(const PlanStep* s)
 //     when the wait ends in a pause, else PlainPull.
 //   * A target not located at all (the formation alive, no unit of it read) waits to the ceiling and then Pauses: unknown
 //     is never a go. After its answer it waits one more bound (the extra wait) and only then PlainPull.
-//   * A resumed row (Run::standPullNoWalkAsked, kept across the resume with the clocks) never reopens its wait and never
-//     pauses twice: every located target is PlainPull (Pull when in shot), at once. The frozen deadline is the cap it
-//     paused at; a later read that finds a longer lap raises nothing.
+//   * For no-walk rows with a stand, a resume gives one more lap at the stand (StandPullResumeLap clears
+//     Run::standPullNoWalkAsked and the clocks, and may pause again). Other rows pull on resume:
+//     Run::standPullNoWalkAsked stays set across the resume with the clocks, never reopening the wait and never pausing
+//     twice (every located target is PlainPull, or Pull when in shot, at once; the frozen deadline is the cap it paused
+//     at, and a later read that finds a longer lap raises nothing).
 //   * No wait outlives the hard ceiling (kPatrolLapMaxWaitMs): at it every wait is expired.
 enum class StandPullSight
 {
