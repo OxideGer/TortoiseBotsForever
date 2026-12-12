@@ -786,6 +786,13 @@ constexpr float kStandPullClearMaxYd = static_cast<float>(ai::kPlanMaxStandPullC
 // ... and no other patrol this close (2D) to the pulled unit or to the line it runs along to the lead bot: a formation
 // 19-24 yd off that line came with the pulled pack 3-5 s later although it stood past the clearance.
 constexpr float kStandPullPathClearYd = 30.0f;
+// A stand-pull row whose stand cannot see the pulled unit (StandPullNoLosCheck): the tank may step off the stand for the sight only this
+// far. A few steps around a corner are the stand pull's design; farther, the shot and the fight happen wherever the tank walked to, in
+// whatever patrol lane runs there, so the run pauses for a plan fix whatever AiPlayerbot.DungeonRunStandPullLosPause says.
+constexpr float kStandPullStepOffYd = 8.0f;
+// ... and the glue looks for that point this far along the way from the stand to the unit (UnitFact::stepOff*): the first point there
+// that sees it lets the row tell how far the tank's own step would be, not only that the stand cannot see the unit.
+constexpr float kStandPullStepOffSearchYd = 30.0f;
 // A unit a party member has as its victim that stays at 1 hp (or at 1 % or less, unchanged) this long cannot die
 // now (HpHeldTick; Scarlet Cathedral r23 slot 5: Whitemane sat at 1 hp of 5284 under her script's invincibility,
 // and the fight ceiling paused four times on the same unkillable fight). 30 s: the step must clear within 30 s of
@@ -1416,6 +1423,11 @@ struct UnitFact
     // asked (#1016: the stand-pull line-of-sight check reads only such a unit).
     bool losStandKnown = false;
     bool losStand = false;
+    // ... and where the tank would step off the stand for that sight: the first point on the straight way from the stand to the unit, on dry
+    // ground, that sees it, asked kStandPullStepOffSearchYd out (stepOffKnown: one found). Only a unit the stand cannot see is asked; the
+    // row allows the step up to kStandPullStepOffYd and holds off a patrol that stands by that point, so it needs both.
+    bool stepOffKnown = false;
+    float stepOffX = 0.0f, stepOffY = 0.0f, stepOffZ = 0.0f;
     // The group can attack it: the same test `cmd attack` refuses invalid-target on ("The group cannot attack
     // that target.": the judge bot's Unit::IsValidAttackTarget, which covers UNIT_FLAG_NON_ATTACKABLE, the not
     // selectable flag and a friendly unit). Gnomeregan r21-19z40e step 180: the Alarm-a-bomb 2600 (7897) kept
@@ -2685,8 +2697,8 @@ struct Facts
     bool standDiscipline = false;
     // AiPlayerbot.DungeonRunStandPullLosPause (#1016, default OFF: a corner stand's pullback can be the design): a stand-pull row's pull whose
     // unit the stand cannot see (within the tank's shot, the glue's sight query from the stand's point asked and answered no) pauses the run
-    // instead of letting the tank walk off the stand to shoot it (StandPullNoLosCheck). Off: the pull goes out as before; the line is logged
-    // either way.
+    // instead of letting the tank walk off the stand to shoot it (StandPullNoLosCheck). Off: the tank may step up to kStandPullStepOffYd off
+    // the stand for the sight; farther, or no point on the way seeing it, the run pauses whatever the key says. The line is logged either way.
     bool standPullLosPause = false;
     // AiPlayerbot.DungeonRunStandPullLeash (#1016, default on): once a stand-pull row's pack is engaged the tank is walked back to the stand
     // and held there (StandTankHoldTick), so the pack comes to the party. Off: no walk back, no hold (the opening is logged either way).
@@ -15788,8 +15800,11 @@ inline void StandHoldWalkCommit(Run& r, std::string& order)
 
 // A stand-pull row's pull whose unit the stand cannot see (#1016): the pullback would make the tank walk off the stand to get its line
 // of sight, and the fight would follow it. The unit is within the tank's shot and the glue's sight query from the STAND's point (not from
-// where the tank stands, up to kHoldReturnYd off it) answered no. The run logs `stand <point> has no line of sight to <unit>` once per unit and step, and with
-// AiPlayerbot.DungeonRunStandPullLosPause pauses with that line; after a resume (or with the key off) the pull goes out as before. Not for
+// where the tank stands, up to kHoldReturnYd off it) answered no. The run logs `stand <point> has no line of sight to <unit>` once per unit and step,
+// then: a point within kStandPullStepOffYd of the stand sees it (UnitFact::stepOff*, read by the glue) and the tank opens from there (a corner
+// stand's few steps, the pull's design) unless AiPlayerbot.DungeonRunStandPullLosPause keeps the tank on the stand; farther off, or no point
+// on the way seeing it, the run pauses with that line whatever the key says, since the shot and the fight would happen wherever the tank
+// walked to, in whatever patrol lane runs there. After a resume the pull goes out as before (the resume is the owner's own call to). Not for
 // a hop or body pull, a pull with the tank off the stand (the walk back comes first) or a unit out of the
 // tank's shot (the range, not the sight, walks the tank). True: the run paused (the caller returns).
 inline bool StandPullNoLosCheck(Run& r, const Facts& f, const UnitFact& u, bool hop, bool body)
@@ -15808,16 +15823,26 @@ inline bool StandPullNoLosCheck(Run& r, const Facts& f, const UnitFact& u, bool 
     }
     if (!r.standNoLosSeen.insert(u.guid).second)
         return false; // told once already (and paused, after a resume the pull goes out as before)
+    float const stepOffYd = u.stepOffKnown ? ai::PlanDistance(u.stepOffX, u.stepOffY, u.stepOffZ, st->x, st->y, st->z) : -1.0f;
+    bool const withinStepOff = u.stepOffKnown && stepOffYd <= kStandPullStepOffYd;
     std::string const line = "stand " + StandHoldPoint(st->x, st->y, st->z) + " has no line of sight to " +
         std::to_string(u.entry) + " " + GuidArg(u.guid) + " (" + Num(u.distLead) + " yd)";
     Run::EventNote event;
     event.name = "stand-pull-no-los";
     event.why = line;
     r.runEvents.push_back(event);
-    if (!f.standPullLosPause)
+    if (!f.standPullLosPause && withinStepOff)
         return false;
     r.standPullShotGuid = 0; // the pull never went out
-    Pause(r, line + ": the tank would walk off the stand to shoot it. Pull it from the stand, then .bot run resume (the pull then goes "
+    std::string why;
+    if (!u.stepOffKnown)
+        why = "no point within " + Num(kStandPullStepOffSearchYd) + " yd of the stand toward it has a line of sight to it";
+    else if (!withinStepOff)
+        why = "the tank's first point with a line of sight is " + Num(stepOffYd) + " yd off the stand, more than " +
+            Num(kStandPullStepOffYd) + " yd";
+    else
+        why = "the tank would walk off the stand to shoot it";
+    Pause(r, line + ": " + why + ". Pull it from the stand, then .bot run resume (the pull then goes "
                     "out as before), or .bot run skip");
     return true;
 }
@@ -24193,8 +24218,10 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
             pick = &u;
     };
     // The other patrol that holds this pull: another formation's unit within the clearance (clearYd) of the lead bot
-    // on the lead bot's floor, or within kStandPullPathClearYd of the way `pull` runs to the lead bot. `path`: the
-    // second distance (-1: the pull's position not read, or the unit on another floor of the way). Null: nothing holds.
+    // on the lead bot's floor, within kStandPullPathClearYd of the way `pull` runs to the lead bot, or within the same
+    // clearance of the point the tank steps off the stand to (UnitFact::stepOff*, when the stand cannot see the pack and
+    // the tank opens a few steps off it). `path`: the second distance (-1: the pull's position not read, or the unit on
+    // another floor of the way). Null: nothing holds.
     auto otherPatrol = [&](const UnitFact& pull, float& path)
     {
         // How far (2D) a unit stands from the line `pull` runs along to the lead bot; -1 for a pull whose position was
@@ -24224,7 +24251,11 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
             bool const nearPath = py >= 0.0f && py <= kStandPullPathClearYd;
             // Near the lead bot only on the lead bot's floor: the stand and the pull row may sit at other heights.
             bool const nearLead = u.distLead <= clearYd && std::fabs(u.z - f.leadZ) <= kPackResidueZYd;
-            if (!nearLead && !nearPath)
+            // ... and the same of the point the tank opens from when the stand cannot see the pack (StandPullNoLosCheck): a
+            // patrol clear of the stand but standing by that point is in the fight the shot starts.
+            bool const nearStepOff = pull.stepOffKnown && std::hypot(u.x - pull.stepOffX, u.y - pull.stepOffY) <= clearYd &&
+                std::fabs(u.z - pull.stepOffZ) <= kPackResidueZYd;
+            if (!nearLead && !nearPath && !nearStepOff)
                 continue;
             if (!other || u.distLead < other->distLead)
             {
@@ -24233,6 +24264,21 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
             }
         }
         return other;
+    };
+    // Where another patrol stands off the pull (`what` of the wait notes): its distance from the lead bot, from the pull's
+    // way when that was read, and from the step-off point when the tank opens from one.
+    auto otherWhere = [&](const UnitFact& other, const UnitFact& pull, float pathYd)
+    {
+        std::string text = Num(other.distLead) + " yd from the lead bot";
+        if (pathYd >= 0.0f)
+            text += " and " + Num(pathYd) + " yd from the pull's way";
+        if (pull.stepOffKnown && std::fabs(other.z - pull.stepOffZ) <= kPackResidueZYd)
+        {
+            float const offYd = std::hypot(other.x - pull.stepOffX, other.y - pull.stepOffY);
+            if (offYd <= clearYd)
+                text += ", " + Num(offYd) + " yd from the step-off point";
+        }
+        return text;
     };
     std::string staticList; // units first judged unable to come this tick (the one-tick note)
     auto judge = [&](const UnitFact& u)
@@ -24294,6 +24340,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         // stands in for the pick (the way the pull runs).
         float otherPathYd = -1.0f;
         const UnitFact* other = nullptr;
+        const UnitFact* blocked = nullptr; // the static unit whose pull the patrol stands in the way of
         OtherPatrolHold hold;
         if (fromStand <= kHoldReturnYd)
             for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
@@ -24308,6 +24355,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
                     if (other)
                     {
                         hold = OtherPatrolHoldFor(r, f, u, *other);
+                        blocked = &u;
                         break;
                     }
                 }
@@ -24351,8 +24399,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
             SendGather(r, f, order); // the party forms up at the stand while it waits
         }
         r.note = "patrol pull: waiting for " + std::to_string(other->entry) + " " + GuidArg(other->guid) +
-            " of another patrol, " + Num(other->distLead) + " yd from the lead bot" +
-            (otherPathYd >= 0.0f ? " and " + Num(otherPathYd) + " yd from the pull's way" : std::string()) +
+            " of another patrol, " + otherWhere(*other, *blocked, otherPathYd) +
             ", to walk off before the units that walk no patrol are pulled (clear at " + Num(clearYd) + " yd, " +
             Num(kStandPullPathClearYd) + " yd from the way)";
         return nullptr;
@@ -24535,9 +24582,8 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
             Num(pick->distLead) + " yd" + (pick->losLead ? std::string() : ", out of sight") + ")" + waitTail;
     else
         r.note = "patrol pull: " + what + " is in shot (" + Num(pick->distLead) + " yd), waiting for " +
-            std::to_string(other->entry) + " " + GuidArg(other->guid) + " of another patrol, " + Num(other->distLead) +
-            " yd from the lead bot" +
-            (otherPathYd >= 0.0f ? " and " + Num(otherPathYd) + " yd from the pull's way" : std::string()) +
+            std::to_string(other->entry) + " " + GuidArg(other->guid) + " of another patrol, " +
+            otherWhere(*other, *pick, otherPathYd) +
             ", to walk off (clear at " + Num(clearYd) + " yd, " + Num(kStandPullPathClearYd) + " yd from the way)" + waitTail;
     return nullptr;
 }
