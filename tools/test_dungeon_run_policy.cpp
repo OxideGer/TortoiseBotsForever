@@ -46258,6 +46258,30 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         lap(r, f, 400, pulled);
         CHECK(!pulled && r.stragglerGuid == 0 && r.stragglerPathWanted == 0 && r.state == State::Paused);
     }
+    // 4d. #1248 (Codex r5): the first wait of a no-walk row is two laps of the patrol; the resume gives ONE lap, never the two again.
+    {
+        DungeonPlan plan = noWalkPlan();
+        Run r = Start(&plan, 1);
+        Facts f = forever(true);
+        f.units.front().cycleMs = 100000;
+        f.standPatrols = {f.units.front()};
+        std::uint32_t first = 0;
+        while (r.state == State::Running && first < 2000)
+        {
+            Tick(r, f);
+            ++first;
+        }
+        CHECK(r.state == State::Paused && first > 100);
+        CHECK(Resume(r));
+        CHECK(StandPullResumedLap(r));
+        std::uint32_t second = 0;
+        while (r.state == State::Running && second < 2000)
+        {
+            Tick(r, f);
+            ++second;
+        }
+        CHECK(r.state == State::Paused && second > 50 && second + 50 < first); // one lap, not two
+    }
     // 4c. #1248 (Codex r4): an own formation alive but out of sight with no known unit to pull: the lap that runs out pauses the
     // no-walk row with the gate spent, and the resume gives one more lap (the timer starts over), never an immediate second pause.
     {

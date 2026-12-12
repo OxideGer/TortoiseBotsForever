@@ -24946,6 +24946,14 @@ inline std::string StandPullCannotShootLine(const std::string& unit, const std::
     return "stand pull: " + unit + " cannot be shot from the stand (" + why + "); " + tail;
 }
 
+// A no-walk row whose resume gave the gate back waits ONE lap, not the two of the first wait (#1248): the pause already
+// answered the two laps, and a second two-lap wait per resume would repeat the very timeout the resume promises to shorten.
+constexpr std::uint32_t kStandPullResumeLapMark = 0xFFFFFFFFu;
+inline bool StandPullResumedLap(const Run& r)
+{
+    return r.standPullAwayExtraMs == kStandPullResumeLapMark;
+}
+
 // #1248 (Dire Maul North step 93): the resume of a paused kPlanFlagStandPullNoWalk row that HAS a stand. The pause spent the
 // gate (MarkStandPullSpent), and a spent gate made the resume a plain pull of the patroller wherever it walked its lap: the
 // tank ran 69.9 yd off the stand and pulled a whole ledge. The resume gives the gate back instead: the row goes back to the
@@ -24962,7 +24970,9 @@ inline void StandPullResumeLap(Run& r)
     r.standPullBlockerMs = 0;
     r.standPullCapMs = 0;
     r.standPullNoWalkAsked = false;
-    r.standPullAwayExtraMs = 0;
+    // The mark of the lap given back: Run::standPullAwayExtraMs only counts the extra wait of an ANSWERED unlocated formation
+    // (a resumed row), which this row is not any more, so the marker value cannot meet a real count (StandPullResumedLap).
+    r.standPullAwayExtraMs = kStandPullResumeLapMark;
 }
 
 // The current row's own creatures by spawn id, and the formations they walk in, for the chase veto of the map threads
@@ -25109,7 +25119,7 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
         sf.sight = known ? StandPullSight::Located : StandPullSight::Unlocated;
         sf.kind = bounded ? StandPullKind::Lap : StandPullKind::Gate;
         sf.lapMs = known ? known->cycleMs : 0u;
-        sf.laps = StandPullWaitEndsInPause(f, s) ? 2u : 1u;
+        sf.laps = StandPullWaitEndsInPause(f, s) && !StandPullResumedLap(r) ? 2u : 1u;
         sf.unreadWaitMs = std::min(2 * kPatrolPullCycleMs, kStandPullWaitMs);
         sf.rowTimeoutMs = StandPullRowTimeoutMs(s);
         sf.rowMs = r.standPullMs;
@@ -25654,7 +25664,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     sf.sight = inShotOf(*pick) ? StandPullSight::InShot : pick->losLead ? StandPullSight::InSight : StandPullSight::Located;
     sf.kind = canPull ? StandPullKind::Straggler : plainAfterLoop ? StandPullKind::Lap : StandPullKind::Gate;
     sf.lapMs = pick->cycleMs;
-    sf.laps = sf.kind == StandPullKind::Lap && StandPullWaitEndsInPause(f, &s) ? 2u : 1u;
+    sf.laps = sf.kind == StandPullKind::Lap && StandPullWaitEndsInPause(f, &s) && !StandPullResumedLap(r) ? 2u : 1u;
     sf.unreadWaitMs = std::min(kPatrolPullCycleMs, kStandPullWaitMs);
     sf.rowTimeoutMs = StandPullRowTimeoutMs(&s);
     sf.rowMs = r.standPullMs;
