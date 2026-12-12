@@ -21489,7 +21489,7 @@ inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g,
     {
         NoteJoinSpotHeld(r, g);
         return PartyJoinRead::Unread; // the rescue's clock allows no ask: the spot stays unread (never scanned a tick)
-    } // the rescue's clock allows no ask: the spot stays unread (never scanned a tick)
+    }
     r.note = "the lead bot is stranded: reading the party's spot (" + g.nearest + ") for live hostiles before joining it";
     return PartyJoinRead::Waiting;
 }
