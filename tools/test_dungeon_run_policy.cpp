@@ -62926,10 +62926,9 @@ static Facts RestFightParty()
 static void TestRestRowFightTankTakesTheMobOnTheParty()
 {
     DungeonPlan plan = RestFullPlan();
-    // A vine casting at the priest from its camp (another unit of its pack idle within 15 yd), 14 yd from the tank.
+    // A vine casting at the priest from where it stands, 14 yd from the tank.
     UnitFact vine = Hitter(6, 12220, 14.0f, true);
     vine.castingAtRange = true;
-    vine.campIdle = 2;
     {
         Run r = Start(&plan);
         Facts f = RestFightParty();
@@ -62953,21 +62952,54 @@ static void TestRestRowFightTankTakesTheMobOnTheParty()
         CHECK(Tick(r, f).find("attack 7") == std::string::npos);
         CHECK(Tick(r, f, kGuardWaitMs) == "attack 7 Tanky");
     }
-    // The same vine on a pull row stays with the camp rule (TestGuardLeavesACasterAtItsCamp): the rest-row exception
-    // does not widen it.
+    // A caster farther than kRestGuardYd from the tank is left to the DPS: it cannot draw the tank into an un-pulled pack.
     {
-        DungeonPlan pull;
-        pull.steps = {Step(PlanStepKind::Move, 0), PullStep(40, {10471, 10470})};
-        Run r = Start(&pull);
-        Facts f = Party(0);
-        f.leadIsTank = true;
-        f.leadStaying = true;
-        Tick(r, f);
-        f.units = {Unit(31, 10471, 40)};
-        CHECK(Tick(r, f) == "pullback 31");
-        CHECK(!RestWaitRow(r));
+        Run r = Start(&plan);
+        Facts f = RestFightParty();
+        CHECK(Tick(r, f) == "rest");
+        UnitFact farVine = vine;
+        farVine.distLead = kRestGuardYd + 5.0f;
+        f.anyInCombat = true;
+        f.partyAttackers = {farVine};
+        CHECK(GuardTarget(r, f) == nullptr);
+        f.partyAttackers[0].distLead = kRestGuardYd - 1.0f;
+        CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+    }
+    // wait_clear and wait_object rows watch too.
+    for (PlanStepKind k : {PlanStepKind::WaitClear, PlanStepKind::WaitObject})
+    {
+        DungeonPlan wait;
+        wait.steps = {Step(k, 0, 0, 0), Step(PlanStepKind::Move, 20, 0, 0)};
+        Run r = Start(&wait);
+        Facts f = RestFightParty();
         f.anyInCombat = true;
         f.partyAttackers = {vine};
+        CHECK(RestWaitRow(r));
+        CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+    }
+}
+
+// Phase::Rest is also entered on pull and boss rows (a pre-pull rest, the healer-mana hold): only a rest/wait row's own kind
+// puts the tank on the guard, so those rows keep their guard (a tank not on stay is not drawn off by a mob on the party).
+static void TestRestPhaseOnAPullOrBossRowDoesNotDrawTheTank()
+{
+    UnitFact vine = Hitter(6, 12220, 14.0f, true);
+    vine.castingAtRange = true;
+    DungeonPlan pull;
+    pull.steps = {Step(PlanStepKind::Move, 0), PullStep(40, {10471, 10470})};
+    DungeonPlan boss;
+    boss.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Boss, 40, 0, 0)};
+    for (DungeonPlan* plan : {&pull, &boss})
+    {
+        Run r = Start(plan);
+        r.step = 1;
+        r.phase = Phase::Rest;
+        Facts f = RestFightParty();
+        f.anyInCombat = true;
+        f.partyAttackers = {vine};
+        CHECK(!RestWaitRow(r));
+        CHECK(GuardTarget(r, f) == nullptr);
+        r.phase = Phase::Wait;
         CHECK(GuardTarget(r, f) == nullptr);
     }
 }
@@ -62997,7 +63029,6 @@ static void TestRestRowFightLeavesAnIdlePackAlone()
     // One of them hits the priest: it is taken, the idle one is not named.
     UnitFact hit = Hitter(40, 12220, 20.0f, true);
     hit.castingAtRange = true;
-    hit.campIdle = 1;
     f.partyAttackers = {hit};
     CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
     CHECK(Tick(r, f) == "attack 40 Tanky");
@@ -68194,6 +68225,7 @@ int main()
     TestFleeLeashStaysAtTheStepPoint();
     TestFleeTowardAnUnpulledPackIsNoChase();
     TestRestRowFightTankTakesTheMobOnTheParty();
+    TestRestPhaseOnAPullOrBossRowDoesNotDrawTheTank();
     TestRestRowFightLeavesAnIdlePackAlone();
     TestRestRowFightNoChaseOfARunnerIntoItsPack();
     TestFleeReadThatNeverAnswersFallsThrough();

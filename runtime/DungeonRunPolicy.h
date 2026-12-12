@@ -28714,18 +28714,19 @@ inline bool GuardLeavesCampAlone(const UnitFact& u)
     return u.castingAtRange && u.campIdle > 0 && u.distLead > kGuardNoWalkYd;
 }
 
-// The run is on a rest or wait row (a rest row, a wait_clear or wait_object row, or its rest/wait phase): the party sits or
-// stands about with no pull in hand, and the tank holds no stay and has no order, so a fight that comes to it finds it idle.
-// Maraudon orange step 69 (live run maro-s1-0718): a rest row's party was jumped, the tank stood out of combat 110 s while
-// four members died to vines casting from their camp. Here the tank takes a mob that hits the party (GuardTarget) whatever
-// its camp, a caster at range included (GuardEligible): only a unit that does not hit the party is left alone.
+// The current step is a rest or wait row (`rest`, `wait_clear`, `wait_object`): the party sits or stands about with no pull in
+// hand, and the tank holds no stay and has no order, so a fight that comes to it finds it idle. Maraudon orange step 69 (live run
+// maro-s1-0718): a rest row's party was jumped, the tank stood out of combat 110 s while four members died. Only the step's
+// kind counts: Phase::Rest and Phase::Wait are also entered on pull, boss and task rows (a pre-pull rest, a use-on's wait), which
+// keep the guard they had.
 inline bool RestWaitRow(const Run& r)
 {
-    if (r.phase == Phase::Rest || r.phase == Phase::Wait)
-        return true;
     const PlanStep* const s = Current(r);
     return s && (s->kind == PlanStepKind::Rest || s->kind == PlanStepKind::WaitClear || s->kind == PlanStepKind::WaitObject);
 }
+// On such a row the guard picks only a mob within this of the tank (idle at the party's rest spot): a caster hitting from its
+// own camp farther off is left to the DPS, so the tank is not drawn into an un-pulled pack.
+constexpr float kRestGuardYd = 25.0f;
 
 // A raid's trash fight: the guard hands a loose mob to an off-tank instead of
 // the lead bot, which holds its stand for the boss. Never on a boss step or a
@@ -29724,7 +29725,9 @@ inline bool GuardEligible(const UnitFact& u, float holdRadius, const Run* capped
         return false;
     if (ccRun && CcOrderOut(*ccRun, u.guid))
         return false;
-    if (holdRadius <= 0.0f && GuardLeavesCampAlone(u) && !(capped && RestWaitRow(*capped)))
+    if (holdRadius <= 0.0f && GuardLeavesCampAlone(u))
+        return false;
+    if (holdRadius <= 0.0f && capped && RestWaitRow(*capped) && u.distLead > kRestGuardYd)
         return false;
     if (holdRadius > 0.0f && (u.distSpot < 0.0f || u.distSpot > holdRadius))
         return false;
