@@ -989,6 +989,12 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
 
     if (o.verb == "follow")
     {
+        // The run withdrawing its wait's walker pull (`stand`) at the wait's deadline: the pull still queued or active on the
+        // tank ends here, so its opener cannot fire after the run paused. Orders reach the bot in sequence, so this one
+        // follows the pullback it withdraws.
+        if (ai::PullStrategy* standPull = ai::PullStrategy::Get(ai))
+            if (standPull->IsCommandStationary())
+                standPull->CancelStationaryPull();
         if (!o.arg.empty() && !act("follow target", Event("tb order", o.arg, owner)))
             return "fail:follow-target";
         return act("follow chat shortcut", Event("tb order", std::string(), owner)) ? "ok" : "fail:follow";

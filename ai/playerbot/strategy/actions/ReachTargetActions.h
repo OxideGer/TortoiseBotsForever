@@ -1200,10 +1200,16 @@ namespace ai
             {
                 if (PullStrategy* strategy = PullStrategy::Get(ai))
                 {
-                    if (strategy->IsCommandStationary() && strategy->StationaryShotBlocked(target))
+                    if (strategy->IsCommandStationary())
                     {
-                        strategy->CancelStationaryPull();
-                        return false;
+                        if (strategy->StationaryShotBlocked(target))
+                        {
+                            strategy->CancelStationaryPull();
+                            return false;
+                        }
+                        // In the shot from here: the prerequisite is met. This action's own range is the pull's less a margin
+                        // (Qualify), and a target in that gap would send the base action walking: a `stand` pull never takes it.
+                        return true;
                     }
                     strategy->NotePullApproach(target->GetDistance(bot), sServerFacade.isMoving(bot));
                 }

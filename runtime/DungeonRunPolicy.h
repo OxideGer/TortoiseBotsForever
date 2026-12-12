@@ -39637,6 +39637,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.pullGuid = 0;
                 r.pullHop = false;
                 r.waitWalkerOutGuid = 0;
+                // The pullback is out on the tank and may still be queued or waiting for its opener: `follow` withdraws it
+                // (the executor ends a stand pull on it) before the wait pauses, so it cannot fire after the pause.
+                order = "follow";
                 EnterPhase(r, Phase::Wait);
                 r.phaseMs = waitedAtDeadline;
                 r.guardWaitSaved = false;

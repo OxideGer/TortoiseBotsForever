@@ -122,7 +122,8 @@ class WalkerPullIsAStationaryShot(unittest.TestCase):
         reach = (ROOT / "ai" / "playerbot" / "strategy" / "actions" / "ReachTargetActions.h").read_text()
         at = reach.index("class ReachPullAction")
         body = reach[at:reach.index("bool MoveIntoRange(Unit* target, float distance) override", at)]
-        check = body.index("strategy->IsCommandStationary() && strategy->StationaryShotBlocked(target)")
+        check = body.index("if (strategy->IsCommandStationary())")
+        self.assertIn("strategy->StationaryShotBlocked(target)", body[check:check + 200])
         self.assertLess(check, body.index("NotePullApproach("))
         self.assertLess(check, body.index("return ReachTargetAction::Execute(event);"))
 
@@ -193,6 +194,28 @@ class ReviewRoundSix(unittest.TestCase):
         at = policy.index("r.phase == Phase::AwaitPull && r.waitWalkerOutGuid && r.guardWaitSaved &&")
         self.assertLess(at, policy.index("AwaitPull(r);", at))
         self.assertIn(">= s->timeoutS * 1000)", policy[at:at + 300])
+
+
+class ReviewRoundSeven(unittest.TestCase):
+    """Codex r7 on ee370a49."""
+
+    def test_the_deadline_withdraws_the_pull_on_the_bot(self):
+        policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
+        at = policy.index("r.phase == Phase::AwaitPull && r.waitWalkerOutGuid && r.guardWaitSaved &&")
+        block = policy[at:at + 1400]
+        self.assertIn('order = "follow";', block)
+        orders = (ROOT / "forever" / "src" / "host" / "TbOrders.cpp").read_text()
+        follow = orders[orders.index('if (o.verb == "follow")'):orders.index('if (o.verb == "stay")')]
+        self.assertIn("IsCommandStationary()", follow)
+        self.assertIn("CancelStationaryPull();", follow)
+
+    def test_the_reach_prerequisite_never_moves_a_stand_pull(self):
+        reach = (ROOT / "ai" / "playerbot" / "strategy" / "actions" / "ReachTargetActions.h").read_text()
+        at = reach.index("class ReachPullAction")
+        body = reach[at:reach.index("bool MoveIntoRange(Unit* target, float distance) override", at)]
+        stand = body.index("if (strategy->IsCommandStationary())")
+        self.assertLess(stand, body.index("return ReachTargetAction::Execute(event);"))
+        self.assertIn("return true;", body[stand:body.index("NotePullApproach(", stand)])
 
 
 if __name__ == "__main__":

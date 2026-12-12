@@ -37078,7 +37078,8 @@ static void TestWaitClearWalkerPullIsStationary()
         CHECK(r.phase == Phase::AwaitPull);
         Tick(r, f, 1500);                               // still short of it: the pull is awaited
         CHECK(r.state == State::Running && r.phase == Phase::AwaitPull);
-        Tick(r, f, 1500);                               // the deadline passes (AwaitPull's own 25 s is far off)
+        std::string const settled = Tick(r, f, 1500);   // the deadline passes (AwaitPull's own 25 s is far off)
+        CHECK(settled == "follow");                     // CODEX r7 HIGH: the outstanding pullback is withdrawn on the tank
         CHECK(r.state == State::Paused);
         CHECK(Has(r.note, "waited 30 s"));
         CHECK(r.waitWalkerOutGuid == 0);
