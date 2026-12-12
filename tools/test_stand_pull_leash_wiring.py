@@ -732,6 +732,14 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("from.GetPathTo(to, bot)", held)                       # Codex r12 high: the navmesh route, not the straight line
         self.assertLess(held.index("if (!f.idlePackInRead)"), held.index("GetPathTo"))   # no path computed without an idle unit
 
+    def test_emergency_release_frees_only_the_tank(self):
+        # Maraudon orange step 286: members keep the stand-edge leash when the tank hold is lifted by an emergency.
+        leash = body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor(const Run& r)")
+        self.assertIn("bool const tankFreedByEmergency = r.standHoldReleased && r.standHoldStep == r.standLeashStep;", leash)
+        self.assertIn("((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) || LosPullKeepsHold(r)", leash)
+        tick = body(RUN_POLICY, "inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)")
+        self.assertIn("!(r.standHoldReleased && r.standHoldStep == r.standLeashStep)", tick)
+
 
 if __name__ == "__main__":
     unittest.main()

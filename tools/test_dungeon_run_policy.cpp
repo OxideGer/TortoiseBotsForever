@@ -45633,6 +45633,63 @@ static void TestStandLeashIdleUnitCcAndChaseSlackAndStoppedPack()
     CHECK(!ai::StandLeashPackStoppedTick(20.0f, best, stopped, 500));      // moves again: reset
 }
 
+// Maraudon orange step 286 (12-12): an emergency release ("a member has had attackers for 3 s") lets the TANK go of the stand; the members keep
+// the stand-edge leash (a member being hit fights at the stand), and a flee or a distance walk away from the melee is clamped to the edge for
+// the whole fight, not only the window. Without an emergency release the roam still suspends them.
+static void TestStandLeashEmergencyReleaseFreesOnlyTheTank()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.members = {StandMember("Tanky", 0.0f), StandMember("Magey", -3.0f)};
+    CHECK(Tick(r, f) == "pullback 9");
+    CHECK(StandLeashFor(r).on);
+    float const sx = r.standLeashX, sy = r.standLeashY, sz = r.standLeashZ;
+    Facts fight = f;
+    fight.anyInCombat = true;
+    fight.engagedRead = true;
+    fight.leadX = sx + 30.0f; fight.leadY = sy; fight.leadZ = sz; // the tank, let go, 30 yd off the stand (past the roam edge)
+    // No emergency release: the tank's roam suspends the members at once (the members' own range logic, as before).
+    StandLeashTick(r, fight, kTickMs);
+    CHECK(StandLeashFor(r).on && StandLeashFor(r).membersSuspended);
+    // The emergency release (the stand hold's lift): the members keep the leash, through the roam grace and past it.
+    r.standHoldStep = r.step;
+    r.standHoldReleased = true;
+    CHECK(!StandLeashFor(r).membersSuspended);
+    for (std::uint32_t ms = 0; ms < ai::kStandPullRoamGraceMs + 5000; ms += kTickMs)
+        StandLeashTick(r, fight, kTickMs);
+    CHECK(StandLeashFor(r).on && !StandLeashFor(r).membersSuspended);
+    // Every phase of that fight: a flee to a spot past the edge is held, a distance walk is clamped to the edge, for a ranged member and a
+    // healer alike (and a spot inside the edge is free).
+    ai::StandPullLeash const leash = StandLeashFor(r);
+    for (bool arrived : { false, true })
+    {
+        ai::StandPullLeash l = leash;
+        l.packArrived = arrived;
+        for (bool melee : { false, true })
+        {
+            ai::StandLeashMoveFacts m;
+            m.tankFighting = true;
+            m.melee = melee;
+            m.bx = l.x + 3.0f; m.by = l.y; m.bz = l.z;
+            m.source = ai::StandLeashSource::Flee;
+            m.dx = l.x + 25.0f; m.dy = l.y; m.dz = l.z;
+            CHECK(ai::StandLeashJudgeMove(l, m).move == ai::StandLeashMove::Hold);
+            m.dx = l.x + 2.0f;
+            CHECK(ai::StandLeashJudgeMove(l, m).move == ai::StandLeashMove::Allow);
+            if (arrived) // the distance walk keeps the window's hold when the pack comes, and is clamped to the edge in the fight
+            {
+                m.source = ai::StandLeashSource::SafeDistance;
+                m.dx = l.x + 25.0f;
+                CHECK(ai::StandLeashJudgeMove(l, m).move == ai::StandLeashMove::ToEdge);
+            }
+        }
+    }
+    // A different step's hold release is no emergency of this leash.
+    r.standHoldStep = r.step + 1;
+    CHECK(StandLeashFor(r).membersSuspended);
+}
+
 static void TestStandLeashEveryMovementSourceEveryPhase()
 {
     using ai::StandLeashMove;
@@ -68192,6 +68249,7 @@ int main()
     TestStandLeashPhasesOfTheWindow();
     TestStandLeashWindowNeverHoldsEmergencyRelease();
     TestStandLeashIdleUnitCcAndChaseSlackAndStoppedPack();
+    TestStandLeashEmergencyReleaseFreesOnlyTheTank();
     TestStandLeashEveryMovementSourceEveryPhase();
     TestStandLeashRouteGuardCoversEverySourceThatWalks();
     TestStandLeashDestinationDetails();

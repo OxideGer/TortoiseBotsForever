@@ -15514,7 +15514,8 @@ inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
     if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.standLeashX, r.standLeashY, r.standLeashZ) > ai::kStandPullTankRoamYd)
     {
         r.standLeashRoamMs += dt;
-        if (r.standLeashRoamMs >= ai::kStandPullRoamGraceMs)
+        // A tank freed by an emergency release roams by design: its fight is still the stand's (the members hold the edge) until it ends.
+        if (r.standLeashRoamMs >= ai::kStandPullRoamGraceMs && !(r.standHoldReleased && r.standHoldStep == r.standLeashStep))
         {
             drop();
             return;
@@ -15878,7 +15879,12 @@ inline ai::StandPullLeash StandLeashFor(const Run& r)
     // The lead bot more than kStandPullTankRoamYd from the anchor (the roam grace, or after a release) is where the stand's fight is
     // not: the members' own range logic runs, the healers are not pinned to a stand the tank has left.
     // ... and while a sight pull has the party out of the stand's line of sight: the leash would walk the ranged members back toward the shooters.
-    l.membersSuspended = r.standLeashRoamMs > 0 || r.standLeashReleased || LosPullKeepsHold(r);
+    // An emergency release (a member hit, the tank low, a party add: standHoldReleased) frees the TANK's hold only: the members keep the
+    // stand-edge leash while the tank is let go and roams, so a member being hit fights at the stand and never runs from it (Maraudon
+    // orange step 286, 12-12: the healer left heal range for 24 -> 38 yd and the party wiped). The roam and the tank give-up still
+    // suspend them when no emergency freed the tank.
+    bool const tankFreedByEmergency = r.standHoldReleased && r.standHoldStep == r.standLeashStep;
+    l.membersSuspended = ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) || LosPullKeepsHold(r);
     return l;
 }
 
