@@ -4644,6 +4644,9 @@ struct Run
         float depthBelowLead = 0.0f;    // how far under the lead bot it stood at the release (notes)
     };
     std::unordered_map<std::uint64_t, WaterRelease> waterReleased;
+    // The units whose release was revoked in this combat: none is released again before the combat ends (the revoking
+    // read, one hp point lost or a new attacker, would otherwise pass the release's own stall test the same tick).
+    std::unordered_set<std::uint64_t> waterRevoked;
     // CombatDropTick: per bot, the engaged units (guids, sorted) of its current only-unattackable, only-far-held or
     // unengaged stretch, which kind it is, and how long that same set has stood so as that kind; the run time of its
     // last combat drop; and this tick's drops, which the glue carries out (CombatStop on the bot and its pet) after
@@ -33243,13 +33246,14 @@ inline bool WaterReleasedUnit(const Run& r, const Facts& f, const UnitFact& u)
 // nothing.
 inline void WaterReleaseTick(Run& r, const Facts& f)
 {
-    if (r.waterReleased.empty())
-        return;
     if (!f.anyInCombat)
     {
         r.waterReleased.clear();
+        r.waterRevoked.clear();
         return;
     }
+    if (r.waterReleased.empty())
+        return;
     if (!f.engagedRead)
         return;
     for (auto it = r.waterReleased.begin(); it != r.waterReleased.end();)
@@ -33261,8 +33265,14 @@ inline void WaterReleaseTick(Run& r, const Facts& f)
                 unit = &u;
                 break;
             }
-        if (!unit || WaterReleaseRevoked(it->second, WaterUnitNowOf(f, *unit)))
+        if (!unit)
         {
+            it = r.waterReleased.erase(it);
+            continue;
+        }
+        if (WaterReleaseRevoked(it->second, WaterUnitNowOf(f, *unit)))
+        {
+            r.waterRevoked.insert(it->first);
             it = r.waterReleased.erase(it);
             continue;
         }
@@ -33309,18 +33319,32 @@ inline bool WaterReleaseBegin(Run& r, const Facts& f)
         return false;
     if (f.dead > r.fightHpDead)
         return false;
+    // The watch's own verdict first (FightProgressTick): any mark of the fight, a unit that left the read included, that set
+    // a new low in the window is progress (a kill just after the ceiling), and a hittable unit gone from this read died on
+    // this tick.
+    for (const auto& [guid, mark] : r.fightHp)
+    {
+        if (mark.fell && r.fightHpMs - mark.at <= kFightProgressWindowMs)
+            return false;
+        if (mark.inRead && mark.hittable)
+        {
+            bool present = false;
+            for (const UnitFact& u : f.engagedUnits)
+                present = present || u.guid == guid;
+            if (!present)
+                return false;
+        }
+    }
     std::vector<const UnitFact*> fresh;
     for (const UnitFact& u : f.engagedUnits)
     {
         if (UnitLetGoOrReleased(r, f, u))
             continue;
-        if (!u.maxHealth || u.hitsParty || !UnitOutOfReachInLiquid(f, u))
+        if (!u.maxHealth || u.hitsParty || r.waterRevoked.count(u.guid) || !UnitOutOfReachInLiquid(f, u))
             return false;
         auto const mark = r.fightHp.find(u.guid);
         if (mark != r.fightHp.end())
         {
-            if (mark->second.fell && r.fightHpMs - mark->second.at <= kFightProgressWindowMs)
-                return false;
             std::uint32_t const pm =
                 static_cast<std::uint32_t>(static_cast<std::uint64_t>(u.health) * 1000u / u.maxHealth);
             if ((u.attackable || u.partyHits) && pm + kFightProgressPermille <= mark->second.low)

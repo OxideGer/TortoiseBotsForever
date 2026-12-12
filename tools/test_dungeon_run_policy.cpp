@@ -4128,6 +4128,45 @@ static void TestWaterReleaseDecisionTable()
         Run m = WaterCeilingRun(&plan);
         CHECK(!WaterReleaseBegin(m, mixed) && m.waterReleased.empty());
     }
+    // Codex r3 medium: a kill in the watch's window is progress, also one of a unit no longer in the read (the add died just after
+    // the ceiling and only the swimmer remains), and one that leaves the read on this very tick.
+    Run killed = WaterCeilingRun(&plan);
+    Run::HpLow addMark;
+    addMark.entry = 4811;
+    addMark.low = 1000;
+    addMark.at = killed.fightHpMs - 10000;
+    addMark.fell = true;
+    addMark.hittable = true;
+    killed.fightHp[9] = addMark;
+    CHECK(!WaterReleaseBegin(killed, f) && killed.waterReleased.empty());
+    killed.fightHp[9].at = killed.fightHpMs - kFightProgressWindowMs - 1000; // older than the window
+    CHECK(WaterReleaseBegin(killed, f));
+    Run leaving = WaterCeilingRun(&plan);
+    Run::HpLow seenAdd;
+    seenAdd.entry = 4811;
+    seenAdd.low = 1000;
+    seenAdd.hittable = true;
+    seenAdd.inRead = true; // in the last tick's read, not in this one: dead on this tick
+    leaving.fightHp[9] = seenAdd;
+    CHECK(!WaterReleaseBegin(leaving, f));
+    // Codex r3 high: a unit whose release was revoked in this combat is not released again before the combat ends, however
+    // little it lost (one hp point is under the watch's new-low step), and the ban follows the combat's end.
+    Run revoked = WaterCeilingRun(&plan);
+    revoked.waterReleased[fish.guid] = rec;
+    UnitFact oneLess = fish;
+    oneLess.health = 94;
+    Facts oneLessRead = f;
+    oneLessRead.engagedUnits = {oneLess};
+    WaterReleaseTick(revoked, oneLessRead);
+    CHECK(revoked.waterReleased.empty() && revoked.waterRevoked.count(fish.guid) == 1);
+    CHECK(!WaterReleaseBegin(revoked, oneLessRead) && !WaterReleaseBegin(revoked, f));
+    WaterReleaseTick(revoked, over);
+    CHECK(revoked.waterRevoked.empty() && WaterReleaseBegin(revoked, f));
+    // A unit that left the read is no revocation: it needs the ceiling's proof again, no more.
+    Run absent = WaterCeilingRun(&plan);
+    absent.waterReleased[fish.guid] = rec;
+    WaterReleaseTick(absent, gone);
+    CHECK(absent.waterRevoked.empty());
     // A boss step keeps its fight, and so does a step in an event.
     DungeonPlan bossPlan;
     PlanStep boss = Step(PlanStepKind::Boss, 40);
@@ -4260,6 +4299,51 @@ static void TestWaterReleaseTicksAndCarries()
         Tick(steady, f);
     CHECK(steady.state == State::Running && steady.unattackableFight && !steady.fighting &&
           steady.waterReleased.count(fish.guid) == 1);
+    // Codex r3 high, full ticks: one hp point lost, or a party bot starting on it, on the grace's last tick revokes the release
+    // and the same read does not make it again (neither on that tick nor after it).
+    for (int what = 0; what < 2; ++what)
+    {
+        Run run = Start(&plan);
+        run.fighting = true;
+        run.fightMs = kFightCapMs + 5000;
+        run.fightHpMs = kFightProgressWindowMs + 1000;
+        for (std::uint32_t i = 1; i < graceTicks; ++i)
+            Tick(run, f);
+        CHECK(run.waterReleased.count(fish.guid) == 1);
+        UnitFact u = fish;
+        if (what == 0)
+            u.health = 94;
+        else
+            u.partyHits = true;
+        Facts g = f;
+        g.engagedUnits = {u};
+        for (int i = 0; i < 3; ++i)
+        {
+            Tick(run, g); // past the ceiling with no new low: the plain ceiling pause is the right answer here
+            CHECK(!run.unattackableFight && run.step == 0);
+            CHECK(run.waterReleased.empty() && run.waterRevoked.count(fish.guid) == 1);
+        }
+    }
+    // Codex r3 medium, full ticks: an add killed just after the ceiling, only the swimmer left: the kill is progress, so no
+    // release and no grace for the window.
+    {
+        Run run = Start(&plan);
+        run.fighting = true;
+        run.fightMs = kFightCapMs - 5000;
+        run.fightHpMs = kFightProgressWindowMs + 1000;
+        UnitFact add = DeepUnit(8, 4811, -33.0f);
+        add.health = 50;
+        add.maxHealth = 100;
+        Facts both = f;
+        both.engagedUnits = {fish, add};
+        Tick(run, both);
+        run.fightMs = kFightCapMs + 5000;
+        for (int i = 0; i < 3; ++i)
+        {
+            Tick(run, f); // the add is gone
+            CHECK(run.state == State::Running && run.fighting && !run.unattackableFight && run.waterReleased.empty());
+        }
+    }
     // The combat ending ends the release: a new combat with the same fish is a fight again (not counted before the
     // ceiling), and a unit that joins a released fight counts.
     Run ended = released();
