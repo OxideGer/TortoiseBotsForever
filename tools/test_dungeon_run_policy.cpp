@@ -30407,6 +30407,12 @@ static void TestNoWalkBackBeforeHeldSummonsLand()
     f.maxMemberYd = 6;
     CHECK(Tick(r, f).empty()); // the walk back starts; the next tick reads the facts for its point
     CHECK(!r.regroup && r.walkBack && r.hold.empty() && r.heldSummons.empty());
+    // The walk back's point is the stand (x 200) before the pull row: its live read comes first.
+    f.rescueRead = true;
+    f.rescueReadX = 200.0f;
+    f.rescueReadY = 0.0f;
+    f.rescueReadZ = 0.0f;
+    f.rescueReach.clear();
     CHECK(Tick(r, f).compare(0, 5, "move ") == 0);
 }
 
@@ -67881,6 +67887,12 @@ static void TestPlayerPauseResumeKeepsNearestRoutePoint()
         Tick(r, f); // straight to the nearer checkpoint
         CHECK(r.walkBack);
         CHECK(r.walkBackIdx == 4);
+        // The checkpoint is the stand of the pull row (x 150): its live read comes before the move to it.
+        f.rescueRead = true;
+        f.rescueReadX = 150.0f;
+        f.rescueReadY = 0.0f;
+        f.rescueReadZ = -15.0f;
+        f.rescueReach.clear();
         std::string const order = Tick(r, f); // the point is in sight: the move goes out
         CHECK(order.compare(0, 5, "move ") == 0);
         OrderRefused(r, order, "unreachable: The lead bot has no walkable path to that point.");
