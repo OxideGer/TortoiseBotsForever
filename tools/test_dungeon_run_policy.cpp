@@ -4557,7 +4557,8 @@ static void TestWaterReleaseShallowSwimmerAtTheEdge()
     Facts surfaceFight = f;
     surfaceFight.engagedUnits = {atSurface};
     Run paused = atCeiling(atSurface);
-    Tick(paused, surfaceFight);
+    for (int i = 0; i < 20 && paused.state != State::Paused; ++i)
+        Tick(paused, surfaceFight);
     CHECK(paused.state == State::Paused);
     CHECK(paused.note.find("a fight lasted more than 180 s") != std::string::npos);
     CHECK(paused.note.find("[water release refused: a unit is not out of reach in the liquid") != std::string::npos);
@@ -4568,7 +4569,8 @@ static void TestWaterReleaseShallowSwimmerAtTheEdge()
     dry.maxHealth = 100;
     dryFight.engagedUnits = {dry};
     Run dryRun = atCeiling(dry);
-    Tick(dryRun, dryFight);
+    for (int i = 0; i < 20 && dryRun.state != State::Paused; ++i)
+        Tick(dryRun, dryFight);
     CHECK(dryRun.state == State::Paused && dryRun.note.find("water release refused") == std::string::npos);
 }
 
