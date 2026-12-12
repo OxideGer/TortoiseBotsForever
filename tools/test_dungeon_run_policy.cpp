@@ -45618,19 +45618,22 @@ static void TestStandLeashIdleUnitCcAndChaseSlackAndStoppedPack()
     ai::StandPullIdlePack const far30{20.0f, 30.0f, 10.0f + ai::kStandLeashChaseSlackYd, 0.0f};
     CHECK(ai::StandPullSupportWalkPassesIdlePack(line, 2, near20));
     CHECK(!ai::StandPullSupportWalkPassesIdlePack(line, 2, far30));
-    // Opus F3: a pack stopped for kStandPullStoppedMs without kStandPullApproachYd of progress is at the stand; one still approaching is not.
-    float best = -1.0f;
+    // Opus F3, Codex r14: a unit is stopped when it stands still (its own movement under kStandPullStillYdPerS) for kStandPullStoppedMs; one
+    // that keeps walking, sideways or away from the stand, is not.
     std::uint32_t stopped = 0;
-    CHECK(!ai::StandLeashPackStoppedTick(30.0f, best, stopped, 500));      // first read
-    CHECK(!ai::StandLeashPackStoppedTick(26.0f, best, stopped, 500));      // approaching: reset
-    CHECK(!ai::StandLeashPackStoppedTick(25.5f, best, stopped, 1000));     // under 1 yd of progress: counts
-    CHECK(!ai::StandLeashPackStoppedTick(25.2f, best, stopped, 900));      // 1.9 s
-    CHECK(ai::StandLeashPackStoppedTick(25.2f, best, stopped, 200));       // 2.1 s: stopped
+    CHECK(!ai::StandLeashPackStoppedTick(0.0f, false, stopped, 500));      // first read: nothing to compare
+    CHECK(!ai::StandLeashPackStoppedTick(0.0f, true, stopped, 1000));      // still 1 s
+    CHECK(!ai::StandLeashPackStoppedTick(0.1f, true, stopped, 900));       // still 1.9 s (0.1 yd in 0.9 s is under 0.5 yd/s)
+    CHECK(ai::StandLeashPackStoppedTick(0.0f, true, stopped, 200));        // 2.1 s: stopped
+    CHECK(!ai::StandLeashPackStoppedTick(3.0f, true, stopped, 500));       // moves again: reset
+    // a unit on a switchback walks 2.5 yd/s sideways, at constant distance to the stand, for 10 s: never stopped
+    stopped = 0;
+    for (int i = 0; i < 40; ++i)
+        CHECK(!ai::StandLeashPackStoppedTick(0.625f, true, stopped, 250));
     // Codex r13: settled = within the chase edge, or stopped.
     CHECK(ai::StandLeashUnitSettled(ai::kStandPullChaseYd, false));
     CHECK(ai::StandLeashUnitSettled(25.0f, true));
     CHECK(!ai::StandLeashUnitSettled(ai::kStandPullChaseYd + 0.1f, false));
-    CHECK(!ai::StandLeashPackStoppedTick(20.0f, best, stopped, 500));      // moves again: reset
 }
 
 // Maraudon orange step 286 (12-12): an emergency release ("a member has had attackers for 3 s") lets the TANK go of the stand; the members keep
@@ -45905,9 +45908,9 @@ static void TestStandLeashWindowEndsWhenThePackArrives()
     fight.anyInCombat = true;
     fight.engagedRead = true;
     fight.leadX = sx; fight.leadY = sy; fight.leadZ = sz; // the lead bot holds the stand: this test is not about the roam grace
-    // 8 s of fight with the pack still walking in (1.5 yd/s from 40 yd, 28 yd out at the end: the sludges' walk in): still the window (the
-    // whole test stays under the tank's 20 s give-up, which would release the members).
-    for (std::uint32_t ms = 0; ms < 8000; ms += kTickMs)
+    // 5 s of fight with the pack still walking in (1.5 yd/s from 40 yd, 32.5 yd out at the end: the sludges' walk in): still the window (the
+    // whole test stays under the window's 20 s cap and the tank's 20 s give-up).
+    for (std::uint32_t ms = 0; ms < 5000; ms += kTickMs)
     {
         fight.engagedUnits = {unitAt(40.0f - 1.5f * static_cast<float>(ms) / 1000.0f)};
         StandLeashTick(r, fight, kTickMs);
@@ -45918,7 +45921,7 @@ static void TestStandLeashWindowEndsWhenThePackArrives()
     r.standLeashProgress.clear();
     UnitFact caster = unitAt(17.5f);
     caster.guid = 0x501;
-    for (std::uint32_t ms = 0; ms < 4000; ms += kTickMs)
+    for (std::uint32_t ms = 0; ms < 3000; ms += kTickMs)
     {
         fight.engagedUnits = {caster, unitAt(40.0f - 1.5f * static_cast<float>(ms) / 1000.0f)};
         StandLeashTick(r, fight, kTickMs);
@@ -45934,6 +45937,18 @@ static void TestStandLeashWindowEndsWhenThePackArrives()
     r.standLeashProgress.clear();
     fight.engagedUnits = {unitAt(60.0f)};
     StandLeashTick(r, fight, kTickMs);
+    r.standLeashAwayMs = 0; // the tank's own 20 s give-up is a separate clock: keep this test under it
+    // Codex r14 high: a pack that keeps walking sideways at a constant distance to the stand (a switchback) for more than 2 s is not stopped.
+    for (std::uint32_t ms = 0; ms < 3000; ms += kTickMs)
+    {
+        UnitFact a = unitAt(18.0f), b = unitAt(18.0f);
+        a.guid = 0x700; b.guid = 0x701;
+        a.y = sy + 2.5f * static_cast<float>(ms) / 1000.0f;
+        b.y = sy - 2.5f * static_cast<float>(ms) / 1000.0f;
+        fight.engagedUnits = {a, b};
+        StandLeashTick(r, fight, kTickMs);
+    }
+    CHECK(!StandLeashFor(r).packArrived);
     // Codex r13 high: one unit within the chase edge while another is still walking in does NOT end the window ...
     auto unitG = [&](std::uint64_t guid, float yd)
     {

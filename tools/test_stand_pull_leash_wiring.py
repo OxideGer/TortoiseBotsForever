@@ -704,6 +704,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
     def test_pack_that_stops_short_ends_the_window(self):
         # Opus F3, Codex r12 medium: every engaged unit is tracked on its own; the window ends only when ALL of them are stopped.
         fn = body(RUN_POLICY, "inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)")
+        self.assertIn("ai::StandLeashPackStoppedTick(moved, p.seen, p.stoppedMs, dt)", fn)   # Codex r14: its own movement, not its distance
         self.assertIn("if (!ai::StandLeashUnitSettled(d, stopped))\n                allSettled = false;", fn)
         # Codex r13: the first arrival does not end the window while another engaged unit is not settled
         self.assertIn("if (!haveEngaged || allSettled)\n            r.standLeashArrived = true;", fn)
@@ -739,6 +740,12 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) || LosPullKeepsHold(r)", leash)
         tick = body(RUN_POLICY, "inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)")
         self.assertIn("!(r.standHoldReleased && r.standHoldStep == r.standLeashStep)", tick)
+
+    def test_ledge_step_spline_is_recorded_for_the_patrol_recheck(self):
+        # Codex r14 medium
+        fn = body(self.MOVE, "bool MovementAction::StepDownOffLedge(Unit* target)", "\n}\n")
+        launch = fn.index("init.Launch();")
+        self.assertIn("if (ai::StandLeashRouteGuardOn(ai, bot, leashSource))\n        ai::StandLeashRouteRemember(bot, leashSource);", fn[launch:launch + 600])
 
 
 if __name__ == "__main__":

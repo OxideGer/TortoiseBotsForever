@@ -3468,8 +3468,8 @@ struct Run
     bool standLeashArrived = false;       // dmn-r10: a unit of the pulled pack came within ai::kStandPullChaseYd of the stand (StandLeashAwayTick); ends the leash's pull window
     std::uint64_t standLeashHpSum = 0;    // the engaged units' hp last tick, to see party damage
     bool standLeashHpKnown = false;
-    struct StandLeashUnitProgress { float bestYd = -1.0f; std::uint32_t stoppedMs = 0; };
-    std::map<std::uint64_t, StandLeashUnitProgress> standLeashProgress; // dmn-r11: per engaged unit, its approach to the stand (ai::StandLeashPackStoppedTick)
+    struct StandLeashUnitProgress { bool seen = false; float x = 0.0f, y = 0.0f, z = 0.0f; std::uint32_t stoppedMs = 0; };
+    std::map<std::uint64_t, StandLeashUnitProgress> standLeashProgress; // dmn-r11: per engaged unit, where it stood last tick and for how long it has stood still (ai::StandLeashPackStoppedTick)
     std::uint32_t standLeashRoamMs = 0; // how long the lead bot has been past ai::kStandPullTankRoamYd (the pullback run is no roam)
     // #1016: the tank's hold at the stand of a stand-pull row's fight (StandTankHoldTick, armed by the row's pullback from the
     // stand, ArmStandTankHold). standHoldFightMs: the fight's clock from its first tick; standHoldEngagedMs: the time the pack
@@ -15429,7 +15429,10 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
             if (old != r.standLeashProgress.end())
                 p = old->second;
             float const d = ai::PlanDistance(u.x, u.y, u.z, r.standLeashX, r.standLeashY, r.standLeashZ);
-            bool const stopped = ai::StandLeashPackStoppedTick(d, p.bestYd, p.stoppedMs, dt); // every unit's record runs every tick
+            float const moved = p.seen ? ai::PlanDistance(u.x, u.y, u.z, p.x, p.y, p.z) : 0.0f;
+            bool const stopped = ai::StandLeashPackStoppedTick(moved, p.seen, p.stoppedMs, dt); // every unit's record runs every tick
+            p.seen = true;
+            p.x = u.x; p.y = u.y; p.z = u.z;
             if (!ai::StandLeashUnitSettled(d, stopped))
                 allSettled = false;
             progress[u.guid] = p;

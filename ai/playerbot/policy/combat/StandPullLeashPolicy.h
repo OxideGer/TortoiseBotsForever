@@ -208,17 +208,16 @@ namespace ai
     // patrol walks into a later segment after the launch).
     constexpr std::uint32_t kStandLeashRouteRecheckMs = 500;
 
-    // dmn-r11 (Opus F3): the pack that stops short of the stand (casters at their range, terrain) is at the stand for the window's sake:
-    // EVERY engaged unit made no progress of kStandPullApproachYd for kStandPullStoppedMs (Codex r12: one stationary caster does not end the
-    // window while a melee unit still walks in; the caller ticks each unit and ends the window when all are stopped). `bestYd` < 0: no read
-    // yet. True: this unit stopped.
+    // dmn-r11 (Opus F3), Codex r14 (high): a pack that stops short of the stand (casters at their range, terrain) is at the stand for the
+    // window's sake. A unit is STOPPED when it is standing still: it moved no more than kStandPullStillYdPerS (over the tick) for
+    // kStandPullStoppedMs in a row. Its own position is the evidence, not its distance to the stand: a unit that keeps walking sideways or
+    // away on a switchback is moving, and is not stopped. `havePrev`: the unit's last position was read. True: this unit is stopped.
     constexpr std::uint32_t kStandPullStoppedMs = 2000;
-    constexpr float kStandPullApproachYd = 1.0f;
-    inline bool StandLeashPackStoppedTick(float nearestYd, float& bestYd, std::uint32_t& stoppedMs, std::uint32_t dt)
+    constexpr float kStandPullStillYdPerS = 0.5f;
+    inline bool StandLeashPackStoppedTick(float movedYd, bool havePrev, std::uint32_t& stoppedMs, std::uint32_t dt)
     {
-        if (bestYd < 0.0f || nearestYd < bestYd - kStandPullApproachYd)
+        if (!havePrev || movedYd > kStandPullStillYdPerS * static_cast<float>(dt) / 1000.0f)
         {
-            bestYd = nearestYd;
             stoppedMs = 0;
             return false;
         }

@@ -5245,6 +5245,10 @@ bool MovementAction::StepDownOffLedge(Unit* target)
     init.MovebyPath(legs);
     init.SetWalk(false);
     init.Launch();
+    // Codex r14: the step's spline is a guarded route like any other: recorded, the supervision reads it again against the live idle packs
+    // (a patrol that walks into a leg after the launch check).
+    if (ai::StandLeashRouteGuardOn(ai, bot, leashSource))
+        ai::StandLeashRouteRemember(bot, leashSource);
 
     WaitForReach(std::sqrt(ex * ex + ey * ey) + std::sqrt(lx * lx + ly * ly + lz * lz));
 
