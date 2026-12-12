@@ -53,7 +53,7 @@ class ReviveReturnWiring(unittest.TestCase):
         wipe = policy[policy.index("inline std::size_t StandRowReturnPoint("):]
         wipe = wipe[:wipe.index("inline std::size_t ReturnStandWalkPoint(")]
         self.assertIn("DecideReturnTarget(in)", wipe)  # a full wipe keeps the selected stand (the return's destination)
-        due = policy[policy.index("inline bool PullReturnToStandDue("):]
+        due = policy[policy.index("inline bool PullOffStandAtRow("):]
         due = due[:due.index("// A unit of the current step's own read")]
         self.assertIn("DecideReturnFor(r, f, false, false, r.standRefused).to == ReturnTo::Stand", due)
         walk = policy[policy.index("inline void StartWalkBack("):]
