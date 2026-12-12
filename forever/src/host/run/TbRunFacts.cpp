@@ -2189,9 +2189,16 @@ public:
     {
         for (StepPackSpawn const& row : _packSpawnRows)
         {
+            // The spawn's own creature_addon path, as the core reads it for the spawn (the template's addon is no
+            // spawn's own path): the row's pack walker is named as on its path in the cleared note, and a later
+            // wait_clear names it, not its spawn.
+            CreatureAddon const* const addon = sObjectMgr->GetCreatureAddon(row.spawnId);
             DungeonRun::PackSpawnFact fact;
             if (ReadSpawnFact(row, fact))
+            {
+                fact.walksPath = addon && addon->PathId;
                 out.push_back(fact);
+            }
         }
         return !out.empty();
     }
@@ -2313,9 +2320,12 @@ public:
     }
 
     // wait_clear: its guard spawns by spawn id (the constructor listed them). A spawn that walks its own waypoint path
-    // (the spawn's own creature_addon PathId != 0) leaves the row as it walks and guards nothing (walksPath: the policy's
-    // WaitClearSpawnHolds leaves it out), but it is still listed: the wait finishes it when it runs (#946,
-    // GuardFleeFinishable). Every other movement type, a follower of a waypoint leader included, stays bound to its spawn.
+    // (the spawn's own creature_addon PathId != 0) is flagged walksPath: as the pull row's own pack unit (role "pack") it
+    // holds the wait until it dies, or the wait's timeout pauses the run (WaitClearSpawnHolds); one found only by the
+    // radius scan (role "") holds nothing. Either way it is listed, so the wait may finish it when it runs (#946,
+    // GuardFleeFinishable). A pack walker the map cannot read (out on its path in a grid the map has unloaded) is listed
+    // unread: not read is not cleared, so it holds too (#1043). Every other movement type, a follower of a waypoint
+    // leader included, stays bound to its spawn.
     bool WaitClearSpawns(ai::PlanStep const& /*step*/, std::vector<DungeonRun::PackSpawnFact>& out) override
     {
         for (StepPackSpawn const& row : _waitRows)
@@ -2327,6 +2337,40 @@ public:
             if (ReadSpawnFact(row, fact))
             {
                 fact.walksPath = addon && addon->PathId;
+                // #1043 f3: the walker's own spot, whether the lead bot sees it, its fight state and the glue's count of
+                // other living hostiles beside it (RescueHostileNear: alive, not evading, hostile to the lead), read only
+                // for an alive role "pack" walker within a pull's reach plus a margin.
+                if (fact.walksPath && fact.role == "pack" && fact.alive)
+                    if (Creature* creature = _c.map->GetCreatureBySpawnId(row.spawnId))
+                        if (_c.lead->GetDistance(creature) <= DungeonRun::kWaitWalkerPullYd + 10.0f)
+                        {
+                            fact.posRead = true;
+                            fact.x = creature->GetPositionX();
+                            fact.y = creature->GetPositionY();
+                            fact.z = creature->GetPositionZ();
+                            fact.inSight = IsWithinLOSInMapCompat(_c.lead, creature);
+                            fact.engaged = creature->IsInCombat();
+                            fact.fleeing = IsFleeingMob(creature);
+                            fact.evading = creature->IsInEvadeMode();
+                            // Map::Visit skips an unloaded grid without a word: a scan that spans one reads 0 neighbors and proves
+                            // nothing, so it is not marked read (neighborsRead) and the policy never pulls on it.
+                            fact.neighborsRead = GridsLoadedAround(_c.map, fact.x, fact.y, DungeonRun::kWaitWalkerPackYd);
+                            if (fact.neighborsRead)
+                            {
+                                std::list<Creature*> near;
+                                RescueHostileNear check{_c.lead, fact.x, fact.y, fact.z, DungeonRun::kWaitWalkerPackYd};
+                                Trinity::CreatureListSearcher<RescueHostileNear> searcher(_c.lead, near, check);
+                                Cell::VisitAllObjects(fact.x, fact.y, _c.map, searcher, DungeonRun::kWaitWalkerPackYd);
+                                for (Creature* other : near)
+                                    if (other != creature)
+                                        ++fact.othersNear;
+                            }
+                        }
+                out.push_back(fact);
+            }
+            else if (row.role == "pack" && addon && addon->PathId)
+            {
+                fact.unread = fact.walksPath = true;
                 out.push_back(fact);
             }
         }
@@ -3029,6 +3073,37 @@ bool UnitIsFleeing(Unit* unit)
     return IsFleeingMob(unit);
 }
 
+bool WaitWalkerStillVetted(Player* lead, Unit* walker)
+{
+    if (!lead || !walker || !walker->IsInWorld() || !walker->IsCreature() || !walker->IsAlive() || !lead->IsHostileTo(walker) ||
+        walker->IsInCombat() || IsFleeingMob(walker) || lead->GetMap() != walker->GetMap())
+        return false;
+    Creature* const creature = static_cast<Creature*>(walker);
+    if (creature->IsInEvadeMode())
+        return false;
+    PlayerbotAI* const leadAi = PlayerbotAIStorage::Instance().GetAI(lead);
+    ai::PullStrategy* const pull = leadAi ? ai::PullStrategy::Get(leadAi) : nullptr;
+    float const shot = fx::LeadShotYd(true, pull ? pull->GetRangedOpeningRange() : 0.0f);
+    float const minYd = shot > 0.0f && pull ? pull->GetRangedOpeningMinRange() : 0.0f;
+    float const yd = lead->GetDistance(walker);
+    if (shot <= DungeonRun::kShotMarginYd || yd > DungeonRun::kWaitWalkerPullYd || yd > shot - DungeonRun::kShotMarginYd ||
+        yd < minYd + DungeonRun::kWaitWalkerMinMarginYd || std::fabs(walker->GetPositionZ() - lead->GetPositionZ()) > DungeonRun::kWaitGuardZYd ||
+        !IsWithinLOSInMapCompat(lead, walker))
+        return false;
+    Map* const map = lead->GetMap();
+    float const x = walker->GetPositionX(), y = walker->GetPositionY(), z = walker->GetPositionZ();
+    if (!map || !GridsLoadedAround(map, x, y, DungeonRun::kWaitWalkerPackYd))
+        return false;   // an unloaded grid is skipped by the visit: no read, no pull
+    std::list<Creature*> near;
+    RescueHostileNear check{lead, x, y, z, DungeonRun::kWaitWalkerPackYd};
+    Trinity::CreatureListSearcher<RescueHostileNear> searcher(lead, near, check);
+    Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kWaitWalkerPackYd);
+    for (Creature* other : near)
+        if (other != creature)
+            return false;
+    return true;
+}
+
 bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, std::vector<RunnerPackFact>& out)
 {
     out.clear();
@@ -3347,6 +3422,19 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
             if (f.packNearestLeft.guid && f.packNearestLeft.formation)
                 f.packNearestLeft.cycleMs = lapOf(f.packNearestLeft.guid);
         }
+    }
+    // #1043 f3: a wait_clear's returning-walker pull opens from where the party waits with the same ranged `pullback`, so the
+    // wait reads the lead bot's shot too: DungeonRun::WaitWalkerToPull pulls the walker only within it and otherwise waits as
+    // before, so the tank never walks at it. 0 on every other step.
+    if (const ai::PlanStep* const wait = DungeonRun::Current(rec.run);
+        wait && wait->kind == ai::PlanStepKind::WaitClear && c.lead->IsAlive() && c.lead->IsInWorld())
+    {
+        PlayerbotAI* const leadAi = PlayerbotAIStorage::Instance().GetAI(c.lead);
+        ai::PullStrategy* const pull = leadAi ? ai::PullStrategy::Get(leadAi) : nullptr;
+        // The walker pull's own shot (never leadShotYd: a wait_clear step's walk-back hop pulls keep the plain rules).
+        f.waitWalkerShotYd = fx::LeadShotYd(true, pull ? pull->GetRangedOpeningRange() : 0.0f);
+        // The opener's dead zone: a walker inside it would send the tank in for a melee `reach pull` (WaitWalkerToPull).
+        f.waitWalkerShotMinYd = f.waitWalkerShotYd > 0.0f && pull ? pull->GetRangedOpeningMinRange() : 0.0f;
     }
     fx::AnswerShotStandUnread(f, rec.run.shotStandFor);
     NotKnownField(c, "members.actedMs(exact)");
