@@ -86,6 +86,12 @@ namespace ai
     // The host's walk-backs (TbOrders.cpp): refused when the route to the point passes an idle pack; the move they start is recorded.
     bool StandLeashWalkBackVetoed(PlayerbotAI* ai, Player* bot, float x, float y, float z);
     void StandLeashWalkBackRemember(Player* bot);
+    // Maraudon orange step 286: a leashed member keeps the row's keep-out + kStandLeashRingClearYd from every ringed unit
+    // (StandPullLeashPolicy.h). StandLeashEndRinged: the point lies in an ordinary keep-out ring OR in that wider clear radius (every
+    // leash walk and hold point asks it). StandLeashRingStepOut: a leashed member inside the clear radius gets the point to step out
+    // to (one per kStandPullWalkBackMs), false when it is clear or not leashed.
+    bool StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z);
+    bool StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz);
     // dmn-r10 (Codex r10): the ONE gate of the core chase (MoveChase: its generator plans and re-plans its own route, which no guard
     // reads). True while a leash holds the member with an idle pack near the straight line to `target` (aggro radius plus
     // kStandLeashChaseSlackYd; no target: any idle unit in the read): no core chase or follow starts or goes on (ChaseTo walks the

@@ -30,7 +30,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         fn = body(ORDERS, "bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
         cast = fn.index("bot->IsNonMeleeSpellCast(false, false, true)")
         call = fn.index("ai::StandPullLeashSupervise(ai, bot, wx, wy, wz)")
-        move = fn.index("MovePointCompat(")
+        move = fn.index("MovePointCompat(", call)  # the walk back (the ring step-out before it is its own)
         self.assertLess(cast, call)  # every member, not only healers, and before the throttle stamps
         self.assertLess(call, move)
 
@@ -39,7 +39,7 @@ class StandPullLeashWiringTest(unittest.TestCase):
         heal = fn.index("PlayerbotAI::IsHeal(bot, true)")
         self.assertIn('ai->GetRange("spell")', fn[heal:])
         self.assertIn("IsInLineOfSightCompat(", fn[heal:])
-        self.assertLess(heal, fn.index("MovePointCompat("))
+        self.assertLess(heal, fn.index("MovePointCompat(", heal))
 
     def test_engine_tick_runs_the_supervision(self):
         fn = body(ORDERS, "void BeforeEngineTick(Player* bot, PlayerbotAI* ai)", "\n}\n")
@@ -788,6 +788,33 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         away = body(RUN_POLICY, "inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)")
         self.assertIn("if (f.engagedRead && (!haveEngaged || allSettled))", away)
         self.assertIn("if (f.engagedRead && haveEngaged && allSettled && !r.standLeashArrived)", away)
+
+    def test_ringed_pack_intercept_and_member_ring_clear(self):
+        # Maraudon orange step 286: the tank meets a keep-out-row pack in front of the stand; leashed members keep keep-out + 2 yd.
+        hold = body(RUN_POLICY, "inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)")
+        self.assertIn("StandHoldTargetPoint(r, f, *st, hx, hy, hz);", hold)
+        self.assertIn("r.standHoldWalkOrder = WalkOrder(f.carrier, hx, hy, hz);", hold)
+        self.assertIn("if (holdAway <= kHoldReturnYd)", hold)
+        pick = body(RUN_POLICY, "inline void StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, float& x, float& y, float& z)")
+        self.assertIn("ai::FindCreatureAuraKeepout(r.plan->map, u.entry)", pick)
+        self.assertIn("ai::StandHoldInterceptPoint(", pick)
+        self.assertIn("r.standHoldInterceptOn = true;", pick)
+        pol = (ROOT / "ai/playerbot/policy/combat/StandPullLeashPolicy.h").read_text()
+        self.assertIn("constexpr float kStandLeashRingClearYd = 2.0f;", pol)
+        self.assertIn("constexpr float kStandHoldInterceptYd = 10.0f;", pol)
+        glue = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.cpp").read_text()
+        end = body(glue, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z)")
+        self.assertIn("PossibleTriggersValue::EndPointRinged(ai, x, y, z, nullptr, false)", end)
+        self.assertIn("StandLeashInRing(x, y, units)", end)
+        # every leash ring check goes through it (the reach verdict, the destination judge, the tether walk)
+        self.assertEqual(glue.count("ai::StandLeashEndRinged(ai,"), 3)
+        step = body(glue, "bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)")
+        self.assertIn("PlayerbotAI::IsTank(bot, true) || !StandLeashHoldsMember(ai, bot)", step)
+        self.assertIn("StandLeashRingStepOutPoint(", step)
+        orders = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
+        sup = body(orders, "bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
+        self.assertLess(sup.index("ai::StandLeashRingStepOut(ai, bot, wx, wy, wz)"), sup.index("ai::StandPullLeashSupervise(ai, bot, wx, wy, wz)"))
+        self.assertIn("return !ai::StandLeashEndRinged(ai, wx, wy, wz) &&", body(orders, "bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)"))
 
 
 if __name__ == "__main__":

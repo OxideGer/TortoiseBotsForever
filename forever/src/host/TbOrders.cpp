@@ -93,7 +93,7 @@
 // #945 r5: ReachTargetActions.cpp (the stand-pull leash's per-tick supervision, SuperviseStandLeash below).
 namespace ai { bool StandPullLeashSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz); }
 // dmn-r10: the one stand-leash policy's per-tick supervision (ReachTargetActions.cpp, GenericActions.cpp).
-namespace ai { void StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot); void StandLeashPetSupervise(PlayerbotAI* ai, Player* bot);
+namespace ai { bool StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z); bool StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz); void StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot); void StandLeashPetSupervise(PlayerbotAI* ai, Player* bot);
               bool StandLeashWalkBackVetoed(PlayerbotAI* ai, Player* bot, float x, float y, float z); void StandLeashWalkBackRemember(Player* bot); }
 // #1088 r4: ReachTargetActions.cpp (the party walks' live-mine-ring check, asked by PartyWalkAllowed below).
 namespace ai { bool StandPullWalkEntersMineRing(Player* bot, float x, float y, float z); }
@@ -608,7 +608,7 @@ bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)
     Player* const bot = ai ? ai->GetBot() : nullptr;
     if (!bot || !sPlayerbotAIConfig.avoidCreatureAuras)
         return true;
-    return !PossibleTriggersValue::EndPointRinged(ai, wx, wy, wz, nullptr, false) &&
+    return !ai::StandLeashEndRinged(ai, wx, wy, wz) &&
         !ai::StandPullWalkEntersMineRing(bot, wx, wy, wz);
 }
 
@@ -695,6 +695,18 @@ bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)
     // Nobody is walked mid-cast (a walk cancels it): a caster is moved in the gap between two casts.
     if (bot->IsNonMeleeSpellCast(false, false, true))
         return false;
+    // Maraudon 286: a leashed member inside a ringed unit's clear radius (keep-out + 2 yd) steps out first, healer included (a ring's
+    // damage outweighs the heal-reach walk below), through the same walk checks as the walk back.
+    if (ai::StandLeashRingStepOut(ai, bot, wx, wy, wz))
+    {
+        if (!PartyWalkAllowed(ai, wx, wy, wz) || ai::StandLeashWalkBackVetoed(ai, bot, wx, wy, wz))
+            return false;
+        MovePointCompat(*bot->GetMotionMaster(), 0, wx, wy, wz, MOVE_PATHFINDING);
+        RecordGuardedPartyWalk(bot, wx, wy, wz);
+        ai::StandLeashWalkBackRemember(bot);
+        sLog.outString("TortoiseBots: the stand-pull leash steps %s out of a keep-out ring (%.1f %.1f %.1f)", bot->GetName().c_str(), wx, wy, wz);
+        return true;
+    }
     if (!ai::StandPullLeashSupervise(ai, bot, wx, wy, wz))
         return false;
     // A healer is not sent where it could not reach or see the tank (the heal reach walks it to the tank; a walk back and a

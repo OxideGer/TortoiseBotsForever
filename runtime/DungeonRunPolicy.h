@@ -61,6 +61,7 @@
 #include "../ai/playerbot/policy/combat/RangedApproachPolicy.h"
 #include "../ai/playerbot/policy/combat/RunnerFinishPolicy.h"
 #include "../ai/playerbot/policy/combat/StandPullLeashPolicy.h"
+#include "../ai/playerbot/policy/loot/CreatureAuraKeepoutPolicy.h" // StandHoldTargetPoint: the keep-out rows
 #include "../ai/playerbot/policy/combat/RunnerLiquidPolicy.h"
 #include "../ai/playerbot/policy/dungeon/NoMotionGuardPolicy.h"
 #include "../ai/playerbot/policy/dungeon/PartialRouteStallPolicy.h"
@@ -3483,6 +3484,8 @@ struct Run
     std::uint32_t standHoldEngagedMs = 0;
     bool standHoldKeeps = false;
     bool standHoldReleased = false;
+    bool standHoldInterceptOn = false;      // Maraudon 286: the tank's meeting point with a ringed pack (latched for the fight)
+    float standHoldInterceptX = 0.0f, standHoldInterceptY = 0.0f, standHoldInterceptZ = 0.0f;
     bool standHoldEmergency = false;       // dmn-r12: the release was an emergency (tank hurt, a member hit or hurt), not the timeout, the distance or spent walks
     bool standHoldWalked = false;
     std::uint32_t standHoldWalkMs = 0;
@@ -5851,6 +5854,7 @@ inline void ResetStep(Run& r)
     r.standHoldKeeps = false;
     r.standHoldReleased = false;
     r.standHoldEmergency = false;
+    r.standHoldInterceptOn = false;
     r.standHoldWalked = false;
     r.standHoldWalkMs = 0;
     r.standHoldWalkAwayYd = 0.0f;
@@ -15624,6 +15628,7 @@ inline void ClearStandTankHold(Run& r)
     r.standHoldKeeps = false;
     r.standHoldReleased = false;
     r.standHoldEmergency = false;
+    r.standHoldInterceptOn = false;
     r.standHoldWalked = false;
     r.standHoldWalkMs = 0;
     r.standHoldWalkAwayYd = 0.0f;
@@ -15679,6 +15684,55 @@ inline void ArmStandTankHold(Run& r, const Facts& f, bool fromStand)
 // and its distance from the stand). Then, with AiPlayerbot.DungeonRunStandPullLeash, a tank off the stand is walked back to it once
 // the pack is engaged and the party has joined (StandHoldPartyJoined), and the host keeps its run hold there (StandTankHoldKeeps) until a release. The hold goes with the fight's end,
 // the step's change, a dead lead bot, or a pull that drew no fight in kPullNoFightMs. True when this tick sends the walk (`order`).
+// Maraudon orange step 286: where the tank holds. The stand, or (a pack with a creature keep-out row engaged) the point
+// kStandHoldInterceptYd in front of it toward the nearest ringed unit, latched for the fight: the pack stops at the tank there, and the
+// members held within kStandPullHoldYd of the stand stay out of the rings. Logged once.
+inline void StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, float& x, float& y, float& z)
+{
+    x = st.x;
+    y = st.y;
+    z = st.z;
+    if (r.standHoldInterceptOn)
+    {
+        x = r.standHoldInterceptX;
+        y = r.standHoldInterceptY;
+        z = r.standHoldInterceptZ;
+        return;
+    }
+    if (!r.plan)
+        return;
+    std::vector<ai::StandLeashRingUnit> ringed;
+    for (const UnitFact& u : f.engagedUnits)
+    {
+        if (!u.guid || !u.hostile)
+            continue;
+        ai::CreatureAuraKeepout const* const row = ai::FindCreatureAuraKeepout(r.plan->map, u.entry);
+        if (!row)
+            continue;
+        ai::StandLeashRingUnit ru;
+        ru.x = u.x;
+        ru.y = u.y;
+        ru.z = u.z;
+        ru.keepout = row->keepoutRadius;
+        ringed.push_back(ru);
+    }
+    float ix = 0.0f, iy = 0.0f, iz = 0.0f;
+    if (!ai::StandHoldInterceptPoint(st.x, st.y, st.z, ringed, ix, iy, iz))
+        return;
+    r.standHoldInterceptOn = true;
+    r.standHoldInterceptX = ix;
+    r.standHoldInterceptY = iy;
+    r.standHoldInterceptZ = iz;
+    x = ix;
+    y = iy;
+    z = iz;
+    Run::EventNote event;
+    event.name = "stand-pull-intercept";
+    event.why = "stand pull: the pack carries a creature keep-out row: the tank meets it at " + StandHoldPoint(ix, iy, iz) + ", " +
+        std::to_string(static_cast<int>(ai::kStandHoldInterceptYd)) + " yd in front of the stand " + StandHoldPoint(st.x, st.y, st.z);
+    r.runEvents.push_back(event);
+}
+
 inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
 {
     r.standHoldKeeps = false;
@@ -15781,15 +15835,19 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
     r.standHoldKeeps = true;
     // The hold "keeps" only a run hold a walk placed: a tank that opens and stays within kHoldReturnYd of the stand is never walked, so there is
     // none to keep. By design: the stand leash's own reach rules hold the party, and the tank may roam this far (accepted leash design).
-    if (away <= kHoldReturnYd)
+    // Maraudon 286: the hold point is the stand, or the meeting point in front of it against a pack with a keep-out row.
+    float hx = st->x, hy = st->y, hz = st->z;
+    StandHoldTargetPoint(r, f, *st, hx, hy, hz);
+    float const holdAway = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, hx, hy, hz);
+    if (holdAway <= kHoldReturnYd)
         return;
     if (r.standHoldWalked && r.runMs - r.standHoldWalkMs < kRunWalkStallMs)
         return;
     // Each walk is an ordinary `come` (a reset of the bot's AI and targets): a tank that is making way back (nearer the stand by
     // kStandHoldProgressYd since the last walk or the last look) is left to walk; a second walk goes out only for a stalled tank.
-    if (r.standHoldWalked && away <= r.standHoldWalkAwayYd - kStandHoldProgressYd)
+    if (r.standHoldWalked && holdAway <= r.standHoldWalkAwayYd - kStandHoldProgressYd)
     {
-        r.standHoldWalkAwayYd = away;
+        r.standHoldWalkAwayYd = holdAway;
         r.standHoldWalkMs = r.runMs;
         return;
     }
@@ -15807,10 +15865,10 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
         return;
     }
     // The walk is only built here: StandHoldWalkCommit sends it when nothing else of the tick sent an order, so the rest of the tick runs.
-    r.standHoldWalkOrder = WalkOrder(f.carrier, st->x, st->y, st->z);
-    r.standHoldWalkOrderAwayYd = away;
-    r.standHoldWalkWhy = "stand pull: the pack is engaged and the tank stands " + Num(away) + " yd from the stand: walking it back to " +
-        StandHoldPoint(st->x, st->y, st->z);
+    r.standHoldWalkOrder = WalkOrder(f.carrier, hx, hy, hz);
+    r.standHoldWalkOrderAwayYd = holdAway;
+    r.standHoldWalkWhy = "stand pull: the pack is engaged and the tank stands " + Num(holdAway) + " yd from " + (r.standHoldInterceptOn ? "its meeting point" : "the stand") +
+        ": walking it back to " + StandHoldPoint(hx, hy, hz);
 }
 
 // The walk back StandTankHoldTick built this tick goes out when no other order of the tick took the tick's one slot (Tick, after the body).

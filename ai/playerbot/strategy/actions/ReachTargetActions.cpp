@@ -12,7 +12,9 @@
 #include "MoveSpline.h"
 #include "PathGenerator.h"
 #include "host/run/TbRunPlan.h"
+#include <list>
 #include <unordered_map>
+#include <vector>
 
 namespace
 {
@@ -233,8 +235,7 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
     if (verdict != StandPullReach::Free && sPlayerbotAIConfig.avoidCreatureAuras)
     {
         bool const here = verdict == StandPullReach::Hold;
-        bool const endRinged = PossibleTriggersValue::EndPointRinged(ai, here ? facts.bx : wx, here ? facts.by : wy,
-            here ? facts.bz : wz, nullptr, false);
+        bool const endRinged = ai::StandLeashEndRinged(ai, here ? facts.bx : wx, here ? facts.by : wy, here ? facts.bz : wz);
         verdict = StandPullRingVerdict(verdict, sPlayerbotAIConfig.avoidCreatureAuras, endRinged);
         if (verdict == StandPullReach::Free)
             return 0;
@@ -489,6 +490,64 @@ bool ai::StandLeashHoldsMember(PlayerbotAI* ai, Player* bot)
     return StandLeashFacts(ai, bot, StandLeashSource::PointMove, leash, f);
 }
 
+// The listed keep-out creatures of the bot's cached "possible triggers" list (the 15 yd read the ring checks use), with their rows.
+static void StandLeashRingUnitsOf(PlayerbotAI* ai, std::vector<ai::StandLeashRingUnit>& out)
+{
+    if (!sPlayerbotAIConfig.avoidCreatureAuras || !ai || !ai->GetAiObjectContext())
+        return;
+    for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible triggers")->Get())
+    {
+        Unit* const unit = ai->GetUnit(guid);
+        ai::CreatureAuraKeepout const* const row = PossibleTriggersValue::KeepoutFor(unit);
+        if (!row)
+            continue;
+        ai::StandLeashRingUnit ru;
+        ru.x = unit->GetPositionX();
+        ru.y = unit->GetPositionY();
+        ru.z = unit->GetPositionZ();
+        ru.keepout = row->keepoutRadius;
+        out.push_back(ru);
+    }
+}
+
+bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z)
+{
+    if (!sPlayerbotAIConfig.avoidCreatureAuras || !ai)
+        return false;
+    if (PossibleTriggersValue::EndPointRinged(ai, x, y, z, nullptr, false))
+        return true;
+    std::vector<StandLeashRingUnit> units;
+    StandLeashRingUnitsOf(ai, units);
+    return StandLeashInRing(x, y, units);
+}
+
+bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)
+{
+    if (!sPlayerbotAIConfig.avoidCreatureAuras || !ai || !bot || !bot->IsAlive() || !bot->IsInWorld() || !bot->IsInCombat() ||
+        PlayerbotAI::IsTank(bot, true) || !StandLeashHoldsMember(ai, bot))
+        return false;
+    std::vector<StandLeashRingUnit> units;
+    StandLeashRingUnitsOf(ai, units);
+    if (units.empty())
+        return false;
+    float ox = 0.0f, oy = 0.0f;
+    if (!StandLeashRingStepOutPoint(bot->GetPositionX(), bot->GetPositionY(), units, ox, oy))
+        return false;
+    thread_local std::unordered_map<uint64, uint32> lastStep;
+    uint32 const now = WorldTimer::getMSTime();
+    uint64 const key = TortoiseBots::guid::Key(bot->GetGUID());
+    auto const last = lastStep.find(key);
+    if (last != lastStep.end() && now - last->second < kStandPullWalkBackMs)
+        return false;
+    if (lastStep.size() > 4096)
+        lastStep.clear();
+    lastStep[key] = now;
+    wx = ox;
+    wy = oy;
+    wz = bot->GetPositionZ();
+    return true;
+}
+
 bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot, WorldObject* target)
 {
     // The core chase / follow cannot state its route: it is held when an idle pack's aggro radius (widened by kStandLeashChaseSlackYd)
@@ -558,7 +617,7 @@ ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(PlayerbotAI* ai, Player
     StandLeashMoveVerdict verdict = StandLeashJudgeMove(leash, f);
     // The creature keep-out ring wins over the stand (#1088 r3): read only for a move that would be held or sent to the edge.
     if (verdict.move != StandLeashMove::Allow && sPlayerbotAIConfig.avoidCreatureAuras &&
-        PossibleTriggersValue::EndPointRinged(ai, x, y, z, nullptr, false))
+        ai::StandLeashEndRinged(ai, x, y, z))
     {
         f.endPointRinged = true;
         verdict = StandLeashJudgeMove(leash, f);
@@ -1069,7 +1128,7 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
     // throttle slot, not one per tick. What it must not do is hold the member's target for a move it did not make: no target hold.
     // #1083 (Gnomeregan's mine rings) is part of the same veto, on the final point and before the hold: a tether walk that crosses
     // into a live mine's ring is refused here as well, so the walk-back never leads the member into the blast.
-    if ((sPlayerbotAIConfig.avoidCreatureAuras && PossibleTriggersValue::EndPointRinged(ai, wx, wy, wz, nullptr, false)) ||
+    if ((sPlayerbotAIConfig.avoidCreatureAuras && ai::StandLeashEndRinged(ai, wx, wy, wz)) ||
         StandPullWalkEntersMineRing(bot, wx, wy, wz))
         return false;
     // The unit the member fights: no pick and no reach toward it for a while (it was shot from outside the bound).

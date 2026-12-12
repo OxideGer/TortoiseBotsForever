@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 // Pure policy for the party around a stand-pull row's stand (issue #945).
 //
@@ -633,5 +634,107 @@ namespace ai
         if (l.crewYd > 0.0f && d <= l.crewYd)
             return StandPullReach::Free;
         return StandPullReach::Hold;
+    }
+
+    // Maraudon orange step 286 (12-12, run maro-sl4a-0956): four Creeping Sludges (Poison Shock, ~200 nature every 2 s within 5 yd, a
+    // keep-out row in CreatureAuraKeepoutPolicy.h) walked onto the tank on the stand while every member was held within kStandPullHoldYd
+    // of it: the members stood in overlapping rings and a rogue died 2.8 yd from one. Two rules, both only where a keep-out row exists:
+    // 1. A member keeps keep-out + kStandLeashRingClearYd from every ringed unit while it is leashed (the leash gives way to the clear
+    //    point: StandLeashRingStepOutPoint, and no leash walk ends inside that ring: StandLeashInRing).
+    // 2. The tank meets such a pack kStandHoldInterceptYd in front of the stand, toward the pack, instead of walking back onto it
+    //    (StandHoldInterceptPoint), so the pack stops at the tank and the members on the stand stay out of the rings.
+    constexpr float kStandLeashRingClearYd = 2.0f;    // past the row's keep-out radius
+    constexpr float kStandHoldInterceptYd = 10.0f;    // the tank meets a ringed pack this far in front of the stand
+
+    struct StandLeashRingUnit
+    {
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        float keepout = 0.0f; // the row's keep-out radius (yd)
+    };
+
+    inline float StandLeashRingClearRadius(float keepout)
+    {
+        return keepout + kStandLeashRingClearYd;
+    }
+
+    // The point (2D, centre measure like the ring) lies inside a ringed unit's clear radius.
+    inline bool StandLeashInRing(float px, float py, std::vector<StandLeashRingUnit> const& units)
+    {
+        for (StandLeashRingUnit const& u : units)
+        {
+            float const dx = u.x - px, dy = u.y - py;
+            if (std::sqrt(dx * dx + dy * dy) < StandLeashRingClearRadius(u.keepout))
+                return true;
+        }
+        return false;
+    }
+
+    // Where a member standing at (bx, by) inside a ring steps to: pushed out along the ray from the unit to the member to the clear
+    // radius plus kStandPullEdgeMarginYd, unit by unit, repeated while another ring holds the point (the rings overlap). False: the
+    // member is clear (or no clear point was found in kStandLeashRingPushes pushes: the caller then leaves it to its own step-out).
+    constexpr int kStandLeashRingPushes = 6;
+    inline bool StandLeashRingStepOutPoint(float bx, float by, std::vector<StandLeashRingUnit> const& units, float& ox, float& oy)
+    {
+        if (!StandLeashInRing(bx, by, units))
+            return false;
+        float px = bx, py = by;
+        for (int i = 0; i < kStandLeashRingPushes && StandLeashInRing(px, py, units); ++i)
+            for (StandLeashRingUnit const& u : units)
+            {
+                float dx = px - u.x, dy = py - u.y;
+                float const d = std::sqrt(dx * dx + dy * dy);
+                float const want = StandLeashRingClearRadius(u.keepout) + kStandPullEdgeMarginYd;
+                if (d >= want)
+                    continue;
+                if (d < 0.01f)
+                {
+                    dx = 1.0f;
+                    dy = 0.0f;
+                }
+                else
+                {
+                    dx /= d;
+                    dy /= d;
+                }
+                px = u.x + dx * want;
+                py = u.y + dy * want;
+            }
+        if (StandLeashInRing(px, py, units))
+            return false;
+        ox = px;
+        oy = py;
+        return true;
+    }
+
+    // The tank's meeting point with a ringed pack: kStandHoldInterceptYd from the stand on the line to the nearest ringed unit (never
+    // past the unit itself: one yard short of it), z interpolated along that line. False: no ringed unit, or it stands within a yard
+    // of the stand (the tank stays on the stand).
+    inline bool StandHoldInterceptPoint(float sx, float sy, float sz, std::vector<StandLeashRingUnit> const& units,
+        float& ix, float& iy, float& iz)
+    {
+        bool have = false;
+        float best = 0.0f;
+        StandLeashRingUnit near;
+        for (StandLeashRingUnit const& u : units)
+        {
+            float const dx = u.x - sx, dy = u.y - sy;
+            float const d = std::sqrt(dx * dx + dy * dy);
+            if (!have || d < best)
+            {
+                have = true;
+                best = d;
+                near = u;
+            }
+        }
+        if (!have)
+            return false;
+        float const reach = best - 1.0f < kStandHoldInterceptYd ? best - 1.0f : kStandHoldInterceptYd;
+        if (reach < 1.0f)
+            return false;
+        float const k = reach / best;
+        ix = sx + (near.x - sx) * k;
+        iy = sy + (near.y - sy) * k;
+        iz = sz + (near.z - sz) * k;
+        return true;
     }
 }

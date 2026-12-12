@@ -46613,6 +46613,86 @@ static Facts EngagedStandFacts(const Facts& base, float tankDx)
     return f;
 }
 
+// Maraudon orange step 286 (12-12): a pack with a creature keep-out row (4 Creeping Sludges, Poison Shock within 5 yd) walks onto the tank
+// on the stand while the members stand within kStandPullHoldYd of it, in overlapping rings. The tank meets the pack
+// kStandHoldInterceptYd in front of the stand (never past the unit), latched for the fight; a pack without a row is met on the stand
+// as before; and a leashed member keeps the row's keep-out + kStandLeashRingClearYd from every ringed unit.
+static std::vector<ai::StandLeashRingUnit> SludgeRings(float cx, float cy, float cz)
+{
+    ai::CreatureAuraKeepout const& sludge = *ai::FindCreatureAuraKeepout(349, 12222);
+    std::vector<ai::StandLeashRingUnit> v;
+    for (int i = 0; i < 4; ++i)
+    {
+        ai::StandLeashRingUnit u;
+        u.x = cx + 0.8f * static_cast<float>(i % 2);
+        u.y = cy + 0.8f * static_cast<float>(i / 2);
+        u.z = cz;
+        u.keepout = sludge.keepoutRadius;
+        v.push_back(u);
+    }
+    return v;
+}
+
+static void TestStandLeashSludgePackInterceptAndRingClear()
+{
+    // Pure rows: the clear radius is the row's keep-out + 2 (10 yd for the sludge), and a point inside it is in the ring.
+    float const keepout = ai::FindCreatureAuraKeepout(349, 12222)->keepoutRadius;
+    CHECK(ai::StandLeashRingClearRadius(keepout) == keepout + ai::kStandLeashRingClearYd);
+    std::vector<ai::StandLeashRingUnit> const rings = SludgeRings(10.0f, 0.0f, 0.0f);
+    CHECK(ai::StandLeashInRing(10.0f + ai::StandLeashRingClearRadius(keepout) - 0.5f, 0.0f, rings));
+    CHECK(!ai::StandLeashInRing(10.0f + 0.8f + ai::StandLeashRingClearRadius(keepout) + 0.1f, 0.0f, rings) ||
+          ai::StandLeashInRing(10.0f, 0.0f, rings)); // (a point past every unit's clear radius is clear)
+    // A member on the stand 2.8 yd from a sludge (the rogue of run maro-sl4a-0956): the step-out point is clear of EVERY ring.
+    float ox = 0.0f, oy = 0.0f;
+    CHECK(ai::StandLeashRingStepOutPoint(7.2f, 0.0f, rings, ox, oy));
+    CHECK(!ai::StandLeashInRing(ox, oy, rings));
+    for (ai::StandLeashRingUnit const& u : rings)
+        CHECK(std::sqrt((ox - u.x) * (ox - u.x) + (oy - u.y) * (oy - u.y)) >= ai::StandLeashRingClearRadius(u.keepout));
+    // A member already clear of every ring is not moved; no unit: not moved.
+    CHECK(!ai::StandLeashRingStepOutPoint(-20.0f, 0.0f, rings, ox, oy));
+    CHECK(!ai::StandLeashRingStepOutPoint(7.2f, 0.0f, {}, ox, oy));
+    // The meeting point: 10 yd in front of the stand toward the nearest ringed unit, z along the line; a unit nearer than 11 yd is met a
+    // yard short of it; one on the stand (no direction) is no meeting point.
+    float ix = 0.0f, iy = 0.0f, iz = 0.0f;
+    CHECK(ai::StandHoldInterceptPoint(0.0f, 0.0f, 5.0f, SludgeRings(25.0f, 0.0f, 9.0f), ix, iy, iz));
+    CHECK(std::fabs(ix - 10.0f) < 0.01f && std::fabs(iy) < 0.01f && std::fabs(iz - 7.4f) < 0.01f);
+    CHECK(ai::StandHoldInterceptPoint(0.0f, 0.0f, 0.0f, SludgeRings(6.0f, 0.0f, 0.0f), ix, iy, iz));
+    CHECK(std::fabs(ix - 5.0f) < 0.01f);
+    CHECK(!ai::StandHoldInterceptPoint(0.0f, 0.0f, 0.0f, SludgeRings(1.5f, 0.0f, 0.0f), ix, iy, iz));
+    CHECK(!ai::StandHoldInterceptPoint(0.0f, 0.0f, 0.0f, {}, ix, iy, iz));
+
+    // The run: the tank 25 yd off the stand, the sludge pack engaged 14 yd in front of it. The walk goes to the meeting point, not the stand.
+    DungeonPlan plan = PatrolPullPlan();
+    plan.map = 349;
+    Run r = Start(&plan, 1);
+    Facts calm = PatrolPullFacts(18.0f);
+    calm.standPullLeash = true;
+    calm.members = {StandMember("Tanky", 0.0f)};
+    CHECK(Tick(r, calm) == "pullback 9");
+    Facts fight = EngagedStandFacts(calm, 25.0f);
+    fight.standPullLeash = true;
+    fight.engagedUnits[0].entry = 12222;
+    fight.engagedUnits[0].x = -12250.0f + 14.0f;
+    fight.engagedUnits[0].y = -1497.5f;
+    fight.engagedUnits[0].z = 132.8f;
+    CHECK(Tick(r, fight) == "walk Tanky -12240.0 -1497.5 132.8");
+    CHECK(r.standHoldInterceptOn && CountEvents(r, "stand-pull-intercept") == 1);
+    // The tank at the meeting point is home: nothing is sent, and the point stays (latched) when the pack moves.
+    Facts home = fight;
+    home.leadX = -12240.0f;
+    home.engagedUnits[0].x = -12238.0f;
+    for (int i = 0; i < 8; ++i)
+        CHECK(Tick(r, home).empty());
+    CHECK(StandTankHoldKeeps(r) && CountEvents(r, "stand-pull-intercept") == 1);
+    // The same fight against a pack without a keep-out row: the walk goes to the stand as before.
+    Run plain = Start(&plan, 1);
+    CHECK(Tick(plain, calm) == "pullback 9");
+    Facts plainFight = fight;
+    plainFight.engagedUnits[0].entry = 14750;
+    CHECK(Tick(plain, plainFight) == "walk Tanky -12250.0 -1497.5 132.8");
+    CHECK(!plain.standHoldInterceptOn && CountEvents(plain, "stand-pull-intercept") == 0);
+}
+
 static void TestStandPullTankWalksBackToTheStandOnceEngaged()
 {
     DungeonPlan plan = PatrolPullPlan();
@@ -68347,6 +68427,7 @@ int main()
     TestStandLeashGiveUpCountsEachUnitsHpOnce();
     TestStandLeashMembersFreeWhileTheLeadRoams();
     TestStandPullWithNoLineOfSightPausesInsteadOfWalkingOff();
+    TestStandLeashSludgePackInterceptAndRingClear();
     TestStandPullTankWalksBackToTheStandOnceEngaged();
     TestStandPullTankHoldReleases();
     TestStandPullTankHoldYieldsToAnotherRule();
