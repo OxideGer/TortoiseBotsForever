@@ -37070,7 +37070,8 @@ static void TestWaitClearWalkerPullIsStationary()
         Facts f = Party(0);
         f.waitWalkerShotYd = 0.0f;                     // no shot yet: the wait only waits
         f.waitClearSpawns = {Walker(20.0f)};
-        Tick(r, f, 28 * 1000);                         // 28 s of the 30 s wait: nothing out yet
+        Tick(r, f);                                    // the wait starts its clock
+        Tick(r, f, 26 * 1000);                         // about 27 s of the 30 s wait: nothing out yet
         CHECK(r.state == State::Running);
         f.waitWalkerShotYd = 30.0f;                    // the walker is in the shot now
         CHECK(Tick(r, f) == "pullback 119 stand");     // the pull goes out two seconds short of the deadline
