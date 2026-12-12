@@ -245,5 +245,30 @@ class ReviewRoundEight(unittest.TestCase):
         self.assertEqual(pure.count("FailureOf("), 3)
 
 
+class ReviewRoundNine(unittest.TestCase):
+    """Codex r9 on ee3af82f8 (round 10, the cap)."""
+
+    def test_the_stay_of_a_bot_led_run_withdraws_the_stand_pull_too(self):
+        orders = (ROOT / "forever" / "src" / "host" / "TbOrders.cpp").read_text()
+        at = orders.index('if (o.verb == "stay")')
+        stay = orders[at:orders.index("}", orders.index('act("stay chat shortcut"', at))]
+        self.assertLess(stay.index("IsCommandStationary()"), stay.index('act("stay chat shortcut"'))
+        self.assertIn("CancelStationaryPull();", stay)
+        run_orders = (ROOT / "forever" / "src" / "host" / "run" / "TbRunOrders.cpp").read_text()
+        self.assertIn('ctx.commander.IsEmpty()) ? "stay" : "follow"', run_orders)
+
+    def test_the_pull_action_revets_the_walker_before_the_opener(self):
+        actions = (ROOT / "ai" / "playerbot" / "strategy" / "actions" / "PullActions.cpp").read_text()
+        at = actions.index("bool PullAction::Execute(Event& event)")
+        body = actions[at:actions.index("bool PullAction::isPossible()", at)]
+        vet = body.index("TortoiseBots::run::WaitWalkerStillVetted(bot, target)")
+        self.assertIn("!strategy->HasPullActionCast()", body[vet - 200:vet])
+        self.assertIn("CancelStationaryPull();", body[vet:vet + 120])
+        self.assertLess(vet, body.index('DoSpecificAction("reach pull"'))
+        self.assertLess(vet, body.index("DoSpecificAction(actionName, event, true)"))
+        plan = (ROOT / "forever" / "src" / "host" / "run" / "TbRunPlan.h").read_text()
+        self.assertIn("bool WaitWalkerStillVetted(Player* lead, Unit* walker);", plan)
+
+
 if __name__ == "__main__":
     unittest.main()

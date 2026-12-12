@@ -1200,6 +1200,11 @@ std::string RunVerb(Player* bot, PlayerbotAI* ai, Order const& o)
         // The sight pull's own stay on a straggler (PlaceLosStragglerHold), the pull's hold by its serial, released with it (ReleaseLosPullHold).
         if (o.losSerial != 0)
             return PlaceLosStragglerHold(bot, ai, o) ? "ok" : "fail:strategy-not-registered:stay";
+        // A bot-led run withdraws its wait's walker pull on the tank with `stay` (the run's `follow` of the lead is a `stay` there,
+        // TbRunOrders.cpp): the stand pull still queued or active ends here, as it does on `follow`.
+        if (ai::PullStrategy* standPull = ai::PullStrategy::Get(ai))
+            if (standPull->IsCommandStationary())
+                standPull->CancelStationaryPull();
         bool const stayed = act("stay chat shortcut", Event("tb order", std::string(), owner));
         if (stayed)
             NoteRunHold(bot, ai, o);
