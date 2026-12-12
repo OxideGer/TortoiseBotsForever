@@ -2792,7 +2792,7 @@ struct Facts
     // AiPlayerbot.DungeonRunStandPullPlainFallback (#1028): a non-boss stand pull whose patroller never came into shot within
     // its wait pulls it as a plain pull, as before. Off (the default): the run pauses naming the patroller instead (a patrol is
     // exactly what walks into the party later); `.bot run resume` then pulls it plain. A row with kPlanFlagStandPullNoWalk
-    // pauses whatever this says.
+    // pauses whatever this says (its resume waits another lap at the stand, never a plain pull: #1248).
     bool standPullPlainFallback = false;
 };
 
@@ -9601,6 +9601,8 @@ inline std::string UnreachableMoveStopNote(const Run& r)
         std::to_string(r.unreachableMovePauses) + " times: " + r.unreachableMovePoint;
 }
 
+inline void StandPullResumeLap(Run& r); // defined with the stand-pull gate below (#1248)
+
 inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
 {
     if (r.state != State::Paused)
@@ -9685,6 +9687,7 @@ inline bool Resume(Run& r, ResumeKind kind = ResumeKind::Player)
     bool const standRefusedKept = r.standRefused;
     ResetStep(r);
     r.standPullShotGuid = 0; // a resume never keeps a stale in-shot authorization
+    StandPullResumeLap(r);   // a no-walk stand pull row waits one more lap at its stand, never a plain pull (#1248)
     // A step that is never skipped starts its refusals over: the next one may
     // search a stand-in from the lead bot's new spot and hop it off an island.
     // A plain move keeps them, so its second refusal skips it (r22-19z40).
@@ -23824,10 +23827,31 @@ inline void MarkStandPullSpent(Run& r)
 }
 
 // A stand-pull pull row with kPlanFlagStandPullNoWalk (StandPullNoWalk, above): every fallback pauses once, naming the unit
-// and why (StandPullCannotShootLine); `.bot run resume` then pulls it as a plain pull.
-inline std::string StandPullCannotShootLine(const std::string& unit, const std::string& why)
+// and why (StandPullCannotShootLine). `.bot run resume` then gives the row one more lap at the stand (StandPullResumeLap);
+// only a row with no stand at all (plainOnResume) has nothing to wait at, and its resume pulls it as a plain pull.
+inline std::string StandPullCannotShootLine(const std::string& unit, const std::string& why, bool plainOnResume = false)
 {
-    return "stand pull: " + unit + " cannot be shot from the stand (" + why + "); .bot run resume pulls it as a plain pull";
+    return "stand pull: " + unit + " cannot be shot from the stand (" + why + "); .bot run resume " +
+        (plainOnResume ? "pulls it as a plain pull" : "waits another lap at the stand for it");
+}
+
+// #1248 (Dire Maul North step 93): the resume of a paused kPlanFlagStandPullNoWalk row that HAS a stand. The pause spent the
+// gate (MarkStandPullSpent), and a spent gate made the resume a plain pull of the patroller wherever it walked its lap: the
+// tank ran 69.9 yd off the stand and pulled a whole ledge. The resume gives the gate back instead: the row goes back to the
+// stand and waits one lap again for the patroller to come into shot, and pauses again (same reason) when it still cannot be
+// shot. Nothing is pulled from beyond the stand's own pull leash. A row with no stand keeps the plain pull (nothing to wait at).
+inline void StandPullResumeLap(Run& r)
+{
+    const PlanStep* const s = Current(r);
+    if (!s || !r.standPullNoWalkAsked || !StandPullNoWalk(*s) || !StandPullPullRow(r) || !StandPullStand(r, *s))
+        return;
+    r.standPullMs = 0;
+    r.standPullOtherMs = 0;
+    r.standPullBlockerGuid = 0;
+    r.standPullBlockerMs = 0;
+    r.standPullCapMs = 0;
+    r.standPullNoWalkAsked = false;
+    r.standPullAwayExtraMs = 0;
 }
 
 // The current row's own creatures by spawn id, and the formations they walk in, for the chase veto of the map threads
@@ -24086,7 +24110,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     {
         MarkStandPullSpent(r);
         held = true;
-        Pause(r, StandPullCannotShootLine(StandPullRowUnit(r, f, s), "the row has no stand: no move row right before it in its leg"));
+        Pause(r, StandPullCannotShootLine(StandPullRowUnit(r, f, s), "the row has no stand: no move row right before it in its leg", true));
         return nullptr;
     }
     // (An active straggler try is served first, below: the ceiling a long lap wait raised to must not cut it off.)
@@ -24109,7 +24133,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     if (f.leadShotYd <= kShotMarginYd)
     {
         // No ranged opener: the gate has nothing to shoot with and the row pulls as a plain pull. A kPlanFlagStandPullNoWalk
-        // row pauses once for the first unit it could pull instead (the gate is then spent: a resume pulls it plain).
+        // row pauses once for the first unit it could pull instead (the gate is then spent; a resume gives it back, StandPullResumeLap).
         if (StandPullNoWalk(s) && StandPullPullRow(r) && f.leadAlive)
             for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
                 for (const UnitFact& u : *list)
@@ -24270,8 +24294,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         r.standPullShotGuid = 0; // the pull never went out
         if (StandPullNoWalk(s))
         {
-            // The gate is spent (a resume clears Run::standPullStatic, so it must not judge them again): a resume pulls
-            // them as a plain pull.
+            // The gate is spent; a resume gives it back (StandPullResumeLap) and the row judges them again from the stand.
             MarkStandPullSpent(r);
             Pause(r, StandPullCannotShootLine(staticList, "they walk no patrol and stand out of the " + Num(inShot) +
                 " yd shot or out of sight"));
@@ -24451,7 +24474,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
     if (plainAnyway && elapsedMs >= waitMs)
     {
         // One tick of the note naming the patrol, then the gate is spent: the next tick pulls as a plain pull. A
-        // kPlanFlagStandPullNoWalk row pauses once instead (the gate spent as well: a resume pulls it plain).
+        // kPlanFlagStandPullNoWalk row pauses once instead (the gate spent as well; a resume gives it back, StandPullResumeLap).
         MarkStandPullSpent(r);
         if (StandPullNoWalk(s))
         {
@@ -24598,7 +24621,7 @@ inline bool StepFightUnitRan(Run const& r, std::uint64_t guid)
 // or could not read (Unknown) is alive for the hold when it ran: leaving the lookup is no death and no despawn the run can
 // prove (a runner for help that crosses into a grid the map unloads leaves the object store and comes back). It holds on its
 // last alive read, under the same give-up rules as a unit read alive. One that did not run (an add despawned whole) does
-// not hold.
+// not hold, and neither does one whose last read was 0 % (dead: #1248).
 inline bool StepFightUnreadHolds(Run const& r, OwnUnitFact const& u)
 {
     if (!u.guid || (u.state != OwnUnitState::Gone && u.state != OwnUnitState::Unknown) || r.fledPaused.count(u.guid))
@@ -24606,6 +24629,11 @@ inline bool StepFightUnreadHolds(Run const& r, OwnUnitFact const& u)
     OwnUnitFact const* const last = StepFightLastRead(r, u.guid);
     if (!last || !last->hostile || !last->attackable || last->summon || FightRecordIgnoresEntry(last->entry) ||
         !StepFightUnitRan(r, u.guid))
+        return false;
+    // #1248 (Stratholme step 142): a unit whose last read stood at 0 % hp is dead, not fled: the Crimson Guardsman despawns on
+    // death to summon Timmy, and the read before it (after it fled at low health) said 0 %. Gone with nothing left of it is
+    // accounted for, never held. A unit gone at more than 0 % still holds as before.
+    if (last->health == 0)
         return false;
     // Gone (the map did not find it) holds only a unit a read saw fleeing: a unit killed between two ticks whose corpse
     // left the map at once (a summon, a despawn on death) also last read low, and is no runner.
@@ -25305,7 +25333,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             if (!stand)
             {
                 MarkStandPullSpent(r);
-                Pause(r, StandPullCannotShootLine(StandPullRowUnit(r, f, s), "the row has no stand: no move row right before it in its leg"));
+                Pause(r, StandPullCannotShootLine(StandPullRowUnit(r, f, s), "the row has no stand: no move row right before it in its leg", true));
                 return;
             }
             if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, stand->x, stand->y, stand->z) > kHoldReturnYd)
