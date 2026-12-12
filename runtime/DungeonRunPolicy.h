@@ -3468,6 +3468,8 @@ struct Run
     bool standLeashArrived = false;       // dmn-r10: a unit of the pulled pack came within ai::kStandPullChaseYd of the stand (StandLeashAwayTick); ends the leash's pull window
     std::uint64_t standLeashHpSum = 0;    // the engaged units' hp last tick, to see party damage
     bool standLeashHpKnown = false;
+    float standLeashBestYd = -1.0f;        // dmn-r11: the nearest engaged unit's best distance to the stand so far (ai::StandLeashPackStoppedTick)
+    std::uint32_t standLeashStoppedMs = 0; // dmn-r11: how long it made no progress
     std::uint32_t standLeashRoamMs = 0; // how long the lead bot has been past ai::kStandPullTankRoamYd (the pullback run is no roam)
     // #1016: the tank's hold at the stand of a stand-pull row's fight (StandTankHoldTick, armed by the row's pullback from the
     // stand, ArmStandTankHold). standHoldFightMs: the fight's clock from its first tick; standHoldEngagedMs: the time the pack
@@ -5839,6 +5841,8 @@ inline void ResetStep(Run& r)
     r.standLeashArrived = false;
     r.standLeashHpSum = 0;
     r.standLeashHpKnown = false;
+        r.standLeashBestYd = -1.0f;
+        r.standLeashStoppedMs = 0;
     r.standHoldStep = static_cast<std::size_t>(-1);
     r.standHoldFought = false;
     r.standHoldWaitMs = 0;
@@ -15359,6 +15363,8 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
         r.standLeashArrived = false;
         r.standLeashHpSum = 0;
         r.standLeashHpKnown = false;
+        r.standLeashBestYd = -1.0f;
+        r.standLeashStoppedMs = 0;
         return;
     }
     if (r.standLeashOn)
@@ -15380,6 +15386,8 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
         r.standLeashArrived = false;
     r.standLeashHpSum = 0;
     r.standLeashHpKnown = false;
+        r.standLeashBestYd = -1.0f;
+        r.standLeashStoppedMs = 0;
 }
 
 // The tank's give-up (lead 12-06, after dme-10b): its hold at the stand (ai::StandPullTankReach) waits for the pulled units to
@@ -15407,8 +15415,19 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
             nearestEntry = u.entry;
         }
     };
+    float nearestEngaged = -1.0f; // dmn-r11: the pulled pack's own units (the run's engaged read), not the party's other attackers
+    bool haveEngaged = false;
     for (const UnitFact& u : f.engagedUnits)
+    {
         note(u);
+        if (u.guid && u.hostile)
+        {
+            haveEngaged = true;
+            float const d = ai::PlanDistance(u.x, u.y, u.z, r.standLeashX, r.standLeashY, r.standLeashZ);
+            if (nearestEngaged < 0.0f || d < nearestEngaged)
+                nearestEngaged = d;
+        }
+    }
     for (const UnitFact& u : f.partyAttackers)
         note(u);
     for (const MemberFact& m : f.members)
@@ -15426,6 +15445,12 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
         r.standLeashArrived = true; // dmn-r10: the pulled pack is at the stand: the leash's pull window is over (latched for the fight)
         return;
     }
+    // dmn-r11 (Opus F3): a pack that stopped short of the edge (casters at their range, terrain) is at the stand too: the window ends
+    // when its nearest engaged unit makes no progress for ai::kStandPullStoppedMs, so the join delay and the tank's reach do not wait
+    // out the 20 s cap for units that will not come.
+    if (haveEngaged && !r.standLeashArrived &&
+        ai::StandLeashPackStoppedTick(nearestEngaged, r.standLeashBestYd, r.standLeashStoppedMs, dt))
+        r.standLeashArrived = true; // the tank's own give-up below (20 s) is a separate clock and still runs
     if (r.standLeashReleased)
         return;
     if (hurt)
@@ -15466,6 +15491,8 @@ inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
         r.standLeashArrived = false;
         r.standLeashHpSum = 0;
         r.standLeashHpKnown = false;
+        r.standLeashBestYd = -1.0f;
+        r.standLeashStoppedMs = 0;
     };
     // The lead bot's own shot walk takes it off the stand (DME 12-08 seq 25: 11.9 yd) and its fight is still the stand's: only
     // a lead bot dragged past ai::kStandPullTankRoamYd ends the leash (before r5: kHoldReturnYd, 8 yd, which the shot walk passed),

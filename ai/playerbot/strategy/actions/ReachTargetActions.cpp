@@ -1,5 +1,6 @@
 // Implemented inline by ReachTargetActions.h, except the stand-pull leash hook (#945).
 #include "ReachTargetActions.h"
+#include "playerbot/strategy/values/TargetValue.h"
 #include "playerbot/policy/combat/StandPullLeashPolicy.h"
 #include "playerbot/policy/combat/FightTetherPolicy.h"
 #include "playerbot/strategy/values/PossibleTargetsValue.h"   // #1088 r3: the keep-out ring read of a leash point
@@ -382,10 +383,14 @@ bool ai::StandPullHealerPassesWaitFor(PlayerbotAI* ai, Player* bot)
 static float StandPullIdlePackRadius(PlayerbotAI* ai, Player* bot, ObjectGuid const& guid)
 {
     Unit* const unit = ai->GetUnit(guid);
-    if (!unit || !unit->IsInWorld() || !sServerFacade.IsAlive(unit) || sServerFacade.IsFriendlyTo(bot, unit) || unit->GetVictim())
+    if (!unit || !unit->IsInWorld() || !sServerFacade.IsAlive(unit) || sServerFacade.IsFriendlyTo(bot, unit))
         return 0.0f;
     Creature* const creature = unit->ToCreature();
     if (!creature)
+        return 0.0f;
+    // dmn-r11 (Opus F1): idle is no victim, not in combat, not crowd-controlled by us (the pull's sheep / sap beside the stand), not evading.
+    if (!ai::StandLeashUnitIsIdle(unit->GetVictim() != nullptr, unit->IsInCombat(),
+            ai::FindNonCcTargetStrategy::IsCrowdControlled(ai, unit), creature->IsInEvadeMode()))
         return 0.0f;
     float const radius = creature->GetAttackDistance(bot);
     return radius > 0.0f ? radius : 0.0f;
@@ -431,7 +436,8 @@ bool StandLeashFacts(PlayerbotAI* ai, Player* bot, ai::StandLeashSource source, 
 
 // One scan of the idle units in the member's read: whether any stands there at all, and whether the route passes one's aggro radius.
 // Every unit is asked, never a fixed first few (the creature standing on the route need not come first in the read).
-void StandLeashScanIdlePacks(PlayerbotAI* ai, Player* bot, std::vector<WorldPosition> const* route, bool& anyIdle, bool& crosses)
+void StandLeashScanIdlePacks(PlayerbotAI* ai, Player* bot, std::vector<WorldPosition> const* route, bool& anyIdle, bool& crosses,
+    float slackYd = 0.0f)
 {
     anyIdle = false;
     crosses = false;
@@ -452,7 +458,7 @@ void StandLeashScanIdlePacks(PlayerbotAI* ai, Player* bot, std::vector<WorldPosi
             continue;
         Unit* const unit = ai->GetUnit(guid);
         if (ai::StandPullSupportWalkPassesIdlePack(points.data(), points.size(),
-                ai::StandPullIdlePack{unit->GetPositionX(), unit->GetPositionY(), radius, unit->GetPositionZ()}))
+                ai::StandPullIdlePack{unit->GetPositionX(), unit->GetPositionY(), radius + slackYd, unit->GetPositionZ()}))
         {
             crosses = true;
             return;
@@ -465,6 +471,7 @@ struct StandLeashRouteRecord
 {
     uint32 splineId = 0;
     ai::StandLeashSource source = ai::StandLeashSource::PointMove;
+    uint32 checkedMs = 0; // dmn-r11: the last time the whole remaining route was read against the live idle packs
 };
 
 std::unordered_map<uint64, StandLeashRouteRecord>& StandLeashRoutes()
@@ -481,10 +488,23 @@ bool ai::StandLeashHoldsMember(PlayerbotAI* ai, Player* bot)
     return StandLeashFacts(ai, bot, StandLeashSource::PointMove, leash, f);
 }
 
-bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot)
+bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot, WorldObject* target)
 {
-    // The core chase cannot state its route: with an idle unit in the member's read it is no walk (StandLeashRouteHeld).
-    return StandLeashRouteUnstated(ai, bot, StandLeashSource::HostileReach);
+    // The core chase / follow cannot state its route: it is held when an idle pack stands near the straight line from the member to its
+    // target (the aggro radius widened by kStandLeashChaseSlackYd for the navmesh's bends), not for an idle unit anywhere in the read.
+    // A target that is not known asks the whole read (an idle unit in it, no route stated).
+    if (!target)
+        return StandLeashRouteUnstated(ai, bot, StandLeashSource::HostileReach);
+    StandPullLeash leash;
+    StandLeashMoveFacts f;
+    if (!StandLeashFacts(ai, bot, StandLeashSource::HostileReach, leash, f))
+        return false;
+    std::vector<WorldPosition> route;
+    route.emplace_back(bot);
+    route.emplace_back(target);
+    StandLeashScanIdlePacks(ai, bot, &route, f.idlePackInRead, f.routeCrossesIdlePack, kStandLeashChaseSlackYd);
+    f.routeStated = true;
+    return StandLeashRouteHeld(leash, f);
 }
 
 bool ai::StandLeashRouteGuardOn(PlayerbotAI* ai, Player* bot, StandLeashSource source)
@@ -604,6 +624,7 @@ void ai::StandLeashRouteRemember(Player* bot, StandLeashSource source)
     StandLeashRouteRecord& record = routes[TortoiseBots::guid::Key(bot->GetGUID())];
     record.splineId = bot->movespline->GetId();
     record.source = source;
+    record.checkedMs = WorldTimer::getMSTime();
 }
 
 // Called every engine tick for every member (TbOrders.cpp). A different spline under a guarded one (the point generator's re-path after a
@@ -614,16 +635,27 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
 {
     if (!ai || !bot)
         return;
-    // The core chase re-plans its own route after it starts, so no start-time check covers it: while the leash holds the member with an
-    // idle unit in the read, a running chase generator (whoever started it) ends here, on every engine tick; only this chase ends.
+    // The core chase and follow re-plan their own route after they start, so no start-time check covers them: while the leash holds the
+    // member (an idle pack near the line to the target; a follow also when its target would take it past the stand's edge), a running
+    // chase or follow generator (whoever started it) ends here, on every engine tick; only that generator ends.
     MotionMaster& chaseMm = *bot->GetMotionMaster();
-    if (chaseMm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && StandLeashCoreChaseHeld(ai, bot))
+    auto const generator = chaseMm.GetCurrentMovementGeneratorType();
+    if (generator == CHASE_MOTION_TYPE || generator == FOLLOW_MOTION_TYPE)
     {
-        chaseMm.Clear();
-        chaseMm.Clear(MOTION_SLOT_DEFAULT);
-        chaseMm.MoveIdle();
-        bot->StopMoving();
-        sLog.outString("TortoiseBots: a core chase of %s ends: an idle pack is in its read during the stand pull", bot->GetName().c_str());
+        Unit* const generated = sServerFacade.GetChaseTarget(bot);
+        bool held = StandLeashCoreChaseHeld(ai, bot, generated);
+        if (!held && generator == FOLLOW_MOTION_TYPE && generated && generated->IsInWorld() && generated->GetMapId() == bot->GetMapId())
+            held = StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow, generated->GetPositionX(), generated->GetPositionY(),
+                generated->GetPositionZ()).move != StandLeashMove::Allow;
+        if (held)
+        {
+            chaseMm.Clear();
+            chaseMm.Clear(MOTION_SLOT_DEFAULT);
+            chaseMm.MoveIdle();
+            bot->StopMoving();
+            sLog.outString("TortoiseBots: a core %s of %s ends during the stand pull", generator == CHASE_MOTION_TYPE ? "chase" : "follow",
+                bot->GetName().c_str());
+        }
     }
     auto& routes = StandLeashRoutes();
     auto const it = routes.find(TortoiseBots::guid::Key(bot->GetGUID()));
@@ -641,7 +673,12 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
             routes.erase(it);
             return;
         case StandLeashRouteCheck::Keep:
-            return;
+            // dmn-r11 (Codex r11 high 2): the same spline is read again against the live idle packs on a bounded cadence: a patrol that
+            // walks into a later segment after the launch is no route the launch approved.
+            if (WorldTimer::getMSTime() - it->second.checkedMs < kStandLeashRouteRecheckMs)
+                return;
+            it->second.checkedMs = WorldTimer::getMSTime();
+            break;
         case StandLeashRouteCheck::Judge:
             break;
     }

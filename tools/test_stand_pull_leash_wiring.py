@@ -372,7 +372,7 @@ class PullWindowWiringTest(unittest.TestCase):
         self.assertIn("for (ObjectGuid const& guid : ", scan)
         self.assertIn("ai::StandPullSupportWalkPassesIdlePack(points.data(), points.size(),", scan)
         self.assertIn("ai::StandPullWalkPoint{point.getX(), point.getY(), point.getZ()}", scan)  # the reach is 3D
-        self.assertIn("radius, unit->GetPositionZ()", scan)
+        self.assertIn("radius + slackYd, unit->GetPositionZ()", scan)
         self.assertIn('"possible targets no los"', scan)   # around a corner the pack has no sight line yet
         self.assertIn("crosses = true;\n            return;", scan)  # the first unit that blocks ends the scan, never a count
         packs = body(REACH, "static float StandPullIdlePackRadius(", "\n}\n")
@@ -623,7 +623,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         # Codex r10 high: a core chase (MoveChase) plans and re-plans its own route; no start-time check reads it. ONE gate sits in front of
         # every branch of ChaseTo that starts or keeps a chase generator, and the per-tick supervision ends a chase that runs anyway.
         chase = body(self.MOVE, "bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)", "\n}\n")
-        gate = chase.index("if (ai::StandLeashCoreChaseHeld(ai, bot))\n        return StandLeashGuardedChase(obj, distance);")
+        gate = chase.index("if (ai::StandLeashCoreChaseHeld(ai, bot, obj))\n        return StandLeashGuardedChase(obj, distance);")
         self.assertEqual(chase.count("StandLeashCoreChaseHeld("), 1)
         # every branch that starts, keeps or re-targets a chase, spline or jump is behind the gate (the far branch before it is a MoveTo,
         # guarded by MoveTo2's own judge)
@@ -646,18 +646,18 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertEqual(self.MOVE.count("HoldChaseOutOfMagma(obj, distance, angle)"), 1)   # ChaseTo is its only caller
 
     def test_guarded_chase_walks_the_checked_route_not_a_core_chase(self):
-        fn = body(self.MOVE, "bool MovementAction::StandLeashGuardedChase(WorldObject* obj, float distance)", "\n}\n")
+        fn = body(self.MOVE, "bool MovementAction::StandLeashGuardedChase(WorldObject* obj, float distance, StandLeashSource source)", "\n}\n")
         self.assertNotIn("MoveChase", fn)
-        self.assertIn("LeashSourceScope const leashScope(*this, StandLeashSource::HostileReach);", fn)   # the hostile reach's judge
+        self.assertIn("LeashSourceScope const leashScope(*this, source);", fn)   # the caller's source judge (hostile reach / follow)
         self.assertIn("false, false, false, false, nullptr, true);", fn)                                  # supportWalkRouteGuard
-        self.assertLess(fn.index("CHASE_MOTION_TYPE"), fn.index("return MoveTo("))                        # a running chase ends first
+        self.assertLess(fn.index("CHASE_MOTION_TYPE"), fn.index("MoveTo(obj->GetMapId()"))                        # a running chase ends first
         self.assertIn("mm.MoveIdle();", fn)
-        gate = body(REACH, "bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot)", "\n}\n")
-        self.assertIn("StandLeashRouteUnstated(ai, bot, StandLeashSource::HostileReach)", gate)
+        gate = body(REACH, "bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot, WorldObject* target)", "\n}\n")
+        self.assertIn("StandLeashScanIdlePacks(ai, bot, &route, f.idlePackInRead, f.routeCrossesIdlePack, kStandLeashChaseSlackYd)", gate)
 
     def test_supervision_ends_any_core_chase_each_tick(self):
         sup = body(REACH, "void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)")
-        chase = sup.index("GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE && StandLeashCoreChaseHeld(ai, bot)")
+        chase = sup.index("generator == CHASE_MOTION_TYPE || generator == FOLLOW_MOTION_TYPE")
         self.assertLess(chase, sup.index("auto const it = routes.find("))      # before the record lookup: a chase has no record
         end = sup[chase:sup.index("auto& routes = StandLeashRoutes();")]
         for call in ("chaseMm.Clear();", "chaseMm.Clear(MOTION_SLOT_DEFAULT);", "chaseMm.MoveIdle();", "bot->StopMoving();"):
@@ -673,6 +673,40 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertLess(before, dispatch)
         self.assertGreater(after, refused)                  # the guarded interrupt comes only after the dispatch refusal returned
         self.assertEqual(fn.count("ai->InterruptSpell(false, site,"), 2)   # one site per path: never both
+
+    def test_native_follow_is_gated_and_supervised_like_the_chase(self):
+        # Codex r11 high 1 / Opus F4: the native follow plans its own route too.
+        follow = body(self.MOVE, "bool MovementAction::Follow(Unit* target, float distance, float angle)", "\n}\n")
+        gate = follow.index("if (ai::StandLeashCoreChaseHeld(ai, bot, target))\n        return StandLeashGuardedChase(target, distance, StandLeashSource::Follow);")
+        self.assertLess(gate, follow.index("mm.MoveFollow(target, distance, ChaseAngle(angle));"))
+        self.assertLess(gate, follow.index("GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE"))   # a running follow ends too
+        sup = body(REACH, "void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)")
+        self.assertIn("generator == FOLLOW_MOTION_TYPE && generated", sup)
+        self.assertIn("StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow", sup)    # a follow out of the edge ends too
+
+    def test_patrol_recheck_reads_the_same_spline_on_a_cadence(self):
+        # Codex r11 high 2: a patrol that walks into a later segment after the launch.
+        sup = body(REACH, "void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)")
+        keep = sup.index("case StandLeashRouteCheck::Keep:")
+        self.assertIn("< kStandLeashRouteRecheckMs", sup[keep:keep + 500])
+        self.assertIn("break;", sup[keep:keep + 700])                      # due: falls through to the route judge
+        self.assertLess(keep, sup.index("route.emplace_back(bot);"))
+        self.assertIn("record.checkedMs = WorldTimer::getMSTime();", body(REACH, "void ai::StandLeashRouteRemember("))
+
+    def test_idle_pack_excludes_crowd_controlled_and_engaged_units(self):
+        # Opus F1
+        fn = body(REACH, "static float StandPullIdlePackRadius(")
+        self.assertIn("ai::StandLeashUnitIsIdle(unit->GetVictim() != nullptr, unit->IsInCombat(),", fn)
+        self.assertIn("FindNonCcTargetStrategy::IsCrowdControlled(ai, unit), creature->IsInEvadeMode()", fn)
+
+    def test_pack_that_stops_short_ends_the_window(self):
+        # Opus F3
+        fn = body(RUN_POLICY, "inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)")
+        stop = fn.index("ai::StandLeashPackStoppedTick(nearestEngaged, r.standLeashBestYd, r.standLeashStoppedMs, dt)")
+        self.assertGreater(stop, fn.index("if (nearest <= ai::kStandPullChaseYd)"))
+        self.assertLess(stop, fn.index("if (r.standLeashReleased)"))
+        self.assertIn("r.standLeashArrived = true;", fn[stop:stop + 300])
+        self.assertNotIn("return;", fn[stop:fn.index("if (r.standLeashReleased)")])   # the tank give-up clock below still runs
 
 
 if __name__ == "__main__":

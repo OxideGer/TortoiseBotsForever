@@ -45603,6 +45603,32 @@ static void TestStandLeashWindowNeverHoldsEmergencyRelease()
     CHECK(!ai::StandLeashReleaseIsEmergency(nullptr));
 }
 
+static void TestStandLeashIdleUnitCcAndChaseSlackAndStoppedPack()
+{
+    // Opus F1: sap / polymorph / evade / combat are no idle pack.
+    CHECK(ai::StandLeashUnitIsIdle(false, false, false, false));
+    CHECK(!ai::StandLeashUnitIsIdle(true, false, false, false));   // has a victim
+    CHECK(!ai::StandLeashUnitIsIdle(false, true, false, false));   // in combat
+    CHECK(!ai::StandLeashUnitIsIdle(false, false, true, false));   // sapped / polymorphed by us
+    CHECK(!ai::StandLeashUnitIsIdle(false, false, false, true));   // evading
+    // Opus F2: the core chase's line is read with the slack: a pack 20 yd off the line with radius 10 holds it (10 + 12 > 20), a pack
+    // 30 yd off does not.
+    ai::StandPullWalkPoint const line[2] = { {0.0f, 0.0f, 0.0f}, {40.0f, 0.0f, 0.0f} };
+    ai::StandPullIdlePack const near20{20.0f, 20.0f, 10.0f + ai::kStandLeashChaseSlackYd, 0.0f};
+    ai::StandPullIdlePack const far30{20.0f, 30.0f, 10.0f + ai::kStandLeashChaseSlackYd, 0.0f};
+    CHECK(ai::StandPullSupportWalkPassesIdlePack(line, 2, near20));
+    CHECK(!ai::StandPullSupportWalkPassesIdlePack(line, 2, far30));
+    // Opus F3: a pack stopped for kStandPullStoppedMs without kStandPullApproachYd of progress is at the stand; one still approaching is not.
+    float best = -1.0f;
+    std::uint32_t stopped = 0;
+    CHECK(!ai::StandLeashPackStoppedTick(30.0f, best, stopped, 500));      // first read
+    CHECK(!ai::StandLeashPackStoppedTick(26.0f, best, stopped, 500));      // approaching: reset
+    CHECK(!ai::StandLeashPackStoppedTick(25.5f, best, stopped, 1000));     // under 1 yd of progress: counts
+    CHECK(!ai::StandLeashPackStoppedTick(25.2f, best, stopped, 900));      // 1.9 s
+    CHECK(ai::StandLeashPackStoppedTick(25.2f, best, stopped, 200));       // 2.1 s: stopped
+    CHECK(!ai::StandLeashPackStoppedTick(20.0f, best, stopped, 500));      // moves again: reset
+}
+
 static void TestStandLeashEveryMovementSourceEveryPhase()
 {
     using ai::StandLeashMove;
@@ -45817,12 +45843,25 @@ static void TestStandLeashWindowEndsWhenThePackArrives()
     Facts fight = f;
     fight.anyInCombat = true;
     fight.engagedRead = true;
-    // 15 s of fight with the pack still 18 yd out (the sludges' walk in): still the window.
-    fight.engagedUnits = {unitAt(18.0f)};
+    // 15 s of fight with the pack still walking in (1.5 yd/s from 40 yd, 17.5 yd out at the end: the sludges' walk in): still the window.
     for (std::uint32_t ms = 0; ms < 15000; ms += kTickMs)
+    {
+        fight.engagedUnits = {unitAt(40.0f - 1.5f * static_cast<float>(ms) / 1000.0f)};
         StandLeashTick(r, fight, kTickMs);
+    }
     CHECK(StandLeashFor(r).on && !StandLeashFor(r).packArrived);
     CHECK(ai::StandLeashPhaseOf(StandLeashFor(r), true) == ai::StandLeashPhase::Window);
+    // dmn-r11 (Opus F3): the same pack stopped at 17.5 yd (casters at their range): the window ends after kStandPullStoppedMs.
+    fight.engagedUnits = {unitAt(17.5f)};
+    for (std::uint32_t ms = 0; ms < ai::kStandPullStoppedMs + 3 * kTickMs && !StandLeashFor(r).packArrived; ms += kTickMs)
+        StandLeashTick(r, fight, kTickMs);
+    CHECK(StandLeashFor(r).packArrived);
+    CHECK(ai::StandLeashPhaseOf(StandLeashFor(r), true) == ai::StandLeashPhase::Fight);
+    r.standLeashArrived = false; // the rest of this test reads the latch from the chase edge
+    r.standLeashBestYd = -1.0f;
+    r.standLeashStoppedMs = 0;
+    fight.engagedUnits = {unitAt(60.0f)};
+    StandLeashTick(r, fight, kTickMs);
     // The first unit within the chase edge: the pack is at the stand.
     fight.engagedUnits = {unitAt(18.0f), unitAt(ai::kStandPullChaseYd)};
     StandLeashTick(r, fight, kTickMs);
@@ -68114,6 +68153,7 @@ int main()
     TestStandPullSupportWalkStaysClearOfIdlePacks();
     TestStandLeashPhasesOfTheWindow();
     TestStandLeashWindowNeverHoldsEmergencyRelease();
+    TestStandLeashIdleUnitCcAndChaseSlackAndStoppedPack();
     TestStandLeashEveryMovementSourceEveryPhase();
     TestStandLeashRouteGuardCoversEverySourceThatWalks();
     TestStandLeashDestinationDetails();

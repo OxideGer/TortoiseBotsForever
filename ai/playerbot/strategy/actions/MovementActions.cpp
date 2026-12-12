@@ -3318,6 +3318,11 @@ bool MovementAction::Follow(Unit* target, float distance, float angle)
     if (HoldFollowOutOfMagma(target, distance, angle))
         return true;
 
+    // dmn-r11 (Codex r11 high 1, Opus F4): the native follow plans its own route like the core chase: under the stand pull's leash, with an
+    // idle pack near its line to the target, no native follow starts or goes on: the guarded walk to the follow slot takes its place.
+    if (ai::StandLeashCoreChaseHeld(ai, bot, target))
+        return StandLeashGuardedChase(target, distance, StandLeashSource::Follow);
+
     if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE)
     {
         Unit* currentTarget = sServerFacade.GetChaseTarget(bot);
@@ -4015,28 +4020,50 @@ WorldPosition CalculatePerpendicularPoint(const WorldPosition& A, const WorldPos
     return B + (perpendicularDirection * offset);
 }
 
-// dmn-r10 (Codex r10): ChaseTo while the leash holds the member with an idle unit in its read: the chase is walked as a guarded route to
-// the chase goal (`distance` from the target toward the bot; the target's reach for a melee chase), never started as a core chase. A chase
-// generator that runs ends here (only this chase); a refused walk (the destination or the route rule) is the caller's retry later.
-bool MovementAction::StandLeashGuardedChase(WorldObject* obj, float distance)
+// dmn-r10 (Codex r10): ChaseTo (or Follow, `source`) while the leash holds the member with an idle pack near its line to the target: the
+// walk is a guarded route to the goal (`distance` from the target toward the bot; the target's reach for a melee chase), never a core
+// chase or follow. A generator that runs ends here (only that one); a refused walk (the destination or the route rule) is the caller's
+// retry later. dmn-r11 (Opus F2): the reach is measured in 3D with both bounding radii (a target on a ledge, a big mob), and the goal
+// is not sent again while a walk to it runs and the target has not moved 2 yd.
+bool MovementAction::StandLeashGuardedChase(WorldObject* obj, float distance, StandLeashSource source)
 {
     MotionMaster& mm = *bot->GetMotionMaster();
-    if (mm.GetCurrentMovementGeneratorType() == CHASE_MOTION_TYPE)
+    auto const generator = mm.GetCurrentMovementGeneratorType();
+    if (generator == CHASE_MOTION_TYPE || generator == FOLLOW_MOTION_TYPE)
     {
         mm.Clear();
         mm.Clear(MOTION_SLOT_DEFAULT);
-        mm.MoveIdle(); // only the chase ends; the guarded walk below starts its own spline
+        mm.MoveIdle(); // only the generator ends; the guarded walk below starts its own spline
     }
-    float const reach = distance > 0.0f ? distance : sPlayerbotAIConfig.meleeDistance;
+    float const radii = BoundingRadius(obj) + BoundingRadius(bot);
+    float const reach = (distance > 0.0f ? distance : sPlayerbotAIConfig.meleeDistance) + radii;
+    if (bot->GetDistance(obj) <= reach)
+    {
+        leashChaseGoalOn = false;
+        return true; // in reach (3D): nothing to walk, and nothing to start
+    }
     float const dist2d = sServerFacade.GetDistance2d(bot, obj);
-    if (dist2d <= reach)
-        return true; // in reach: nothing to walk, and nothing to start
-    float const standoff = distance > 0.0f ? distance : 1.0f;
-    float const dx = (bot->GetPositionX() - obj->GetPositionX()) / dist2d;
-    float const dy = (bot->GetPositionY() - obj->GetPositionY()) / dist2d;
-    LeashSourceScope const leashScope(*this, StandLeashSource::HostileReach);
-    return MoveTo(obj->GetMapId(), obj->GetPositionX() + dx * standoff, obj->GetPositionY() + dy * standoff, obj->GetPositionZ(),
-        false, false, false, false, nullptr, true);
+    float const standoff = reach * 0.8f;
+    float goalX = obj->GetPositionX(), goalY = obj->GetPositionY();
+    if (dist2d > 0.5f)
+    {
+        goalX += (bot->GetPositionX() - obj->GetPositionX()) / dist2d * standoff;
+        goalY += (bot->GetPositionY() - obj->GetPositionY()) / dist2d * standoff;
+    }
+    float const goalZ = obj->GetPositionZ();
+    if (leashChaseGoalOn && !bot->IsStopped())
+    {
+        float const mx = goalX - leashChaseGoalX, my = goalY - leashChaseGoalY, mz = goalZ - leashChaseGoalZ;
+        if (mx * mx + my * my + mz * mz < 4.0f)
+            return true; // the guarded walk to this goal is running and its route is supervised
+    }
+    LeashSourceScope const leashScope(*this, source);
+    bool const moved = MoveTo(obj->GetMapId(), goalX, goalY, goalZ, false, false, false, false, nullptr, true);
+    leashChaseGoalOn = moved;
+    leashChaseGoalX = goalX;
+    leashChaseGoalY = goalY;
+    leashChaseGoalZ = goalZ;
+    return moved;
 }
 
 bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
@@ -4122,7 +4149,7 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
     // behind it: a chase plans and re-plans its own route, which no idle-pack guard reads, so while the leash holds this member with an
     // idle unit in its read no core chase exists here. The goal is walked by the guarded route instead (StandLeashGuardedChase: the
     // same MoveTo2 judge and route object as the hostile reach), and StandLeashRouteSupervise ends any chase started elsewhere.
-    if (ai::StandLeashCoreChaseHeld(ai, bot))
+    if (ai::StandLeashCoreChaseHeld(ai, bot, obj))
         return StandLeashGuardedChase(obj, distance);
 
     // Magma hold (MagmaHazardPolicy.h, RFC first-bridge deaths 2026-11-13):

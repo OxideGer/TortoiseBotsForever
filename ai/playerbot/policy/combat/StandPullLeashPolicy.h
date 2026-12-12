@@ -190,6 +190,39 @@ namespace ai
         return melee && l.fightMs >= kStandPullComeMs ? kStandPullChaseYd : kStandPullHoldYd;
     }
 
+    // dmn-r11 (Opus F1): an idle pack unit is one nobody has pulled and that stands awake: no victim, not in combat, not crowd-controlled
+    // (the pull's own sheep or sap target beside the stand), not running home. A sapped, polymorphed or evading unit is no pack that
+    // wakes at a walk, and counting it held every member's chase for the whole fight.
+    inline bool StandLeashUnitIsIdle(bool hasVictim, bool inCombat, bool crowdControlled, bool evading)
+    {
+        return !hasVictim && !inCombat && !crowdControlled && !evading;
+    }
+
+    // dmn-r11 (Opus F2): the core chase or follow plans its own route (the navmesh may bend it round a wall), so the gate reads the straight
+    // line from the member to its target with every idle pack's aggro radius widened by this slack: only a pack near that line holds the
+    // core chase; one elsewhere in the 60 yd read does not.
+    constexpr float kStandLeashChaseSlackYd = 12.0f;
+
+    // dmn-r11 (Codex r11 high 2): a launched guarded route is read again against the live idle packs this often, spline id or not (a
+    // patrol walks into a later segment after the launch).
+    constexpr std::uint32_t kStandLeashRouteRecheckMs = 500;
+
+    // dmn-r11 (Opus F3): the pack that stops short of the stand (casters at their range, terrain) is at the stand for the window's sake:
+    // its nearest engaged unit made no progress of kStandPullApproachYd for kStandPullStoppedMs. `bestYd` < 0: no read yet. True: stopped.
+    constexpr std::uint32_t kStandPullStoppedMs = 2000;
+    constexpr float kStandPullApproachYd = 1.0f;
+    inline bool StandLeashPackStoppedTick(float nearestYd, float& bestYd, std::uint32_t& stoppedMs, std::uint32_t dt)
+    {
+        if (bestYd < 0.0f || nearestYd < bestYd - kStandPullApproachYd)
+        {
+            bestYd = nearestYd;
+            stoppedMs = 0;
+            return false;
+        }
+        stoppedMs += dt;
+        return stoppedMs >= kStandPullStoppedMs;
+    }
+
     constexpr float kStandPullEdgeMarginYd = 1.0f; // a walk back ends this far inside the edge; past it by this, walk back
 
     // #1088 r3 (Maraudon orange step 285): the leash gives way to a creature keep-out ring (AiPlayerbot.AvoidCreatureAuras). The
