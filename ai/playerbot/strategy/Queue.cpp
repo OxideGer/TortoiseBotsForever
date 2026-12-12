@@ -160,7 +160,7 @@ ActionBasket* Queue::Push(ActionBasket *action, QueuePushInfo* info)
             {
                 // The entry's own state before this request: the chain's own when it is on loan.
                 bool const loanNow = basket->isLent() && basket->getLentTick() >= action->getCreatedTick();
-                info->entry = basket;
+                info->entryId = basket->getEntryId();
                 info->onLoan = loanNow;
                 info->priorChain = IsChainOrigin(basket->getOrigin());
                 info->priorRelevance = basket->isLent() ? basket->getOwnRelevance() : basket->getRelevance();
@@ -174,7 +174,7 @@ ActionBasket* Queue::Push(ActionBasket *action, QueuePushInfo* info)
 		actions.push_back(action);
         if (info)
         {
-            info->entry = action;
+            info->entryId = action->getEntryId();
             info->created = true;
         }
         return action;
@@ -184,17 +184,25 @@ ActionBasket* Queue::Push(ActionBasket *action, QueuePushInfo* info)
 
 void Queue::MarkLoan(QueuePushInfo const& info, float pushedRelevance, float ownRelevance, const Event& ownEvent, uint32_t tick)
 {
-    ActionBasket* const entry = info.entry;
-    if (!entry || info.onLoan || std::find(actions.begin(), actions.end(), entry) == actions.end())
+    if (info.onLoan)
         return;
+    // The entry a push named must still be queued: a fold can free it mid-batch (the school switch flipped) and a
+    // later basket of that batch can be handed its address, so the record names it by id, never by address.
+    std::list<ActionBasket*>::iterator const queued = std::find_if(actions.begin(), actions.end(),
+        [&info](ActionBasket* basket) { return basket->getEntryId() == info.entryId; });
+    if (queued == actions.end())
+        return;
+    ActionBasket* const entry = *queued;
     // Only the chain-owned entry the push set to the pushed rank holds a loan; one that kept a higher rank is another
     // chain's or trigger's and is not ours to put on loan.
     if (entry->isLent() || !IsChainOrigin(entry->getOrigin()) || entry->getRelevance() != pushedRelevance)
         return;
     if (info.created || !info.priorChain)
     {
-        if (pushedRelevance > ownRelevance)
-            entry->markLoan(ownRelevance, ownEvent, tick);
+        // Every push made from a lent entry is borrowed, so its entry falls back to the lending chain's own request
+        // whatever rank the push used: a requeue below that rank (a relevance multiplier, a retry) would otherwise
+        // keep the lender's rank and event as the entry's own for the rest of its expiry.
+        entry->markLoan(ownRelevance, ownEvent, tick);
     }
     else if (info.raised)
     {

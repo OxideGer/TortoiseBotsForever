@@ -173,6 +173,16 @@ class SourceWiringTest(unittest.TestCase):
         mark = function_body(QUEUE_CPP.read_text(), "void Queue::MarkLoan(")
         self.assertIn("info.onLoan", mark)
         self.assertIn("entry->getRelevance() != pushedRelevance", mark)
+        # The push record names its entry by id, not by address: a fold can free an entry mid-batch (the school switch
+        # flipped) and a later basket of that batch can be handed the same address.
+        self.assertIn("basket->getEntryId() == info.entryId", mark)
+        self.assertNotIn("info.entry =", mark)
+        self.assertIn("info->entryId = basket->getEntryId();",
+                      function_body(QUEUE_CPP.read_text(), "ActionBasket* Queue::Push("))
+        self.assertIn("info->entryId = action->getEntryId();",
+                      function_body(QUEUE_CPP.read_text(), "ActionBasket* Queue::Push("))
+        self.assertIn("uint64_t entryId", ACTION_H.read_text())
+        self.assertIn("inline uint64_t NextEntryId()", PROVENANCE_H.read_text())
         queue_push = function_body(QUEUE_CPP.read_text(), "static void MergeIntoEntry(")
         # An order ranks against the chain's own relevance and ends the loan only when it outranks it.
         self.assertIn("bool const order = IsOrderOrigin(action->getOrigin());", queue_push)
@@ -330,9 +340,10 @@ class SimQueue:
         if (info and info["on_loan"]) or basket.lent or basket.origin not in CHAINS or basket.relevance != relevance:
             return
         if info is None or not info["chain"]:
-            if relevance > own_relevance:
-                basket.own_relevance, basket.own_event = own_relevance, own_event
-                basket.lent, basket.lent_tick = True, self.tick
+            # Every push made from a lent entry is borrowed, so the entry falls back to the lending chain's own
+            # request whatever rank the push used, also below it (a multiplier's retry).
+            basket.own_relevance, basket.own_event = own_relevance, own_event
+            basket.lent, basket.lent_tick = True, self.tick
         elif relevance > info["relevance"]:
             # the entry falls back to the stronger own request: its prior one, or the borrowed push's
             if info["relevance"] < own_relevance:
@@ -714,6 +725,29 @@ class CarriedBasketTest(unittest.TestCase):
         sim.revalidate(lambda src: False)
         retry = sim.baskets[0]
         self.assertEqual((retry.name, retry.relevance, retry.event), ("pull action", 10, "chain"))
+        self.assertEqual(retry.origin, AGAIN)
+
+    def test_requeue_below_the_fallback_carries_the_loan(self):
+        """MarkLoan marked a loan only when the push ranked above the chain's own. A lent action whose multiplier
+        leaves a tenth of its relevance, requeued at that rank (Engine's "relevance changed, try again"), is still
+        borrowed: left unmarked, the entry kept the lender's rank and event as its own for the rest of its expiry."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="target-a")
+        sim.push("pull action", 10, CONTINUER, event="chain")
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="target-b")
+        own_relevance, own_event = sim.baskets[0].own_relevance, sim.baskets[0].own_event
+        self.assertEqual((own_relevance, own_event), (10, "chain"))
+        sim.pop("pull action")                                       # runs at the lent 30 / target-b
+        sim.push_from_loan("pull action", 1, AGAIN, "target-b", own_relevance, own_event)
+        retry = sim.baskets[0]
+        self.assertEqual((retry.relevance, retry.event), (1, "target-b"), "this tick it ranks at the reduced rank")
+        self.assertTrue(retry.lent, "the requeue carries the loan")
+        sim.begin()                                                  # the lender is quiet
+        sim.revalidate(lambda src: False)
+        self.assertEqual((retry.relevance, retry.event), (10, "chain"))
+        self.assertFalse(retry.lent)
         self.assertEqual(retry.origin, AGAIN)
 
     def test_prerequisite_left_queued_does_not_keep_the_lender_rank(self):
