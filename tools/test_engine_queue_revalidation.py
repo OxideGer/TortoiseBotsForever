@@ -161,6 +161,10 @@ class SourceWiringTest(unittest.TestCase):
         # folded basket's loan before merging it.
         engine = function_body(ENGINE_CPP.read_text(), "bool Engine::DoNextAction(")
         self.assertEqual(engine.count("queue.MarkLoan(againName, ownRelevance, ownEvent, tick);"), 2)
+        self.assertIn("queue.MarkLoan(prerequisiteName, ownRelevance + 0.02f, ownEvent, tick);", engine)
+        queue_push = function_body(QUEUE_CPP.read_text(), "static void MergeIntoEntry(")
+        self.assertIn("(action->getOrigin() == Origin::Command || action->getOrigin() == Origin::Explicit))\n        basket->restoreLent();",
+                      queue_push)
         fold_body = function_body(QUEUE_CPP.read_text(), "void Queue::Push(")
         self.assertLess(fold_body.index("queued->restoreLent();"), fold_body.index("MergeIntoEntry(basket, queued);"))
         queue = QUEUE_CPP.read_text()
@@ -241,7 +245,8 @@ class SimQueue:
         for basket in self.baskets:
             if basket.name != name:
                 continue
-            if basket.lent and basket.lent_tick < self.tick:  # a loan lasts the tick that lent it
+            if basket.lent and (basket.lent_tick < self.tick or origin in (COMMAND, EXPLICIT)):
+                # a loan lasts the tick that lent it; an order ranks against the chain's own relevance, not the loan's
                 basket.relevance, basket.event, basket.lent = basket.own_relevance, basket.own_event, False
             if not lender and basket.lent and basket.own_relevance < relevance:
                 basket.own_relevance, basket.own_event = relevance, event
@@ -656,6 +661,44 @@ class CarriedBasketTest(unittest.TestCase):
         retry = sim.baskets[0]
         self.assertEqual((retry.name, retry.relevance, retry.event), ("pull action", 10, "chain"))
         self.assertEqual(retry.origin, AGAIN)
+
+    def test_prerequisite_left_queued_does_not_keep_the_lender_rank(self):
+        """Codex r7: a prerequisite queued from a lent entry and left queued across the tick boundary ranks at the
+        chain's own rank (+0.02) with the chain's event once the lender is quiet."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="first")
+        sim.push("pull action", 10, CONTINUER, event="chain")
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="lent")
+        own_relevance, own_event = sim.baskets[0].own_relevance, sim.baskets[0].own_event
+        sim.pop("pull action")
+        sim.push("reach pull", 30.02, PREREQUISITE, event="lent")
+        reach = [b for b in sim.baskets if b.name == "reach pull"][0]
+        reach.own_relevance, reach.own_event, reach.lent, reach.lent_tick = own_relevance + 0.02, own_event, True, sim.tick
+        sim.begin()                                                  # nothing ran it; the lender is quiet
+        sim.revalidate(lambda src: False)
+        reach = [b for b in sim.baskets if b.name == "reach pull"][0]
+        self.assertEqual((reach.relevance, reach.event), (10.02, "chain"))
+        self.assertEqual(reach.origin, PREREQUISITE)
+
+    def test_order_below_the_loan_takes_ownership(self):
+        """Codex r7: an explicit order (20) between the chain (10) and the loan (30) takes the entry while the
+        trigger keeps refreshing; the trigger's next refresh does not borrow a chain-owned entry again."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="first")
+        sim.push("pull action", 10, CONTINUER, event="chain")
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="lent")
+        sim.push("pull action", 20, EXPLICIT, event="order")
+        basket = sim.baskets[0]
+        self.assertEqual((basket.origin, basket.relevance, basket.event, basket.lent), (EXPLICIT, 20, "order", False))
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="fresh")  # the trigger outranks the order
+        self.assertEqual(sim.baskets[0].origin, TRIGGER)
+        sim.revalidate(lambda src: True)
+        self.assertEqual(sim.baskets[0].event, "fresh")
 
     def test_stale_trigger_only_entry_is_still_dropped(self):
         """Only an entry nothing but a stale trigger wants is dropped (the w26 protection stays)."""

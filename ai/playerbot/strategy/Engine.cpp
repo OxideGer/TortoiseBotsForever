@@ -530,8 +530,18 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
                     if (!skipPrerequisites)
                     {
                         LogAction("A:%s - PREREQ src=%s base=%.3f eff=%.3f", action->getName().c_str(), event.getSource().c_str(), oldRelevance, relevance);
-                        if (MultiplyAndPush(actionNode->getPrerequisites(), relevance + 0.02, false, event, "prereq"))
+                        NextAction** prerequisites = actionNode->getPrerequisites();
+                        std::vector<std::string> prerequisiteNames;
+                        if (wasLent && prerequisites)
+                            for (int pr = 0; prerequisites[pr]; ++pr)
+                                prerequisiteNames.push_back(prerequisites[pr]->getName());
+                        if (MultiplyAndPush(prerequisites, relevance + 0.02, false, event, "prereq"))
                         {
+                            // A prerequisite queued from a lent entry is queued at the lent rank for this tick only: it
+                            // carries the loan too, with the chain's own rank and event as its fallback, so one left
+                            // queued past the tick never keeps the lender's priority or payload.
+                            for (std::string const& prerequisiteName : prerequisiteNames)
+                                queue.MarkLoan(prerequisiteName, ownRelevance + 0.02f, ownEvent, tick);
                             NoteOutcome(action, 'P');
                             actionExecutionListeners.Outcome(action, ActionOutcome::Prereq, event, oldRelevance, relevance);
                             std::string const againName = actionNode->getName();

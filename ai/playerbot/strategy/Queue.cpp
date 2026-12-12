@@ -23,6 +23,9 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
     // not against a stale trigger's (the trigger that is still active lends again below, with its fresh event).
     if (basket->isLent() && basket->getLentTick() < action->getCreatedTick())
         basket->restoreLent();
+    // A command or explicit order takes the entry against the chain's own relevance, not the transient loan's.
+    if (basket->isLent() && (action->getOrigin() == Origin::Command || action->getOrigin() == Origin::Explicit))
+        basket->restoreLent();
     // A chain, command or explicit request carries its own relevance and event: record them as the entry's own.
     if (!lender)
         basket->noteOwnRequest(action->getRelevance(), action->getEvent());
