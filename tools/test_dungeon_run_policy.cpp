@@ -70235,8 +70235,124 @@ static void TestPartyJoinAskRefusedByTheClockReadsUnread()
     CHECK(!r.rescueScanWanted && !r.rescueJoinScanWanted);
 }
 
+// ---------------------------------------------------------------------------
+// TortoiseBots.Run.*: the tunables of DungeonRunTuning.h, read at the point of use so `.reload config` reaches a run
+// that is already walking. These pin the defaults (the run's own constants) and three keys whose use they flip.
+namespace
+{
+// Puts the shipped tuning back when a test leaves, whatever it changed.
+struct TuningGuard
+{
+    TuningGuard() { SetTuning(RunTuning()); }
+    ~TuningGuard() { SetTuning(RunTuning()); }
+};
+} // namespace
+
+static void TestRunTuningDefaults()
+{
+    RunTuning const tuning{};
+    CHECK(IsDefault(tuning));
+    CHECK(tuning.restLines == RestLines{});
+    CHECK(tuning.restLines.startHealth == 80 && tuning.restLines.startHealerMana == 50 && tuning.restLines.startMana == 35);
+    CHECK(tuning.restLines.endHealth == 90 && tuning.restLines.endHealerMana == 80 && tuning.restLines.endMana == 60);
+    CHECK(tuning.lightRestLines == kLightRestLines);
+    CHECK(tuning.walkFloorHealthPct == kWalkFloorHealthPct);
+    CHECK(tuning.restCapMs == kRestCapMs);
+    CHECK(tuning.patrolWaitMs == kPatrolWaitMs);
+    CHECK(tuning.patrolPullCycleMs == kPatrolPullCycleMs);
+    CHECK(tuning.patrolLapMaxWaitMs == kPatrolLapMaxWaitMs);
+    CHECK(tuning.pullStallMs == kPullStallMs);
+    CHECK(tuning.idleStallMs == kIdleStallMs);
+    CHECK(tuning.walkMovingCapMs == kWalkMovingCapMs);
+    CHECK(tuning.deepUnitYd == kDeepUnitYd);
+    CHECK(tuning.wadeDepthYd == 2.03128f); // run::liquid::kSwimDepthYd: the liquid header is not a part of this test
+    // Any one field makes the tuning custom, and the store hands the changed value to every reader.
+    TuningGuard guard;
+    RunTuning custom = tuning;
+    custom.restCapMs += 1000;
+    CHECK(!IsDefault(custom));
+    SetTuning(custom);
+    CHECK(!IsDefault(Tuning()));
+    CHECK(Tuning().restCapMs == kRestCapMs + 1000);
+    SetTuning(RunTuning());
+    CHECK(IsDefault(Tuning()));
+}
+
+// The rest lines: a start health raised past 84 % rests a party the shipped 80 % line walks on from.
+static void TestRunTuningRestStartHealth()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(40, {4851}), Step(PlanStepKind::Move, 90)};
+    auto facts = []()
+    {
+        Facts f = Party(0);
+        f.lightRest = false; // the full lines, not a small pull's light ones
+        f.minHealthPct = 84;
+        f.minHealerManaPct = 85;
+        f.minManaPct = 85;
+        return f;
+    };
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        CHECK(Tick(r, f) != "rest");
+        CHECK(r.phase != Phase::Rest);
+    }
+    {
+        TuningGuard guard;
+        RunTuning tuned = Tuning();
+        tuned.restLines.startHealth = 90;
+        SetTuning(tuned);
+        Run r = Start(&plan);
+        Facts f = facts();
+        CHECK(Tick(r, f) == "rest");
+        CHECK(r.phase == Phase::Rest);
+    }
+    CHECK(IsDefault(Tuning()));
+}
+
+// The patrol gate's wait: 30 s instead of the shipped 60 s, and back.
+static void TestRunTuningPatrolWait()
+{
+    WaitOut(0, 60); // a row without timeout_s carries the 60 s default
+    {
+        TuningGuard guard;
+        RunTuning tuned = Tuning();
+        tuned.patrolWaitMs = 30000;
+        SetTuning(tuned);
+        WaitOut(0, 30);
+    }
+    CHECK(IsDefault(Tuning()));
+    WaitOut(0, 60); // the next run reads the restored default
+}
+
+// The water depth: a unit 6 yd under the surface is deep at the shipped 5 yd, not at 8 yd.
+static void TestRunTuningDeepUnit()
+{
+    Facts f = Party(0);
+    f.leadZ = -20.0f;
+    f.pointLiquidSurfaceZ = [](float, float, float) { return 0.0f; };
+    UnitFact u = Unit(0x7001, 4851, 10.0f);
+    u.z = -6.0f;
+    CHECK(UnitDeepUnderWater(f, u));
+    {
+        TuningGuard guard;
+        RunTuning tuned = Tuning();
+        tuned.deepUnitYd = 8.0f;
+        SetTuning(tuned);
+        CHECK(!UnitDeepUnderWater(f, u));
+        SetTuning(RunTuning());
+        CHECK(UnitDeepUnderWater(f, u));
+    }
+    CHECK(IsDefault(Tuning()));
+}
+
 int main()
 {
+    TestRunTuningDefaults();
+    TestRunTuningRestStartHealth();
+    TestRunTuningPatrolWait();
+    TestRunTuningDeepUnit();
     TestPullManaGateHoldsThePull();
     TestRestLetGoClearsThePullManaHold();
     TestPullManaGateUsesTheAfterDeathLine();
