@@ -15966,9 +15966,11 @@ static void TestUnreachableRequeueClearsTheFallTag()
     q.farBringDue.insert("Rdmag");
     q.farBringFell.insert("Rdmag");
     q.farBringUnreadMs["Rdmag"] = 5;
+    q.farBringDeepMs["Rdmag"] = 7000;
     OrderRefused(q, "summon Rdmag", "unreachable: no path", &lone);
     CHECK(q.farBringUnreachable.count("Rdmag") == 1);
-    CHECK(q.farBringFell.count("Rdmag") == 0 && q.farBringUnreadMs.count("Rdmag") == 0);
+    CHECK(q.farBringFell.count("Rdmag") == 0 && q.farBringUnreadMs.count("Rdmag") == 0 &&
+          q.farBringDeepMs.count("Rdmag") == 0);
 }
 
 // Issue #1248 r8: the single teleport authorization over every kind of way-back read times everything else it reads: the
@@ -16080,7 +16082,8 @@ static void TestFellDeepBelowMeshedFloorIsBroughtAfterTheWindow()
         r.summonWalks["Rogue"] = Run::SummonWalk{SummonWalkBudgetMs(66.0f, kStragglerSettleMs), 66.0f};
         UpdateSummonWalks(r, f, kTickMs);
     };
-    // The live read: dry and out of combat. The walk hands it to the far bring, which waits the window and then brings it.
+    // The live read: dry and out of combat. The walk hands it to the far bring, which watches the member down there for the
+    // whole window and only then brings it: no teleport before the window is spent.
     {
         Run r;
         Facts f;
@@ -16089,12 +16092,16 @@ static void TestFellDeepBelowMeshedFloorIsBroughtAfterTheWindow()
         CHECK(r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1);
         std::string order;
         CHECK(FarBringPending(r, f));
-        CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty()); // the first read: no teleport
-        r.runMs = kFellWayGraceMs - kTickMs;
-        CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty()); // inside the window: still none
-        r.runMs = kFellWayGraceMs;
-        CHECK(FarBringTick(r, f, kTickMs, order));
-        CHECK(order == "bring Rogue");
+        int ticks = 0;
+        bool brought = false;
+        while (!brought && ticks < int(kFellWayGraceMs / kTickMs) + 5)
+        {
+            r.runMs += kTickMs;
+            brought = FarBringTick(r, f, kTickMs, order);
+            ++ticks;
+        }
+        CHECK(brought && order == "bring Rogue");
+        CHECK(ticks == int(kFellWayGraceMs / kTickMs)); // one observation a tick: the 30th brings it
         CHECK(r.state == State::Running);
     }
     // The whole run: the gather waits for that bring instead of pausing on the member, and nothing pauses before it.
@@ -16139,7 +16146,8 @@ static void TestFellDeepBelowMeshedFloorIsBroughtAfterTheWindow()
 // far round it switchbacks) is only detouring, a failed read taken before the member moved is no evidence, and one the
 // plan's own walk already moves is walking, not fallen. The blocks stay as today: a member merely lower, one above, a
 // raid, a real player in the party, or the revive return key off are no bring. The depth rescue does not wait for an
-// off-mesh proof: a member this far below with no fresh route back is the fall after its window (FellDeepBelow).
+// off-mesh proof: a member this far below with a fresh read that found it on the ground and no route back is the fall after
+// its window (FellDeepBelow), and a read that answered nothing is no fall at all.
 static void TestFellThroughMemberIsBroughtOutsideARegroup()
 {
     DungeonPlan plan;
@@ -16200,13 +16208,15 @@ static void TestFellThroughMemberIsBroughtOutsideARegroup()
     Outcome const switchback = run(-65.0f, false, false, true, true, 300.0f);
     CHECK(!switchback.brought && switchback.paused);
     CHECK(switchback.note.find("Rogue") != std::string::npos);
-    // A failed read taken before the member moved (past kFellWayFreshMs) is no immediate proof: no teleport on it, but a
-    // member 65 yd below, dry and out of combat with no route back is the depth rescue after its window (FellDeepBelow).
+    // A failed read taken before the member moved (past kFellWayFreshMs) is no evidence: no teleport, the walk stays the
+    // bounded route check and the ordinary ceiling pauses naming the member.
     Outcome const stale = run(-65.0f, false, false, true, false, 0.0f, true, kFellWayFreshMs + 1);
-    CHECK(stale.brought && stale.running && !stale.paused);
-    // A member whose way back was never read: the same depth rescue, after the same window.
+    CHECK(!stale.brought && stale.paused);
+    CHECK(stale.note.find("Rogue") != std::string::npos);
+    // A member whose way back was never read: no evidence either, and no teleport.
     Outcome const unread = run(-65.0f, false, false, true, false, 0.0f, false);
-    CHECK(unread.brought && unread.running && !unread.paused);
+    CHECK(!unread.brought && unread.paused);
+    CHECK(unread.note.find("Rogue") != std::string::npos);
     // Merely lower than the lead bot (under kFellDeepDzYd): today's ladder and pause, no bring.
     Outcome const lower = run(-15.0f, false, false, true);
     CHECK(!lower.brought && lower.paused);
@@ -16397,11 +16407,11 @@ static void TestFellThroughUnreadWayBackIsBounded()
     }
     CHECK(paused);
     CHECK(r.note.find("Rogue") != std::string::npos);
-    CHECK(r.note.find("no read showed it off") != std::string::npos);
+    CHECK(r.note.find("no read answered for") != std::string::npos);
     // Bounded by the grace, not a wait that never ends.
     CHECK(r.runMs - queuedAt <= kFellWayGraceMs + kGatherCapMs);
-    // The entry and its clock are the pause's: a resume starts the far bring over.
-    CHECK(r.farBringDue.empty() && r.farBringFell.empty() && r.farBringUnreadMs.empty());
+    // The entry and its clocks are the pause's: a resume starts the far bring over.
+    CHECK(r.farBringDue.empty() && r.farBringFell.empty() && r.farBringUnreadMs.empty() && r.farBringDeepMs.empty());
 }
 
 // Issue #1248 review r4, MEDIUM: a member seen in another copy of the instance is not one that climbed back. The glue
@@ -16446,9 +16456,10 @@ static void TestFellThroughAnotherCopyKeepsTheBring()
 }
 
 // Issue #1248 r8, and the depth rescue: through the real handoff and the real dispatch, a fresh route ends the walk (the
-// ladder carries on) and every other read of a member this far below the lead bot hands it, tagged, to the far bring. The
-// off-mesh proof fires the bring at once; any other read (the meshed floor under a dungeon's road included) fires it only
-// once the run has watched the member there for kFellWayGraceMs, so no teleport goes out on the first read.
+// ladder carries on), the off-mesh proof and the depth evidence (a fresh read that found the member on the walkable ground
+// with no route back) hand the member, tagged, to the far bring, and a read that answered nothing hands it over to nobody:
+// that walk stays the bounded route check, and no bring can fire on it. The proof fires the bring at once; the depth fires it
+// only once the run has watched the member there for kFellWayGraceMs, so no teleport goes out on the first read.
 static void TestFellDeepBelowHandoffAndDispatchTable()
 {
     DungeonPlan plan;
@@ -16460,6 +16471,7 @@ static void TestFellDeepBelowHandoffAndDispatchTable()
     {
         bool const route = kind == NavWay::Reaches;
         bool const proof = kind == NavWay::MemberOffMesh;
+        bool const depth = kind == NavWay::Truncated;
         Run r = Start(&plan);
         Facts f = Party(0);
         f.reviveRouteReturn = true;
@@ -16472,28 +16484,146 @@ static void TestFellDeepBelowHandoffAndDispatchTable()
         f.maxMemberYd = 66.0f;
         r.summonWalks["Rogue"] = Run::SummonWalk{SummonWalkBudgetMs(66.0f, kStragglerSettleMs), 66.0f};
         UpdateSummonWalks(r, f, kTickMs);
-        // The handoff: a route ends the walk (the ladder carries on); every other read hands the member over, tagged.
-        CHECK((r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1) == !route);
         if (route)
         {
+            // A route ends the walk and the ladder carries on: no bring.
             CHECK(r.summonWalks.empty() && r.summonFallPendingMs.empty());
+            CHECK(r.farBringDue.empty() && r.farBringFell.empty());
+            continue;
+        }
+        if (!proof && !depth)
+        {
+            // A read that answered nothing is no fall: the walk is kept as the bounded route check, and nothing is queued.
+            CHECK(r.summonWalks.count("Rogue") == 1 && r.summonFallPendingMs.count("Rogue") == 1);
+            CHECK(r.farBringDue.empty() && r.farBringFell.empty());
             continue;
         }
         CHECK(r.summonWalks.empty());
+        CHECK(r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1);
         std::string order;
         if (proof)
         {
             CHECK(FarBringTick(r, f, kTickMs, order) && order == "bring Rogue");
             continue;
         }
-        // No off-mesh proof: nothing inside the window, the bring after it.
+        // The depth: nothing inside the window of observation, the bring after it.
         CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
         CHECK(r.state == State::Running);
         CHECK(FarBringPending(r, f));
-        r.runMs = kFellWayGraceMs;
-        CHECK(FarBringTick(r, f, kTickMs, order));
+        CHECK(!FarBringTick(r, f, kFellWayGraceMs / 2, order) && order.empty());
+        CHECK(FarBringTick(r, f, kFellWayGraceMs / 2, order));
         CHECK(order == "bring Rogue");
     }
+}
+
+// Issue #1248 r12, HIGH: a read that answered nothing is no evidence of a fall. The host names NavWay::NoQuery for a member
+// aboard a transport (an elevator, a boat, a platform), in water or in the air, and gives a failed calculation, a fallback,
+// an unavailable navmesh, a missing tile, a lead bot off the mesh and a failed probe their own kinds; a read older than
+// kFellWayFreshMs is stale. None of them may authorize the depth rescue however far below the lead bot the member stands: it
+// keeps the bounded wait, and past the bound the run pauses naming the member instead of teleporting it.
+static void TestFellDeepBelowRefusesAReadThatAnsweredNothing()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100.0f, {1})};
+    NavWay const nothing[] = {NavWay::Unread,   NavWay::NoQuery, NavWay::CalcFailed,   NavWay::Fallback,
+                              NavWay::ProbeUnavailable, NavWay::TileMissing, NavWay::LeadOffMesh, NavWay::ProbeFailed,
+                              NavWay::MemberOffMesh, NavWay::CompleteNoPath};
+    for (NavWay kind : nothing)
+    {
+        Facts f = Party(0);
+        f.reviveRouteReturn = true;
+        MemberFact rogue = Mem("Rogue", 66.0f, -65.0f);
+        rogue.x = 0.0f;
+        rogue.y = 66.0f;
+        rogue.pathLeadKind = kind;
+        f.members = {Mem("Tanky", 0.0f), rogue};
+        CHECK(!FellDeepBelow(f.members[1]));
+    }
+    // A stale read of the one conclusive kind is no evidence either.
+    {
+        Facts f = Party(0);
+        f.reviveRouteReturn = true;
+        MemberFact rogue = Mem("Rogue", 66.0f, -65.0f);
+        rogue.x = 0.0f;
+        rogue.y = 66.0f;
+        rogue.pathLeadKind = NavWay::Truncated;
+        rogue.pathLeadAgeMs = kFellWayFreshMs + 1;
+        f.members = {Mem("Tanky", 0.0f), rogue};
+        CHECK(!FellDeepBelow(f.members[1]));
+    }
+    // Through the real dispatch: a queued floor-fall entry on such a read never teleports, however long it is watched; the
+    // bound pauses the run naming the member instead.
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    MemberFact rogue = Mem("Rogue", 66.0f, -65.0f);
+    rogue.x = 0.0f;
+    rogue.y = 66.0f;
+    rogue.pathLeadKind = NavWay::NoQuery; // aboard a transport, an elevator under the party
+    f.members = {Mem("Tanky", 0.0f), rogue};
+    f.maxMemberYd = 66.0f;
+    r.farBringDue.insert("Rogue");
+    r.farBringFell.insert("Rogue");
+    std::string order;
+    bool paused = false;
+    for (int i = 0; i < 120 && !paused; ++i)
+    {
+        r.runMs += kTickMs;
+        bool const fired = FarBringTick(r, f, kTickMs, order);
+        paused = r.state == State::Paused;
+        if (!paused)
+            CHECK(!fired && order.empty());
+    }
+    CHECK(paused && order.empty());
+    CHECK(r.note.find("Rogue") != std::string::npos);
+    CHECK(r.note.find("no read answered for") != std::string::npos);
+    CHECK(r.farBringDue.empty() && r.farBringFell.empty() && r.farBringDeepMs.empty());
+}
+
+// Issue #1248 r12, MEDIUM: the depth rescue's window counts only ticks that saw the member below the floor. A member that
+// stood there for a second and then spent a minute in a fight is not brought on its first tick back out: the window restarts
+// with the observation, and the bring comes only after its own kFellWayGraceMs of it.
+static void TestFellDeepBelowWindowCountsOnlyObservation()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100.0f, {1})};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    MemberFact rogue = Mem("Rogue", 66.0f, -65.0f);
+    rogue.x = 0.0f;
+    rogue.y = 66.0f;
+    rogue.pathLeadKind = NavWay::Truncated;
+    f.members = {Mem("Tanky", 0.0f), rogue};
+    f.maxMemberYd = 66.0f;
+    r.farBringDue.insert("Rogue");
+    r.farBringFell.insert("Rogue");
+    std::string order;
+    CHECK(FarBringPending(r, f));
+    CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+    CHECK(r.farBringDeepMs["Rogue"] == kTickMs); // one tick of observation, no more
+    // A minute in a fight: those ticks are no observation, and the member is nobody's pending bring then either.
+    f.members[1].inCombat = true;
+    for (int i = 0; i < 60; ++i)
+    {
+        r.runMs += kTickMs;
+        CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+        CHECK(r.farBringDeepMs["Rogue"] == 0);
+    }
+    CHECK(!FarBringPending(r, f));
+    // Back out of the fight: no bring on the first tick, and none until the window has been observed again.
+    f.members[1].inCombat = false;
+    CHECK(FarBringPending(r, f));
+    CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+    CHECK(r.state == State::Running); // the run-time bound only pauses on a read that never answers
+    for (std::uint32_t t = kTickMs; t + kTickMs < kFellWayGraceMs; t += kTickMs)
+    {
+        r.runMs += kTickMs;
+        CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+    }
+    r.runMs += kTickMs;
+    CHECK(FarBringTick(r, f, kTickMs, order) && order == "bring Rogue");
+    CHECK(r.state == State::Running);
 }
 
 // Issue #1248 r7, MEDIUM: a summon walk that spent its budget outside a regroup with the member deep below the lead bot
@@ -70785,6 +70915,8 @@ int main()
     TestFellThroughAnotherCopyKeepsTheBring();
     TestFellThroughUnknownReadAtExpiryStaysPending();
     TestFellDeepBelowHandoffAndDispatchTable();
+    TestFellDeepBelowRefusesAReadThatAnsweredNothing();
+    TestFellDeepBelowWindowCountsOnlyObservation();
     TestNearWipeSurvivorWithAttackersIsBroughtAtOnce();
     TestStandPullWipeReturnsToTheStand_1104();
     TestPlainPullWipeKeepsTodaysWayBack_1104();
