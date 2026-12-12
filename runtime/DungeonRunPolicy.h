@@ -15323,11 +15323,10 @@ inline std::size_t StandRowReturnPoint(const Run& r, std::size_t fallback)
     if (d.to != ReturnTo::Stand)
         return fallback;
     std::size_t const stand = d.idx;
-    // A stand the run walked (its own steps). A run placed on the pull row never walked the row before it: a partial
-    // wipe's party stands beside the pack and goes back to it, a full wipe's party (revived at the entrance) keeps the
-    // run's own start point as before (the placed run's return).
+    // A stand the run walked (its own steps), or the row right before a run placed on the pull row (never walked, but
+    // the party stood there): a full wipe returns to it too, under the usual landing checks and earlier-point fallback.
     bool const walked = stand >= r.startStep;
-    return (walked || (r.startStep == r.step && !in.fullWipe)) ? stand : fallback;
+    return (walked || r.startStep == r.step) ? stand : fallback;
 }
 
 // The point a walk back takes to reach the selected stand: the stand row itself when it is a move row, else the last move
@@ -20698,7 +20697,7 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
     // plan's rows is read (a safe lookup, never a read past the end).
     if (standLatched && last < r.plan->steps.size())
     {
-        bool const refused = r.standRefused || StandPointRefused(f, r.plan->steps[last]);
+        bool const refused = r.standRefused || StandPointRefused(f, r.plan->steps[standRow]);
         ReturnTargetDecision const rt = DecideReturnFor(r, f, false, false, refused);
         if (rt.to == ReturnTo::Pause || rt.to == ReturnTo::Fallback)
         {
@@ -22758,9 +22757,12 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
     // read that refused it was for the stand; a read of an earlier point since says nothing about the stand, and a walk
     // straight through it pulls what is in reach. It reads the stand again first: no order this tick, then the walk
     // when the read is clear, the return's refusal (a pause) when it is still held or its read never answers.
-    if (r.standRefused && r.plan && r.walkBackIdx == ReturnStandWalkPoint(r) && r.walkBackIdx < r.plan->steps.size())
+    // The read is of the selected stand's own point (a rest or hold row's spot is not the move waypoint the walk ends at).
+    std::size_t const refusedStandIdx = WipeReturnStandRowIdx(r);
+    if (r.standRefused && r.plan && refusedStandIdx != static_cast<std::size_t>(-1) &&
+        refusedStandIdx < r.plan->steps.size() && r.walkBackIdx == ReturnStandWalkPoint(r))
     {
-        const PlanStep& stand = r.plan->steps[r.walkBackIdx];
+        const PlanStep& stand = r.plan->steps[refusedStandIdx];
         if (RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr)
         {
             // The read's own wait: a stand the glue never answers for must not hold the walk back (and the run) in
@@ -22772,20 +22774,20 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
             r.rescueScanMs += dt;
             if (r.rescueScanMs >= kRescueScanWaitMs)
             {
-                Pause(r, "wipe return refused: the stand of step " + std::to_string(r.walkBackIdx + 1) +
+                Pause(r, "wipe return refused: the stand of step " + std::to_string(refusedStandIdx + 1) +
                     " did not answer its live read (the party does not walk back into it)");
                 r.rescueScanWanted = false;
                 return true;
             }
-            RequestRescueScan(r, r.walkBackIdx);
-            r.note = "walk back: reading the stand of step " + std::to_string(r.walkBackIdx + 1) +
+            RequestRescueScan(r, refusedStandIdx);
+            r.note = "walk back: reading the stand of step " + std::to_string(refusedStandIdx + 1) +
                 " for live hostiles before walking to it";
             return true;
         }
         r.rescueScanMs = 0; // the stand's read answered
         if (StandPointRefused(f, stand))
         {
-            Pause(r, "wipe return refused: the stand of step " + std::to_string(r.walkBackIdx + 1) +
+            Pause(r, "wipe return refused: the stand of step " + std::to_string(refusedStandIdx + 1) +
                 " is still held (the party does not walk back into it)");
             r.rescueScanWanted = false;
             return true;

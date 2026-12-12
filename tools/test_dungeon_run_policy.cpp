@@ -10095,11 +10095,14 @@ static void TestCathedralWipeLoop()
         f.deadNames = {"Tanky", "Mage", "Healer", "Rogue", "Paladin"};
         Tick(r, f);
     };
-    auto reviveAndRest = [&](Run& r, Facts& f)
+    // `land`: where the wipe's return puts the revived party. A wipe at the pull row (step 3) returns to the last row the
+    // party stood on before it (step 2, a full wipe's too, #1248); every other wipe here lands at the entrance.
+    auto reviveAndRest = [&](Run& r, Facts& f, bool atStand = false)
     {
+        float const lx = atStand ? 1074.5f : 876.7f, ly = atStand ? 1395.8f : 1322.5f, lz = atStand ? 30.3f : 18.1f;
         CHECK(r.state == State::Running && r.regroup && r.wipeFullRestDue);
         CHECK(Tick(r, f) == "revive party");
-        setPos(f, 876.7f, 1322.5f, 18.1f);
+        setPos(f, lx, ly, lz);
         f.seen = true;
         f.leadAlive = true;
         f.dead = 0;
@@ -10111,9 +10114,9 @@ static void TestCathedralWipeLoop()
         f.minManaPct = 45;
         // The in-place landing needs the glue's own read of the point (the entrance, where the party was revived).
         f.rescueRead = true;
-        f.rescueReadX = 876.7f;
-        f.rescueReadY = 1322.5f;
-        f.rescueReadZ = 18.1f;
+        f.rescueReadX = lx;
+        f.rescueReadY = ly;
+        f.rescueReadZ = lz;
         f.rescueReach.clear();
         std::string out = Tick(r, f); // finishes regroup; enters Rest at once or starts WalkBack first
         CHECK(!r.regroup);
@@ -10201,12 +10204,12 @@ static void TestCathedralWipeLoop()
     kf.units = {Unit(9, 4295, 20)};
     fullWipe(kill, kf);
     CHECK(kill.stepWipeRounds == 1);
-    reviveAndRest(kill, kf);
+    reviveAndRest(kill, kf, true);
     walkToPull(kill, kf);
     CHECK(kill.step == 3 && kill.stepWipeRounds == 1);
     fullWipe(kill, kf);
     CHECK(kill.stepWipeRounds == 2);
-    reviveAndRest(kill, kf);
+    reviveAndRest(kill, kf, true);
     walkToPull(kill, kf);
     Tick(kill, kf); // the run is at the pull step: the pull order goes out
     CHECK(kill.phase == Phase::AwaitPull); // the pack is being pulled
@@ -10228,11 +10231,18 @@ static void TestCathedralWipeLoop()
     setPos(hf, 1087.1f, 1382.6f, 30.5f);
     hf.units = {Unit(9, 4295, 20)};
     fullWipe(hd, hf);
-    reviveAndRest(hd, hf);
+    reviveAndRest(hd, hf, true);
     walkToPull(hd, hf);
     fullWipe(hd, hf);
     CHECK(hd.stepWipeRounds == 2);
-    reviveAndRest(hd, hf);
+    reviveAndRest(hd, hf, true);
+    // The wipe at the pull landed the party in place at the stand before it (step 2, #1248: a full wipe on a run placed at
+    // the pull too; reviveAndRest checked the rest at once), and the rest walked on from it. The area's first wipe was at
+    // step 3, so that landing is before it and its rounds are held: the run stands there again for the case below.
+    CHECK(hd.stepWipeRounds == 2);
+    hd.step = 2;
+    hd.checkpoint = 2;
+    hd.deathRoundHold = true;
     CHECK(hd.step < 3 && hd.deathRoundHold && hd.stepWipeRounds == 2); // landed before the area, rounds held
     setPos(hf, 1067.1f, 1394.4f, 30.8f);
     fullWipe(hd, hf);
@@ -15318,9 +15328,11 @@ static void TestFullWipeKeepsTheSelectedStand_1248()
     plan.steps = {Step(PlanStepKind::Move, 0.0f), Step(PlanStepKind::Move, 20.0f), Step(PlanStepKind::Rest, 60.0f),
         PullStep(100.0f, {1})};
     plan.steps[3].radius = 5.0f; // the pack's reach holds neither the rest row nor the move point
+    for (bool placed : {false, true}) // a run placed on the pull row returns to the stand before it too
     {
         Run r = Start(&plan, 3);
-        r.startStep = 0; // the run walked the plan from its start: the rest row was reached
+        if (!placed)
+            r.startStep = 0; // the run walked the plan from its start: the rest row was reached
         r.checkpoint = 1;
         r.routeKnown = true;
         Facts dead = Party(100.0f);
@@ -15346,6 +15358,41 @@ static void TestFullWipeKeepsTheSelectedStand_1248()
         CHECK(!r.regroup && r.strandDue && r.strandWipe && !r.wipeReturnStandRow);
         CHECK(r.strandIdx == 2); // the rest row, not the move checkpoint of step 2
     }
+}
+
+// #1248 (Codex r2, named row): a refused REST stand is rechecked at its own point, never at the move waypoint the walk
+// back ends on. The waypoint (step 2, x 30) reads clear while the rest stand (step 3, x 50) is still held: the walk back
+// asks for the stand's own read and pauses on it, and never hands control to the pull.
+static void TestRefusedRestStandIsReadAtItsOwnPoint_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f), Step(PlanStepKind::Rest, 50.0f),
+        PullStep(80.0f, {1})};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    r.standRefused = true;
+    Pause(r, "wipe return refused: the stand of step 3 is still held (the party does not walk back into it)");
+    CHECK(Resume(r));
+    CHECK(r.standRefused);
+    Facts at = StandRow1104Up(30.0f);
+    at.rescueRead = false;
+    CHECK(Tick(r, at).empty());
+    CHECK(r.walkBack && r.walkBackIdx == 1);
+    // The glue's read of the move waypoint is clear: it says nothing about the rest stand, which is read next.
+    Facts waypointClear = at;
+    waypointClear.rescueRead = true;
+    waypointClear.rescueReadX = 30.0f;
+    waypointClear.rescueReadY = 0.0f;
+    waypointClear.rescueReadZ = 0.0f;
+    waypointClear.rescueReach.clear();
+    CHECK(Tick(r, waypointClear).empty());
+    CHECK(r.standRefused);
+    CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
+    CHECK(r.state == State::Running && r.walkBack);
+    CHECK(Tick(r, ReadHeldAt(waypointClear, 50.0f)).empty());
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("wipe return refused: the stand of step 3 is still held") == 0);
 }
 
 // #1248: the one return decision (DecideReturnTarget): every input combination. Named rows: a full wipe keeps the
@@ -67508,6 +67555,7 @@ int main()
     TestStandPullRefusedStandSurvivesResume_1104();
     TestPlainPullRefusedStandSurvivesResume_1248();
     TestRefusedStandUnderThePartyNeverStays_1248();
+    TestRefusedRestStandIsReadAtItsOwnPoint_1248();
     TestOrdinaryPullRefusedStandFallsBackToAnEarlierPoint_1248();
     TestBossRefusedStandFallsBackToAnEarlierPoint_1248();
     TestRefusedStandWithNoFallbackPauses_1248();
