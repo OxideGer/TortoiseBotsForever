@@ -4554,7 +4554,7 @@ static void TestWaterReleaseShallowSwimmerAtTheEdge()
     CHECK(released.state == State::Running && released.unattackableFight && !released.fighting &&
           released.waterReleased.count(fish.guid) == 1);
     // The unit at the surface is held as before, and the pause names why the release was refused.
-    Facts surfaceFight = f;
+    Facts surfaceFight = DeepFightFacts(-29.95f);
     surfaceFight.engagedUnits = {atSurface};
     Run paused = atCeiling(atSurface);
     for (int i = 0; i < 20 && paused.state != State::Paused; ++i)
