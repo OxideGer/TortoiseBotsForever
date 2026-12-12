@@ -160,10 +160,15 @@ class SourceWiringTest(unittest.TestCase):
         # A prerequisite retry of a lent entry carries the loan (both PushAgain sites), and the reload fold ends a
         # folded basket's loan before merging it.
         engine = function_body(ENGINE_CPP.read_text(), "bool Engine::DoNextAction(")
-        self.assertEqual(engine.count("queue.MarkLoan(pushInfo, relevance, ownRelevance, ownEvent, tick);"), 1)
-        self.assertEqual(engine.count("queue.MarkLoan(pushInfo, relevance + 0.01, ownRelevance, ownEvent, tick);"), 1)
-        self.assertIn("queue.MarkLoan(pushInfo, relevance + 0.02, ownRelevance + 0.02f, ownEvent, tick);", engine)
-        self.assertIn("pushedEntries = wasLent ? &pushedPrerequisites : nullptr;", engine)
+        # One helper carries the loan for every push made from a lent entry: the retry (twice), the prerequisites and
+        # both alternative paths; a borrowed push stands for the chain's own rank and event.
+        self.assertIn("queue.MarkLoan(pushInfo, pushRel, fallbackRel, ownEvent, tick);", engine)
+        self.assertEqual(engine.count("pushWithLoan("), 5)
+        self.assertEqual(engine.count('"alt");'), 2)
+        self.assertIn("pushedFallbackEvent = &ownEvent;", engine)
+        self.assertEqual(function_body(ENGINE_CPP.read_text(), "bool Engine::MultiplyAndPush(NextAction** actions").count("setBorrowed("), 1)
+        self.assertIn("basket->noteOwnRequest(action->getFallbackRelevance(), action->getFallbackEvent());",
+                      function_body(QUEUE_CPP.read_text(), "static void MergeIntoEntry("))
         # Only the entry this push created or raised, not already on loan, takes the loan.
         mark = function_body(QUEUE_CPP.read_text(), "void Queue::MarkLoan(")
         self.assertIn("info.onLoan", mark)
@@ -246,7 +251,7 @@ class SimQueue:
         if self.drain:
             self.baskets.clear()  # the prototype drained before triggers ran
 
-    def push(self, name, relevance, origin, source=None, skip=False, slot=0, event=None):
+    def push(self, name, relevance, origin, source=None, skip=False, slot=0, event=None, borrowed=None):
         lender = origin in (TRIGGER, DEFAULT)
         for basket in self.baskets:
             if basket.name != name:
@@ -254,8 +259,9 @@ class SimQueue:
             if basket.lent and (basket.lent_tick < self.tick or origin in (COMMAND, EXPLICIT)):
                 # a loan lasts the tick that lent it; an order ranks against the chain's own relevance, not the loan's
                 basket.relevance, basket.event, basket.lent = basket.own_relevance, basket.own_event, False
-            if not lender and basket.lent and basket.own_relevance < relevance:
-                basket.own_relevance, basket.own_event = relevance, event
+            note_rel, note_event = borrowed if borrowed else (relevance, event)  # a borrowed push notes its fallback
+            if not lender and basket.lent and basket.own_relevance < note_rel:
+                basket.own_relevance, basket.own_event = note_rel, note_event
             if basket.relevance < relevance:
                 if origin in CHAINS and basket.origin in (TRIGGER, DEFAULT):
                     basket.created_ms = self.now_ms  # the chain's own request time starts the expiry clock
@@ -295,7 +301,7 @@ class SimQueue:
             info = dict(on_loan=b.lent and b.lent_tick >= self.tick, chain=b.origin in CHAINS,
                         relevance=b.own_relevance if b.lent else b.relevance,
                         event=b.own_event if b.lent else b.event)
-        self.push(name, relevance, origin, event=event)
+        self.push(name, relevance, origin, event=event, borrowed=(own_relevance, own_event))
         basket = [b for b in self.baskets if b.name == name][0]
         if (info and info["on_loan"]) or basket.lent or basket.origin not in CHAINS or basket.relevance != relevance:
             return
@@ -733,6 +739,37 @@ class CarriedBasketTest(unittest.TestCase):
         sim.revalidate(lambda src: False)
         reach = [b for b in sim.baskets if b.name == "reach pull"][0]
         self.assertEqual((reach.relevance, reach.event), (12, "chain-b"))
+
+    def test_two_lent_chains_share_a_prerequisite_across_a_tick(self):
+        """Codex r9: the destination is already lent (own 10, lent 40) when another lent chain's prerequisite (30.02)
+        merges in; only that chain's own fallback may update the destination's saved state, never the borrowed rank."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("reach pull", 10, PREREQUISITE, event="chain-b")
+        sim.push("reach pull", 40, TRIGGER, source="other", event="lent-b")       # destination on loan: own 10 / 40
+        self.assertTrue(sim.baskets[0].lent)
+        sim.push_from_loan("reach pull", 30.02, PREREQUISITE, "lent-a", 10.0, "chain-a")  # chain A's fallback is 10
+        sim.begin()
+        sim.revalidate(lambda src: False)
+        reach = sim.baskets[0]
+        self.assertEqual((reach.relevance, reach.event), (10, "chain-b"))
+
+    def test_alternative_from_a_lent_entry_carries_the_loan(self):
+        """Codex r9: an alternative queued from a lent entry and left queued after the lender goes quiet ranks at the
+        chain's own rank (+0.03) with the chain's event."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="first")
+        sim.push("pull action", 10, CONTINUER, event="chain")
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="lent")
+        own_relevance, own_event = sim.baskets[0].own_relevance, sim.baskets[0].own_event
+        sim.pop("pull action")
+        sim.push_from_loan("wand", 30.03, ALTERNATIVE, "lent", own_relevance + 0.03, own_event)
+        sim.begin()
+        sim.revalidate(lambda src: False)
+        wand = [b for b in sim.baskets if b.name == "wand"][0]
+        self.assertEqual((wand.relevance, wand.event), (10.03, "chain"))
 
     def test_order_below_the_loan_takes_ownership(self):
         """Codex r7: an explicit order (20) between the chain (10) and the loan (30) takes the entry while the

@@ -265,6 +265,12 @@ namespace ai
         {
             if (lent && ownRelevance < ownRel) { ownRelevance = ownRel; ownEvent = ownEv; }
         }
+        // A request pushed from a lent entry is borrowed: it carries the fallback (the chain's own rank and event) it
+        // stands for, and only that may update a destination entry's saved state, never the borrowed rank and event.
+        void setBorrowed(float fallbackRel, const Event& fallbackEv) { borrowed = true; fallbackRelevance = fallbackRel; fallbackEvent = fallbackEv; }
+        bool isBorrowed() const { return borrowed; }
+        float getFallbackRelevance() const { return fallbackRelevance; }
+        Event getFallbackEvent() const { return fallbackEvent; }
         bool isLent() const { return lent; }
         float getOwnRelevance() const { return ownRelevance; }
         Event getOwnEvent() const { return ownEvent; }
@@ -294,6 +300,9 @@ namespace ai
         uint32_t createdTick;         // engine tick when first queued
         uint32_t lastSeenTick;        // last tick a fresh request re-observed it
         bool lent = false;            // relevance/event are borrowed from a trigger/default refresh of a chain-owned entry
+        bool borrowed = false;        // pushed from a lent entry; fallbackRelevance/fallbackEvent are the chain's own
+        float fallbackRelevance = 0.0f;
+        Event fallbackEvent;
         uint32_t lentTick = 0;        // the engine tick that lent them
         float ownRelevance = 0.0f;    // the chain's own, restored when the lender stops re-pushing
         Event ownEvent;

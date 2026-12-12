@@ -27,8 +27,14 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
     if (basket->isLent() && (action->getOrigin() == Origin::Command || action->getOrigin() == Origin::Explicit))
         basket->restoreLent();
     // A chain, command or explicit request carries its own relevance and event: record them as the entry's own.
+    // A borrowed request (pushed from a lent entry) records its own chain's fallback, never the borrowed rank and event.
     if (!lender)
-        basket->noteOwnRequest(action->getRelevance(), action->getEvent());
+    {
+        if (action->isBorrowed())
+            basket->noteOwnRequest(action->getFallbackRelevance(), action->getFallbackEvent());
+        else
+            basket->noteOwnRequest(action->getRelevance(), action->getEvent());
+    }
     if (basket->getRelevance() < action->getRelevance())
     {
         // A trigger or default request lends its relevance and event to a chain-owned entry only while it keeps
