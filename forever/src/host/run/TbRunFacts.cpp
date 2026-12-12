@@ -2687,9 +2687,11 @@ bool UnitIsFleeing(Unit* unit)
 bool WaitWalkerStillVetted(Player* lead, Unit* walker)
 {
     if (!lead || !walker || !walker->IsInWorld() || !walker->IsCreature() || !walker->IsAlive() || !lead->IsHostileTo(walker) ||
-        walker->IsInCombat() || walker->IsInEvadeMode() || IsFleeingMob(walker) || lead->GetMap() != walker->GetMap())
+        walker->IsInCombat() || IsFleeingMob(walker) || lead->GetMap() != walker->GetMap())
         return false;
     Creature* const creature = static_cast<Creature*>(walker);
+    if (creature->IsInEvadeMode())
+        return false;
     PlayerbotAI* const leadAi = PlayerbotAIStorage::Instance().GetAI(lead);
     ai::PullStrategy* const pull = leadAi ? ai::PullStrategy::Get(leadAi) : nullptr;
     float const shot = fx::LeadShotYd(true, pull ? pull->GetRangedOpeningRange() : 0.0f);
