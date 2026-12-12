@@ -151,12 +151,18 @@ class SourceWiringTest(unittest.TestCase):
                       "            basket->setOrigin(action->getOrigin(), action->getSource());", push)
         # The lent boost: a trigger/default lends relevance and event, and a tick without the refresh restores the
         # chain's own (Engine::RevalidateQueue); duplicate folding goes through the same merge as a push.
-        self.assertIn("basket->lend(action->getRelevance(), action->getEvent());", push)
+        self.assertIn("basket->lend(action->getRelevance(), action->getEvent(), action->getCreatedTick());", push)
+        # A loan lasts the tick that lent it: a later tick's first push ends it before ranking, and a non-lending
+        # owner (chain, order) that replaces it drops the snapshot.
+        self.assertIn("basket->getLentTick() < action->getCreatedTick()", push)
+        self.assertLess(push.index("basket->restoreLent();"), push.index("basket->getRelevance() < action->getRelevance()"))
+        self.assertIn("basket->clearLent();", push)
         queue = QUEUE_CPP.read_text()
         fold = function_body(queue, "void Queue::Push(")
         self.assertIn("MergeIntoEntry(basket, queued);", fold)
         self.assertIn("MergeIntoEntry(basket, action);", fold)
         revalidate = function_body(ENGINE_CPP.read_text(), "void Engine::RevalidateQueue(")
+        self.assertIn("basket->isLent() && basket->getLentTick() < tick", revalidate)
         self.assertIn("basket->restoreLent();", revalidate)
         self.assertLess(revalidate.index("basket->restoreLent();"), revalidate.index("BasketSurvivesRevalidation"))
         self.assertIn("inline bool EntryKeepsChainOwnership(", PROVENANCE_H.read_text())
@@ -203,6 +209,9 @@ class Basket:
     slot: int = 0
     lent: bool = False
     own_relevance: float = 0
+    lent_tick: int = -1
+    event: str = None
+    own_event: str = None
 
 
 class SimQueue:
@@ -221,27 +230,33 @@ class SimQueue:
         if self.drain:
             self.baskets.clear()  # the prototype drained before triggers ran
 
-    def push(self, name, relevance, origin, source=None, skip=False, slot=0):
+    def push(self, name, relevance, origin, source=None, skip=False, slot=0, event=None):
+        lender = origin in (TRIGGER, DEFAULT)
         for basket in self.baskets:
             if basket.name != name:
                 continue
-            if origin in CHAINS and basket.lent and basket.own_relevance < relevance:
-                basket.own_relevance = relevance
+            if basket.lent and basket.lent_tick < self.tick:  # a loan lasts the tick that lent it
+                basket.relevance, basket.event, basket.lent = basket.own_relevance, basket.own_event, False
+            if not lender and basket.lent and basket.own_relevance < relevance:
+                basket.own_relevance, basket.own_event = relevance, event
             if basket.relevance < relevance:
                 if origin in CHAINS and basket.origin in (TRIGGER, DEFAULT):
                     basket.created_ms = self.now_ms  # the chain's own request time starts the expiry clock
-                if basket.origin in CHAINS and origin in (TRIGGER, DEFAULT):
+                if basket.origin in CHAINS and lender:
                     if not basket.lent:  # the trigger lends its relevance; the chain's own is kept aside
-                        basket.own_relevance, basket.lent = basket.relevance, True
-                basket.relevance = relevance
-                if not (basket.origin in CHAINS and origin in (TRIGGER, DEFAULT)):
+                        basket.own_relevance, basket.own_event, basket.lent = basket.relevance, basket.event, True
+                    basket.relevance, basket.event, basket.lent_tick = relevance, event, self.tick
+                else:
+                    basket.relevance, basket.event = relevance, event
+                    basket.lent = False  # a non-lending owner replaced the loan: its payload and rank stay
+                if not (basket.origin in CHAINS and lender):
                     basket.origin = origin
                     basket.source = source
                 basket.skip = skip
             elif origin in CHAINS and basket.origin in (TRIGGER, DEFAULT):
                 # Queue::Push: a chain request takes a trigger/default entry whatever the relevance.
                 basket.created_ms = self.now_ms
-                basket.relevance = relevance
+                basket.relevance, basket.event = relevance, event
                 basket.origin = origin
                 basket.source = source
                 basket.last_seen = max(basket.last_seen, self.tick)
@@ -251,14 +266,14 @@ class SimQueue:
                 basket.last_seen = max(basket.last_seen, self.tick)
             return
         self.baskets.append(Basket(name, relevance, origin, self.tick, source,
-                                   self.now_ms, self.tick, skip, slot))
+                                   self.now_ms, self.tick, skip, slot, event=event))
 
     def revalidate(self, source_active):
         kept = []
         for basket in self.baskets:
             seen = basket.last_seen >= self.tick
-            if not seen and basket.lent:  # the lender stopped re-pushing: the chain's own relevance comes back
-                basket.relevance, basket.lent = basket.own_relevance, False
+            if basket.lent and basket.lent_tick < self.tick:  # only the tick that lent it keeps the loan
+                basket.relevance, basket.event, basket.lent = basket.own_relevance, basket.own_event, False
             if seen:
                 kept.append(basket)
             elif basket.origin == TRIGGER and source_active(basket.source):
@@ -546,6 +561,64 @@ class CarriedBasketTest(unittest.TestCase):
         self.assertFalse(sim.baskets[0].lent)
         self.assertEqual(sim.pop().name, "pull end")
         self.assertEqual(sim.names(), ["pull action"])
+
+    def test_weaker_request_does_not_keep_a_stale_loan(self):
+        """Codex r5: the lender goes quiet; a weaker request (15) of a later tick must not inherit the stale 30
+        or its event: it ranks against the chain's own 10 and the entry falls back."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="old")
+        sim.push("pull action", 10, CONTINUER, event="chain")
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="lent")  # lends 30
+        self.assertEqual((sim.baskets[0].relevance, sim.baskets[0].event), (30, "lent"))
+        sim.begin()                                                              # the lender is quiet
+        sim.push("pull action", 15, TRIGGER, source="other", event="weaker")
+        sim.revalidate(lambda src: True)
+        self.assertEqual((sim.baskets[0].relevance, sim.baskets[0].event), (15, "weaker"))
+        sim.begin()                                                              # and it lends only this tick too
+        sim.revalidate(lambda src: False)
+        self.assertEqual((sim.baskets[0].relevance, sim.baskets[0].event), (10, "chain"))  # never the stale 30
+        self.assertEqual(sim.baskets[0].origin, CONTINUER)
+
+    def test_equal_priority_refresh_carries_the_new_event(self):
+        sim = SimQueue()
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="first")
+        sim.push("pull action", 10, CONTINUER, event="chain")
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="lent-1")
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="lent-2")  # same priority, new event
+        self.assertEqual(sim.baskets[0].event, "lent-2")
+        self.assertEqual(sim.baskets[0].lent_tick, sim.tick)
+
+    def test_explicit_order_survives_the_loan_ending(self):
+        """Codex r5: an explicit order outranks a chain entry that holds a loan, between ticks, and nothing
+        re-pushes the trigger: the order's event and priority survive revalidation."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="first")
+        sim.push("pull action", 10, CONTINUER, event="chain")
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="lent")
+        sim.push("pull action", 50, EXPLICIT, event="order")
+        self.assertEqual(sim.baskets[0].origin, EXPLICIT)
+        sim.begin()
+        sim.revalidate(lambda src: False)
+        self.assertEqual((sim.baskets[0].relevance, sim.baskets[0].event), (50, "order"))
+        self.assertEqual(sim.baskets[0].origin, EXPLICIT)
+        # An order that ranks below the loan but above the chain is what the entry falls back to.
+        sim = SimQueue()
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="first")
+        sim.push("pull action", 10, CONTINUER, event="chain")
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="lent")
+        sim.push("pull action", 20, EXPLICIT, event="order")
+        sim.begin()
+        sim.revalidate(lambda src: False)
+        self.assertEqual((sim.baskets[0].relevance, sim.baskets[0].event), (20, "order"))
 
     def test_stale_trigger_only_entry_is_still_dropped(self):
         """Only an entry nothing but a stale trigger wants is dropped (the w26 protection stays)."""

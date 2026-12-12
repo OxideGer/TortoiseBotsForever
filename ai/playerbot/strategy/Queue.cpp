@@ -18,19 +18,25 @@ using namespace ai;
 static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
 {
     std::string const name = action->getAction()->getName();
-    // A chain request carries its own relevance and event: record them as the chain's before any lending below.
-    if (IsChainOrigin(action->getOrigin()))
-        basket->noteChainRequest(action->getRelevance(), action->getEvent());
+    bool const lender = action->getOrigin() == Origin::Trigger || action->getOrigin() == Origin::Default;
+    // A loan lasts the tick that lent it: a request of a later tick ranks against the chain's own relevance and event,
+    // not against a stale trigger's (the trigger that is still active lends again below, with its fresh event).
+    if (basket->isLent() && basket->getLentTick() < action->getCreatedTick())
+        basket->restoreLent();
+    // A chain, command or explicit request carries its own relevance and event: record them as the entry's own.
+    if (!lender)
+        basket->noteOwnRequest(action->getRelevance(), action->getEvent());
     if (basket->getRelevance() < action->getRelevance())
     {
         // A trigger or default request lends its relevance and event to a chain-owned entry only while it keeps
         // re-pushing (a tick without the refresh puts the chain's own back, Engine::RevalidateQueue).
         if (EntryKeepsChainOwnership(basket->getOrigin(), action->getOrigin()))
-            basket->lend(action->getRelevance(), action->getEvent());
+            basket->lend(action->getRelevance(), action->getEvent(), action->getCreatedTick());
         else
         {
             basket->setRelevance(action->getRelevance());
             basket->setEvent(action->getEvent());
+            basket->clearLent();  // a non-lending owner (chain, order) replaced the loan: its payload and rank stay
         }
         // The higher-relevance request is the entry's, as if it had been pushed first (dev kept one node, the same
         // action either way). A leftover filler basket must not run its switch where the plain row asked this tick.

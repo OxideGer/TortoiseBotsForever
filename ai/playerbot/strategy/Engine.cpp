@@ -1106,8 +1106,9 @@ void Engine::RevalidateQueue()
     queue.RemoveIf([&](ActionBasket* basket)
     {
         bool const seenThisTick = basket->getLastSeenTick() >= tick;
-        // A lent boost lasts only while its trigger/default keeps re-pushing the entry: the chain's own comes back.
-        if (!seenThisTick && basket->isLent())
+        // A lent boost lasts only the tick its trigger/default lent it (any other refresh does not extend it): the
+        // chain's own relevance and event come back.
+        if (basket->isLent() && basket->getLentTick() < tick)
             basket->restoreLent();
         bool sourceActive = false;
         if (!seenThisTick && basket->getOrigin() == Origin::Trigger)
