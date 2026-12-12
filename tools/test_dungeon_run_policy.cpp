@@ -75025,6 +75025,7 @@ static void TestLeadGroundUnreadFlag()
     g.inWater = true;
     fx::ReadLeadGround(f, 90.0f, g);
     CHECK(!f.leadOffFloor && !f.leadFloorUnread);
+}
 
 // Issue #1248: the last row the party stood on includes a rest or a hold row, not only move points, so a rescue or a
 // return does not land rows back after a run of pulls (live Blackfathom Deeps step 192: nine pulls in a row left the
