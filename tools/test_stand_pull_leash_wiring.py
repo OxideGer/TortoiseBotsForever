@@ -704,8 +704,10 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
     def test_pack_that_stops_short_ends_the_window(self):
         # Opus F3, Codex r12 medium: every engaged unit is tracked on its own; the window ends only when ALL of them are stopped.
         fn = body(RUN_POLICY, "inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)")
-        self.assertIn("if (!ai::StandLeashPackStoppedTick(d, p.bestYd, p.stoppedMs, dt))\n                allStopped = false;", fn)
-        stop = fn.index("if (haveEngaged && allStopped && !r.standLeashArrived)")
+        self.assertIn("if (!ai::StandLeashUnitSettled(d, stopped))\n                allSettled = false;", fn)
+        # Codex r13: the first arrival does not end the window while another engaged unit is not settled
+        self.assertIn("if (!haveEngaged || allSettled)\n            r.standLeashArrived = true;", fn)
+        stop = fn.index("if (haveEngaged && allSettled && !r.standLeashArrived)")
         self.assertGreater(stop, fn.index("if (nearest <= ai::kStandPullChaseYd)"))
         self.assertLess(stop, fn.index("if (r.standLeashReleased)"))
         self.assertIn("r.standLeashArrived = true;", fn[stop:stop + 200])

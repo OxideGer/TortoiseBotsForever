@@ -226,6 +226,14 @@ namespace ai
         return stoppedMs >= kStandPullStoppedMs;
     }
 
+    // Codex r13 (high): a unit is settled at the stand when it is within the chase edge or has stopped (StandLeashPackStoppedTick). The
+    // party's window ends only when EVERY engaged unit of the pulled pack is settled: the first fast add that arrives does not end it while
+    // another unit is still crossing a ramp.
+    inline bool StandLeashUnitSettled(float distYd, bool stopped)
+    {
+        return distYd <= kStandPullChaseYd || stopped;
+    }
+
     constexpr float kStandPullEdgeMarginYd = 1.0f; // a walk back ends this far inside the edge; past it by this, walk back
 
     // #1088 r3 (Maraudon orange step 285): the leash gives way to a creature keep-out ring (AiPlayerbot.AvoidCreatureAuras). The

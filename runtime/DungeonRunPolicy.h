@@ -5841,7 +5841,7 @@ inline void ResetStep(Run& r)
     r.standLeashArrived = false;
     r.standLeashHpSum = 0;
     r.standLeashHpKnown = false;
-        r.standLeashProgress.clear();
+    r.standLeashProgress.clear();
     r.standHoldStep = static_cast<std::size_t>(-1);
     r.standHoldFought = false;
     r.standHoldWaitMs = 0;
@@ -15384,7 +15384,7 @@ inline void ArmStandLeash(Run& r, const Facts& f, bool fromStand)
     r.standLeashArrived = false;
     r.standLeashHpSum = 0;
     r.standLeashHpKnown = false;
-        r.standLeashProgress.clear();
+    r.standLeashProgress.clear();
 }
 
 // The tank's give-up (lead 12-06, after dme-10b): its hold at the stand (ai::StandPullTankReach) waits for the pulled units to
@@ -15412,10 +15412,11 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
             nearestEntry = u.entry;
         }
     };
-    // dmn-r11 (Codex r12 medium): every engaged unit of the pulled pack keeps its own approach record; the pack is stopped only when ALL
-    // of them are (one stationary caster beside a melee unit still walking in keeps the window open).
+    // dmn-r11 (Codex r12 medium, r13 high): every engaged unit of the pulled pack keeps its own approach record; the pack is at the stand
+    // only when ALL of them are settled (within the chase edge, or stopped): one stationary caster beside a melee unit still walking in,
+    // or one fast add at the edge beside a unit still crossing a ramp, keeps the window open.
     bool haveEngaged = false;
-    bool allStopped = true;
+    bool allSettled = true;
     std::map<std::uint64_t, Run::StandLeashUnitProgress> progress;
     for (const UnitFact& u : f.engagedUnits)
     {
@@ -15428,8 +15429,9 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
             if (old != r.standLeashProgress.end())
                 p = old->second;
             float const d = ai::PlanDistance(u.x, u.y, u.z, r.standLeashX, r.standLeashY, r.standLeashZ);
-            if (!ai::StandLeashPackStoppedTick(d, p.bestYd, p.stoppedMs, dt))
-                allStopped = false;
+            bool const stopped = ai::StandLeashPackStoppedTick(d, p.bestYd, p.stoppedMs, dt); // every unit's record runs every tick
+            if (!ai::StandLeashUnitSettled(d, stopped))
+                allSettled = false;
             progress[u.guid] = p;
         }
     }
@@ -15446,15 +15448,17 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
         return;
     if (nearest <= ai::kStandPullChaseYd)
     {
+        // The nearest unit within the edge resets the tank's give-up; it ends the party's window only with the whole pack settled (or, with
+        // no engaged unit listed, as before: the nearest hostile of any list).
         r.standLeashAwayMs = 0;
         r.standLeashReleased = false;
-        r.standLeashArrived = true; // dmn-r10: the pulled pack is at the stand: the leash's pull window is over (latched for the fight)
+        if (!haveEngaged || allSettled)
+            r.standLeashArrived = true; // dmn-r10: the pulled pack is at the stand: the leash's pull window is over (latched for the fight)
         return;
     }
     // dmn-r11 (Opus F3): a pack that stopped short of the edge (casters at their range, terrain) is at the stand too: the window ends
-    // when every engaged unit makes no progress for ai::kStandPullStoppedMs, so the join delay and the tank's reach do not wait
-    // out the 20 s cap for units that will not come.
-    if (haveEngaged && allStopped && !r.standLeashArrived)
+    // when every engaged unit is settled, so the join delay and the tank's reach do not wait out the 20 s cap for units that will not come.
+    if (haveEngaged && allSettled && !r.standLeashArrived)
         r.standLeashArrived = true; // the tank's own give-up below (20 s) is a separate clock and still runs
     if (r.standLeashReleased)
         return;

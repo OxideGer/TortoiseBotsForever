@@ -45626,6 +45626,10 @@ static void TestStandLeashIdleUnitCcAndChaseSlackAndStoppedPack()
     CHECK(!ai::StandLeashPackStoppedTick(25.5f, best, stopped, 1000));     // under 1 yd of progress: counts
     CHECK(!ai::StandLeashPackStoppedTick(25.2f, best, stopped, 900));      // 1.9 s
     CHECK(ai::StandLeashPackStoppedTick(25.2f, best, stopped, 200));       // 2.1 s: stopped
+    // Codex r13: settled = within the chase edge, or stopped.
+    CHECK(ai::StandLeashUnitSettled(ai::kStandPullChaseYd, false));
+    CHECK(ai::StandLeashUnitSettled(25.0f, true));
+    CHECK(!ai::StandLeashUnitSettled(ai::kStandPullChaseYd + 0.1f, false));
     CHECK(!ai::StandLeashPackStoppedTick(20.0f, best, stopped, 500));      // moves again: reset
 }
 
@@ -45873,11 +45877,34 @@ static void TestStandLeashWindowEndsWhenThePackArrives()
     r.standLeashProgress.clear();
     fight.engagedUnits = {unitAt(60.0f)};
     StandLeashTick(r, fight, kTickMs);
-    // The first unit within the chase edge: the pack is at the stand.
-    fight.engagedUnits = {unitAt(18.0f), unitAt(ai::kStandPullChaseYd)};
+    // Codex r13 high: one unit within the chase edge while another is still walking in does NOT end the window ...
+    auto unitG = [&](std::uint64_t guid, float yd)
+    {
+        UnitFact u = unitAt(yd);
+        u.guid = guid;
+        return u;
+    };
+    for (std::uint32_t ms = 0; ms < 3000; ms += kTickMs)
+    {
+        fight.engagedUnits = {unitG(0x600, ai::kStandPullChaseYd), unitG(0x601, 40.0f - 1.5f * static_cast<float>(ms) / 1000.0f)};
+        StandLeashTick(r, fight, kTickMs);
+    }
+    CHECK(!StandLeashFor(r).packArrived);
+    CHECK(ai::StandLeashPhaseOf(StandLeashFor(r), true) == ai::StandLeashPhase::Window);
+    // ... both within the edge: the pack is at the stand.
+    fight.engagedUnits = {unitG(0x600, ai::kStandPullChaseYd), unitG(0x601, 9.0f)};
     StandLeashTick(r, fight, kTickMs);
     CHECK(StandLeashFor(r).packArrived);
     CHECK(ai::StandLeashPhaseOf(StandLeashFor(r), true) == ai::StandLeashPhase::Fight);
+    // Some stopped short: one at the edge, the other standing 18 yd out for kStandPullStoppedMs: settled (stopped), the window ends.
+    r.standLeashArrived = false;
+    r.standLeashProgress.clear();
+    fight.engagedUnits = {unitG(0x600, ai::kStandPullChaseYd), unitG(0x601, 18.0f)};
+    StandLeashTick(r, fight, kTickMs);
+    CHECK(!StandLeashFor(r).packArrived);
+    for (std::uint32_t ms = 0; ms < ai::kStandPullStoppedMs + 3 * kTickMs && !StandLeashFor(r).packArrived; ms += kTickMs)
+        StandLeashTick(r, fight, kTickMs);
+    CHECK(StandLeashFor(r).packArrived);
     // Latched for the fight: the unit steps back out, the window does not come back.
     fight.engagedUnits = {unitAt(18.0f)};
     StandLeashTick(r, fight, kTickMs);
