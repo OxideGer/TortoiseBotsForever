@@ -134,6 +134,16 @@ class ReviveReturnWiring(unittest.TestCase):
         self.assertIn("if (f.dead > 0)\n        r.wipeDeadSeen = true;", policy)
         self.assertIn("? kHoldReturnYd : kWipeReturnLandedYd;", policy)
 
+    def test_r10_pins(self):
+        policy = text("runtime/DungeonRunPolicy.h")
+        # the large-pack rest waits for a return or stand arrival owed, like the other pre-pull rests
+        at = policy.index("if (f.lightRest && bigHere && r.bigPackStep != r.step")
+        self.assertIn("!combatLetGo && !wipeReturnComing)", policy[at:at + 300])
+        # a stranded refusal that targets a later stand resets the replay cursor to that stand
+        self.assertIn("if (byStand)\n                    r.walkBackIdx = r.walkBackStart = r.strandIdx;", policy)
+        # the teleport's settlement judges a rest or hold stand inside the stand-arrival radius
+        self.assertIn("(!settleOnStand || away <= kHoldReturnYd) &&", policy)
+
     def test_the_stranded_rescue_targets_the_stand_row(self):
         policy = text("runtime/DungeonRunPolicy.h")
         at = policy.index("if (IsPathRefusal(answer) && StrandedLead(r, answer))")

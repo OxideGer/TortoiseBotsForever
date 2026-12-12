@@ -21968,8 +21968,10 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         // #1248 (Codex r10): a return to the selected stand settles only inside the stand-arrival radius (kHoldReturnYd): a lead
         // bot that drifted farther is no landing, the rest and the pull would start off the stand.
         std::size_t const settleStand = WipeReturnStandRowIdx(r);
-        bool const settleOnStand = settleStand != static_cast<std::size_t>(-1) &&
-            (r.strandIdx == settleStand || r.strandIdx == ReturnStandWalkPoint(r));
+        // A move-row stand is walked to by the step itself once landed (the #1037 drift stays a landing); a rest or hold
+        // row starts its rest in place, so only those need the lead bot inside the radius.
+        bool const settleOnStand = settleStand != static_cast<std::size_t>(-1) && settleStand < r.plan->steps.size() &&
+            !IsMovePoint(r.plan->steps[settleStand]) && r.strandIdx == settleStand;
         bool const leftOrigin = WipeSkip(r) && !r.strandParty && away > kArriveYd && away <= kGatherYd &&
             (!settleOnStand || away <= kHoldReturnYd) &&
             std::fabs(f.leadZ - destZ) <= kStragglerDzYd && // the point's own floor, not 12 yd above or below it

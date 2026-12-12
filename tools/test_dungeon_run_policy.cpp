@@ -15794,6 +15794,34 @@ static void TestReturnSettlesOnlyInsideTheStandRadius_1248()
     }
 }
 
+// #1248 (Codex r10, named row): the large-pack rest (a big pack in sight, light rest on) is a pre-pull rest like the others:
+// with the stand arrival owed and the lead bot off the stand it waits, the move to the stand goes first.
+static void TestBigPackRestWaitsForTheStandArrival_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Rest, 60.0f), PullStep(90.0f, {1})};
+    Run r = Start(&plan, 2);
+    r.startStep = 2;
+    r.checkpoint = 0;
+    r.routeKnown = true;
+    r.standArrivalOwed = true;
+    Facts hurt = StandRow1104Up(30.0f);
+    hurt.walkBackRescue = false;
+    hurt.lightRest = true;
+    hurt.minHealthPct = 30;
+    for (std::uint64_t i = 1; i <= kBigPackUnits; ++i)
+        hurt.units.push_back(Unit(i, 1, 20.0f));
+    hurt.rescueRead = true;
+    hurt.rescueReadX = 60.0f;
+    hurt.rescueReadY = 0.0f;
+    hurt.rescueReadZ = 0.0f;
+    hurt.rescueReach.clear();
+    std::string const first = Tick(r, hurt);
+    CHECK(first != "rest");
+    CHECK(first.find("pull") == std::string::npos);
+    CHECK(first == "move 60.0 0.0 0.0");
+}
+
 // #1248 (Codex r6): a party that never gets to the stand pauses naming it, never pulls from where it stands.
 static void TestStandArrivalPausesWhenTheStandIsNeverReached_1248()
 {
@@ -67998,6 +68026,7 @@ int main()
     TestDeathFreeResumeFightIsNeverAnEntranceFight_1248();
     TestReturnLandsOnlyInsideTheStandRadius_1248();
     TestReturnSettlesOnlyInsideTheStandRadius_1248();
+    TestBigPackRestWaitsForTheStandArrival_1248();
     TestStandArrivalIsOwedWithoutTheTeleportReturn_1248();
     TestRefusedStandWithTheLeadAtTheFallbackNeverPulls_1248();
     TestPlacedRunRefusedRestStandNeverRepulls_1248();
