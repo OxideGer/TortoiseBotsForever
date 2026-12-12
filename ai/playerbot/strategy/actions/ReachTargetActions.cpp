@@ -603,6 +603,26 @@ bool ai::StandLeashWalkBackVetoed(PlayerbotAI* ai, Player* bot, float x, float y
     return StandLeashRouteVetoed(ai, bot, StandLeashSource::LeashWalk, route);
 }
 
+// The point a running generator will walk to: the last vertex of its launched spline. A follow's formation slot is the generator's own
+// (its requested angle and offset are private); the spline it walks is the public statement of where that slot is. False: no spline to
+// read (a finished or paused move).
+static bool StandLeashSplineEnd(Player* bot, float& x, float& y, float& z)
+{
+    if (!bot || bot->movespline->Finalized())
+        return false;
+    auto const& spline = bot->movespline->_Spline();
+    int32 last = -1;
+    for (int32 i = 0; i <= spline.last() && i < spline.getPointCount(); ++i)
+        last = i;
+    if (last < 0)
+        return false;
+    G3D::Vector3 const& p = spline.getPoint(last);
+    x = p.x;
+    y = p.y;
+    z = p.z;
+    return true;
+}
+
 // ... and the point move it starts is recorded like a guarded launch: the supervision judges the spline the core's point generator launches
 // (and the one it launches again after a root or a cast), against the live idle packs.
 // Codex r18 (high): the route the core's point generator launched is read BEFORE it is trusted. A walk back is previewed on a separate
@@ -670,7 +690,17 @@ ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(PlayerbotAI* ai, Player
         if (ai::StandLeashEndRinged(ai, x, y, z, &rings))
             f.endPointRinged = true;
     }
-    return StandLeashJudgeMove(leash, f, rings);
+    StandLeashMoveVerdict const v = StandLeashJudgeMove(leash, f, rings);
+    // r21: the policy's clamp knows only the rings this read can place; the end point's own verdict came from the snapshot-aware check
+    // too, so the point substituted for the walk is asked the same full check before it goes out. One the snapshot knows and the nearby
+    // list does not is otherwise walked into.
+    if (v.move == StandLeashMove::ToEdge && ai::StandLeashEndRinged(ai, v.x, v.y, v.z))
+    {
+        StandLeashMoveVerdict held;
+        held.move = StandLeashMove::Hold;
+        return held;
+    }
+    return v;
 }
 
 // A move that cannot state its route (a core chase, a lone point) with an idle unit in the read is no walk.
@@ -790,8 +820,15 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
         Unit* const generated = sServerFacade.GetChaseTarget(bot);
         bool held = false;
         if (generator == FOLLOW_MOTION_TYPE && generated && generated->IsInWorld() && generated->GetMapId() == bot->GetMapId())
-            held = StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow, generated->GetPositionX(), generated->GetPositionY(),
-                generated->GetPositionZ()).move != StandLeashMove::Allow;
+        {
+            // r21: the follow walks to its formation slot, not to the followed unit, so the edge rule asks where the launched spline
+            // ends (the slot the generator chose, re-read after every re-plan); the target's own position let a leader inside the stand
+            // pass its follower a slot past the edge. A finished spline has no end to judge: the target's position answers then, as before.
+            float endX = 0.0f, endY = 0.0f, endZ = 0.0f;
+            bool const hasEnd = StandLeashSplineEnd(bot, endX, endY, endZ);
+            held = StandLeashJudgeDestination(ai, bot, StandLeashSource::Follow, hasEnd ? endX : generated->GetPositionX(),
+                hasEnd ? endY : generated->GetPositionY(), hasEnd ? endZ : generated->GetPositionZ()).move != StandLeashMove::Allow;
+        }
         if (!held)
         {
             // The route read walks the navmesh: once per kStandLeashChaseReadMs per member, not every tick.
