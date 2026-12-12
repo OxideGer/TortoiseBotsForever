@@ -18,6 +18,7 @@ RUN_POLICY = (ROOT / "runtime/DungeonRunPolicy.h").read_text()
 FACTS = (ROOT / "forever/src/host/run/TbRunFacts.cpp").read_text()
 FACTS_H = (ROOT / "forever/src/host/run/TbRunFacts.h").read_text()
 FACTS_PURE = (ROOT / "forever/src/host/run/TbRunFactsPure.h").read_text()
+PULL_AGGRO = (ROOT / "ai/playerbot/PullAggroEstimatePolicy.h").read_text()
 
 
 def body(text, start, end="\n}\n"):
@@ -378,6 +379,11 @@ class PullWindowWiringTest(unittest.TestCase):
         packs = body(REACH, "static float StandPullIdlePackRadius(", "\n}\n")
         self.assertIn("unit->GetVictim()", packs)           # idle: nobody has pulled it
         self.assertIn("creature->GetAttackDistance(bot)", packs)
+        # The range is the core's own waking range, never the attack distance alone: CanStartAttack measures edge to edge (its
+        # combat distance and both bodies' reaches on top of GetAttackDistance), so the smaller read approved a walked-in pack.
+        self.assertIn("ai::AggroWakeRangeYd(creature->GetAttackDistance(bot), creature->m_CombatDistance, "
+                      "creature->GetCombatReach(),", packs)
+        self.assertIn("bot->GetCombatReach());", packs)
         veto = body(REACH, "bool ai::StandLeashRouteVetoed(")
         self.assertIn("StandLeashRouteHeld(leash, f)", veto)  # the policy decides, the glue only reads the world
         un = body(REACH, "bool ai::StandLeashRouteUnstated(")
@@ -390,6 +396,18 @@ class PullWindowWiringTest(unittest.TestCase):
                         chase.index("return ChaseTo(target, distance,"))
         self.assertIn("case StandLeashChase::Held: return false;", chase)
         self.assertIn("case StandLeashChase::Point: return MoveTo(target->GetMapId(), leashX, leashY, leashZ);", chase)
+
+    def test_idle_pack_range_is_the_waking_range_the_core_uses(self):
+        # Codex r1 high: the core wakes a creature edge to edge (CanStartAttack: GetAttackDistance plus its own combat distance,
+        # and IsWithinDistInMap adds both bodies' combat reaches), so a range read from GetAttackDistance alone stopped short of
+        # what the pack really wakes on.
+        helper = body(PULL_AGGRO, "inline float AggroWakeRangeYd(", "\n    }\n")
+        self.assertIn("return attackDistanceYd + std::max(combatDistanceYd, 0.0f) + std::max(creatureReachYd, 0.0f) +", helper)
+        self.assertIn("std::max(unitReachYd, 0.0f);", helper)
+        self.assertIn("if (attackDistanceYd <= 0.0f)\n            return 0.0f;", helper)   # never by proximity: no range to keep
+        # The approach walk's own idle-pack step-back reads the same helper, off the live creature (never a fixed radius).
+        self.assertIn("ai::AggroWakeRangeYd(creature->GetAttackDistance(bot), creature->m_CombatDistance,", REACH_H)
+        self.assertIn("creature->GetCombatReach(), bot->GetCombatReach());", REACH_H)
 
     def test_support_walk_is_checked_on_the_route_it_walks(self):
         # The walk is checked on the points its dispatch launches - resolved, hazard-rewritten, trimmed and height-clamped - not on a

@@ -6,6 +6,7 @@
 #include "playerbot/strategy/values/PossibleTargetsValue.h"   // #1088 r3: the keep-out ring read of a leash point
 #include "playerbot/FightTetherGlue.h"
 #include "playerbot/AvoidAoePolicy.h"
+#include "playerbot/PullAggroEstimatePolicy.h"   // AggroWakeRangeYd: the idle pack's waking range against the member
 #include "host/TbCoreGlue.h"
 #include "host/TbGuidKey.h"
 #include "MotionMaster.h"
@@ -378,8 +379,8 @@ bool ai::StandPullHealerPassesWaitFor(PlayerbotAI* ai, Player* bot)
         StandPullHealerAct::Support);
 }
 
-// dmn-r9c: one idle unit of the support walk's read: a live hostile nobody has pulled (no victim), with its aggro radius against
-// the member; 0 when the unit is not one. Same read as the path walk's own idle-pack step-back (possible targets no los: around a
+// dmn-r9c: one idle unit of the support walk's read: a live hostile nobody has pulled (no victim), with the range it wakes on the
+// member; 0 when the unit is not one. Same read as the path walk's own idle-pack step-back (possible targets no los: around a
 // corner the next pack has no sight line to the member yet).
 static float StandPullIdlePackRadius(PlayerbotAI* ai, Player* bot, ObjectGuid const& guid)
 {
@@ -394,8 +395,10 @@ static float StandPullIdlePackRadius(PlayerbotAI* ai, Player* bot, ObjectGuid co
     if (!ai::StandLeashUnitIsIdle(unit->GetVictim() != nullptr, unit->IsInCombat(), false, creature->IsInEvadeMode()) ||
         !ai::StandLeashUnitIsIdle(false, false, ai::FindNonCcTargetStrategy::IsCrowdControlled(ai, unit), false))
         return 0.0f;
-    float const radius = creature->GetAttackDistance(bot);
-    return radius > 0.0f ? radius : 0.0f;
+    // The core's own waking range against this member, never GetAttackDistance alone: CanStartAttack measures edge to edge
+    // (PullAggroEstimatePolicy.h AggroWakeRangeYd), so a guard that stops at the attack distance approves a walk the pack wakes on.
+    return ai::AggroWakeRangeYd(creature->GetAttackDistance(bot), creature->m_CombatDistance, creature->GetCombatReach(),
+        bot->GetCombatReach());
 }
 
 // ---- dmn-r10: the ONE stand-leash movement policy's glue (StandPullLeashPolicy.h StandLeashJudgeMove) ----------------------------------

@@ -3,6 +3,7 @@
 #include "../runtime/DungeonRunPolicy.h"
 #include "../runtime/RemoteCommanderPolicy.h"
 #include "../ai/playerbot/BossTacticsPolicy.h"
+#include "../ai/playerbot/PullAggroEstimatePolicy.h"   // AggroWakeRangeYd: an idle pack's waking range (the route guards)
 #include "../ai/playerbot/policy/loot/CreatureAuraKeepoutPolicy.h"   // #1088 r3: the ring the leash gives way to
 #include "../forever/src/host/run/TbRunFactsPure.h"
 #include "../forever/src/host/run/TbRunTasksPure.h"
@@ -48745,6 +48746,24 @@ static void TestStandLeashIdleUnitCcAndChaseSlackAndStoppedPack()
     CHECK(!ai::StandLeashUnitSettled(ai::kStandPullChaseYd + 0.1f, false));
 }
 
+// Codex r1 high (fu/standleash-followups): a route guard reads the range the core wakes a creature on, never GetAttackDistance alone. The
+// core's CanStartAttack measures edge to edge (GetAttackDistance plus the creature's combat distance, and IsWithinDistInMap adds both
+// bodies' combat reaches), so a support route that clears the attack distance can still run through the pack's waking range.
+static void TestStandLeashIdlePackWakingRange()
+{
+    float const raw = 15.0f;                                            // Creature::GetAttackDistance, equal level
+    float const wake = ai::AggroWakeRangeYd(raw, 0.0f, 1.5f, 1.5f);
+    CHECK(wake == 18.0f);                                               // the attack distance plus both combat reaches
+    CHECK(ai::AggroWakeRangeYd(raw, 10.0f, 1.5f, 1.5f) == 28.0f);       // a ranged creature's combat distance wakes further out
+    CHECK(ai::AggroWakeRangeYd(raw, -1.0f, -1.0f, -1.0f) == raw);       // a read without reaches adds nothing
+    CHECK(ai::AggroWakeRangeYd(0.0f, 10.0f, 1.5f, 1.5f) == 0.0f);       // never by proximity: no range to keep clear of
+    ai::StandPullWalkPoint const route[2] = { {0.0f, 0.0f, 0.0f}, {40.0f, 0.0f, 0.0f} };
+    ai::StandPullIdlePack const clear{20.0f, 17.0f, raw, 0.0f};         // 17 yd off the route: outside the attack distance
+    CHECK(!ai::StandPullSupportWalkPassesIdlePack(route, 2, clear));
+    ai::StandPullIdlePack const waking{20.0f, 17.0f, wake, 0.0f};       // ... and inside the range it wakes on
+    CHECK(ai::StandPullSupportWalkPassesIdlePack(route, 2, waking));
+}
+
 // Maraudon orange step 286 (12-12): an emergency release ("a member has had attackers for 3 s") lets the TANK go of the stand; the members keep
 // the stand-edge leash (a member being hit fights at the stand), and a flee or a distance walk away from the melee is clamped to the edge for
 // the whole fight, not only the window. Without an emergency release the roam still suspends them.
@@ -72285,6 +72304,7 @@ int main()
     TestStandLeashPhasesOfTheWindow();
     TestStandLeashWindowNeverHoldsEmergencyRelease();
     TestStandLeashIdleUnitCcAndChaseSlackAndStoppedPack();
+    TestStandLeashIdlePackWakingRange();
     TestStandLeashEmergencyReleaseFreesOnlyTheTank();
     TestStandLeashPartialReadNeverEndsTheWindow();
     TestStandLeashEveryMovementSourceEveryPhase();

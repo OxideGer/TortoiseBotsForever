@@ -125,7 +125,7 @@ namespace ai
     {
         float x = 0.0f;
         float y = 0.0f;
-        float radius = 0.0f; // the unit's aggro radius against the member
+        float radius = 0.0f; // the range it wakes on the member (PullAggroEstimatePolicy.h AggroWakeRangeYd)
         float z = 0.0f;      // the unit's own height: the reach is measured in 3D, as the core's is
     };
 
