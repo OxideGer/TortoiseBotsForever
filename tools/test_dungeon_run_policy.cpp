@@ -4306,6 +4306,15 @@ static void TestWaterReleaseDecisionTable()
     escortDrop.step = 1;
     escortDrop.waterReleased[fish.guid] = rec;
     CHECK(!HeldByNoKill(escortDrop, bot, withBot) && !HeldByUnattackable(bot, &withBot, &escortDrop));
+    // Codex r9 high: the member's list shows only the released swimmer, while the party-wide read also holds attackable trash (a
+    // fresh pull on another bot's threat list): no per-bot drop, no glue re-check, no whole-party drop on that release.
+    Facts freshTrash = withBot;
+    freshTrash.engagedUnits = {fish, DeepUnit(9, 4811, -33.0f)};
+    CHECK(!WaterReleasedFight(dropRun, freshTrash));
+    CHECK(!HeldByNoKill(dropRun, bot, freshTrash) && !HeldByUnattackable(bot, &freshTrash, &dropRun));
+    Run pendingTrash = dropRun;
+    pendingTrash.heldCombatMs = kHeldCombatDropMs;
+    CHECK(!HeldCombatDropTick(pendingTrash, freshTrash, kTickMs) && pendingTrash.heldCombatMs == 0);
     // Codex r7 medium: a swimmer that comes back (left the read, an incomplete read, not out of reach in the liquid for a tick)
     // starts its own stall window over, whatever the fight's watch has run: the old mark proves nothing about the gap.
     Run returning = WaterCeilingRun(&plan);

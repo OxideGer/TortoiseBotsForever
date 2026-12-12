@@ -33348,6 +33348,14 @@ inline bool WaterReleasedFight(const Run& r, const Facts& f)
     return released;
 }
 
+// A member's engaged list can omit what the party-wide read holds (a PvE combat reference, a unit on a bot's threat list that
+// targets someone else): a released unit on it may authorize a drop of that bot only when the party-wide read is a released
+// fight whole (WaterReleasedFight), so any other hostile engaged with the party keeps every bot in combat.
+inline bool WaterReleasedUnitInFight(const Run& r, const Facts& f, const UnitFact& u)
+{
+    return WaterReleasedUnit(r, f, u) && WaterReleasedFight(r, f);
+}
+
 // Releases a fight at the ceiling (#1248; Blackfathom Deeps step 333: a Deep Pool Threshfin 4827 stood 4.2 yd under a
 // surface at -31.8 with the lead bot at -29.9, attackable at 95 %, and held three 180 s pauses). On a step that lets a fight
 // go (UnattackableLetGoStep, no plan boss or hold unit engaged), past the plain ceiling, with the hp watch grown to its
@@ -34027,7 +34035,8 @@ inline bool HeldByUnattackable(const MemberFact& m, const Facts* f = nullptr, co
     if (!m.engagedRead || m.engaged.empty())
         return false;
     for (const UnitFact& u : m.engaged)
-        if (u.attackable && !HpHeldLow(u) && !(f && UnitDeepUnderWater(*f, u)) && !(f && r && WaterReleasedUnit(*r, *f, u)))
+        if (u.attackable && !HpHeldLow(u) && !(f && UnitDeepUnderWater(*f, u)) &&
+            !(f && r && WaterReleasedUnitInFight(*r, *f, u)))
             return false;
     return true;
 }
@@ -34039,7 +34048,7 @@ inline bool HeldByNoKill(const Run& r, const MemberFact& m, const Facts& f)
     if (!m.engagedRead || m.engaged.empty())
         return false;
     for (const UnitFact& u : m.engaged)
-        if (!UnitLetGoOrReleased(r, f, u))
+        if (!KeepsNoFightOn(r, u) && !UnitDeepUnderWater(f, u) && !WaterReleasedUnitInFight(r, f, u))
             return false;
     return true;
 }
