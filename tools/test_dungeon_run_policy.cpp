@@ -15110,7 +15110,7 @@ static void TestStandPullFallbackRereadsTheStandBeforePassing_1104()
     CHECK(!r.walkBack);
     CHECK(!r.standRefused);
     CHECK(r.note.find("wipe return: the stand of step 3 is still held") == 0);
-    CHECK(r.note.find("the party rests at the route point of step 2") != std::string::npos);
+    CHECK(r.note.find("the party walks back to the route point of step 2 and rests there") != std::string::npos);
     CHECK(r.note.find(".bot run skip") == std::string::npos); // a waypoint is current: a skip would leave the pull in
     CHECK(r.standRefusedIdx == 2); // the landing keeps the stand's guard (the route reads it again)
     CHECK(!r.rescueScanWanted);
@@ -15371,7 +15371,7 @@ static void TestStandPullHeldStandRestsAtTheEarlierPoint_1212()
         CHECK(!r.walkBack);
         CHECK(!r.wipeReturnDue && !r.wipeReturnOwed && !r.wipeReturnStandRow);
         CHECK(r.note.find("wipe return: the stand of step 3 is still held") == 0);
-        CHECK(r.note.find("the party rests at the route point of step 2") != std::string::npos);
+        CHECK(r.note.find("the party walks back to the route point of step 2 and rests there") != std::string::npos);
         CHECK(r.note.find(".bot run skip") == std::string::npos);
         CHECK(r.standRefusedIdx == 2);
     }
@@ -15450,7 +15450,7 @@ static void TestStandPullLandingKeepsTheStandGuard_1212()
     CHECK(!r.walkBack);
     CHECK(!r.standRefused);
     CHECK(r.note.find("wipe return: the stand of step 3 is still held") == 0);
-    CHECK(r.note.find("the party rests at the route point of step 1") != std::string::npos);
+    CHECK(r.note.find("the party walks back to the route point of step 1 and rests there") != std::string::npos);
     CHECK(r.note.find(".bot run skip") == std::string::npos);
     // The retreat to the landed point: no order walks the party to the held stand.
     Facts back = arrived;
@@ -15480,6 +15480,144 @@ static void TestStandPullLandingKeepsTheStandGuard_1212()
     CHECK(Resume(r));
     CHECK(r.standRefusedIdx == 2);
     plan.steps[3].radius = 30.0f;
+}
+
+// T28 (1212 review HIGH): the party must not rest before it reaches the earlier safe point a held stand's return
+// settled on. The landing placed the run on that point, but the party still stands beside the stand: with the pack
+// alive there, a depleted party that sat down to eat would do it inside the pack's reach. The retreat walks first;
+// the ordinary rest may start once the party stands on the point (and not before).
+// Fails before the fix: the landing reset the step to Begin with the rest due, and the next tick rested there.
+static void TestStandPullNoRestBeforeTheFallbackIsReached_1212()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
+        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, ai::kPlanFlagStandPull)};
+    Run r = Start(&plan, 3);
+    r.checkpoint = 2;
+    r.routeKnown = true;
+    StandRow1104Wipe(r, 105.0f);
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    Facts held = ReadHeldAt(up, 50.0f);
+    held.members[0].yd = 1000.0f; // a member on another map stops the rescue before it moved
+    CHECK(Tick(r, held).empty());
+    Facts arrived = held;
+    arrived.leadX = 30.0f;
+    Tick(r, arrived);
+    CHECK(r.walkBack && r.walkBackIdx == 2);
+    for (MemberFact& m : arrived.members)
+    {
+        m.x = 30.0f;
+        m.yd = 2.0f;
+    }
+    arrived.maxMemberYd = 2;
+    // The pack the wipe left holds the point the party last walked (30), not the one before it (10): the earlier point
+    // the return takes lies behind the party.
+    plan.steps[3].radius = 55.0f;
+    Facts unread = arrived;
+    unread.rescueRead = false;
+    unread.rescueReach.clear();
+    CHECK(Tick(r, unread).empty()); // no read of the stand is left: the walk back reads it first
+    CHECK(Tick(r, ReadHeldAt(arrived, 50.0f)).empty());
+    CHECK(r.step == 0); // the earlier safe point, behind the party
+    CHECK(r.wipeReturnSettleIdx == 0); // ... and the party has not reached it yet
+    // A depleted party beside the pack: the retreat walks first, never a meal there.
+    Facts back = arrived;
+    back.rescueRead = false;
+    back.rescueReach.clear();
+    back.minHealthPct = 100;
+    back.minHealerManaPct = 20;
+    back.minManaPct = 20;
+    CHECK(Tick(r, back) == "move 10.0 0.0 0.0");
+    CHECK(r.phase != Phase::Rest);
+    CHECK(r.wipeReturnSettleIdx == 0);
+    // On the point the return settled on, the ordinary rest starts (the retreat is over).
+    back.leadX = 10.0f;
+    CHECK(Tick(r, back) == "rest");
+    CHECK(r.phase == Phase::Rest);
+    CHECK(r.wipeReturnSettleIdx == static_cast<std::size_t>(-1));
+    plan.steps[3].radius = 30.0f;
+}
+
+// T29 (1212 review MED): the stand guard never takes the resume gate's filtered scan. That read leaves a lone unlisted
+// non-elite unit out (fx::DropLoneTrash), so a unit that walks into reach between the gate's clears is invisible to
+// it: the guard asks for its own full read and no order goes to the stand on the filtered one. A full read that holds
+// the stand pauses there as any held stand does. Fails before the fix: the filtered clear read lifted the guard.
+static void TestStandPullStandGuardIgnoresTheGateRead_1212()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
+        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, ai::kPlanFlagStandPull)};
+    Run r = Start(&plan, 3);
+    r.standRefusedIdx = 2; // a refused stand's own waypoint is current: the guard reads it before any walk
+    r.step = 2;
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    Facts f = Party(30.0f);
+    f.members = {Mem("Ann", 2), Mem("Bo", 2), Mem("Cy", 2), Mem("Di", 2)};
+    f.maxMemberYd = 2;
+    f.pointLiquid = [](float, float, float) { return false; };
+    f.pointFloorZ = [](float, float, float z) { return z; };
+    Facts gate = f;
+    gate.rescueRead = true; // the resume gate's own read of the stand: clear, a lone trash unit left out
+    gate.rescueReadX = 50.0f;
+    gate.rescueReadY = 0.0f;
+    gate.rescueReadZ = 0.0f;
+    gate.rescueReadGate = true;
+    CHECK(Tick(r, gate).empty()); // no order to the stand on the filtered read
+    CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f); // its own full read is asked for
+    CHECK(r.standRefusedIdx == 2);
+    CHECK(r.note == "wipe return: reading the stand of step 3 for live hostiles before the walk to it");
+    // The full read comes back clear: the walk to the stand goes out.
+    Facts full = f;
+    full.rescueRead = true;
+    full.rescueReadX = 50.0f;
+    full.rescueReadY = 0.0f;
+    full.rescueReadZ = 0.0f;
+    full.rescueReadGate = false;
+    full.rescueReach.clear();
+    CHECK(Tick(r, full) == "move 50.0 0.0 0.0");
+    // The same point on a full read that holds a lone unlisted unit (the resume gate's scan would have dropped it):
+    // the stand is held, and the guard pauses naming it.
+    Run h = Start(&plan, 3);
+    h.standRefusedIdx = 2;
+    h.step = 2;
+    h.checkpoint = 1;
+    h.routeKnown = true;
+    CHECK(Tick(h, ReadHeldAt(f, 50.0f)).empty());
+    CHECK(h.state == State::Paused);
+    CHECK(h.note.find("wipe return: the stand of step 3 is still held") == 0);
+}
+
+// T30 (1212, live Maraudon purple step 171): a full wipe on a stand-pull PULL row returns to the row's own stand.
+// The pull row's own point is the pack's ground, ~33 yd from the stand: a placed run (started at the pull row) has no
+// reached point before it, so the generic search named the pull row itself and the landing failed. Fails before the
+// fix: the full wipe's return did not take the stand row's stand (only the near wipe's did) and the target was the
+// pull row's own point, where the pack still stood.
+static void TestStandPullFullWipeReturnsToTheStand_1212()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
+        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, ai::kPlanFlagStandPull)};
+    Run r = Start(&plan, 3);
+    r.startStep = 3; // the run was started at the pull row itself (a placed proof run)
+    r.checkpoint = 3;
+    r.routeKnown = true;
+    Facts fight = Party(105.0f);
+    fight.anyInCombat = true;
+    Tick(r, fight);
+    Facts dead = Party(105.0f);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.leadAlive = false; // the lead bot among the dead: the full wipe's return, not the stand row's
+    dead.deadNames = {"Tanky", "Ann", "Bo"};
+    CHECK(Tick(r, dead).empty());
+    CHECK(r.regroup && r.wipeReturnDue && !r.wipeReturnStandRow); // the full wipe's return
+    CHECK(WipeReturnReached(r) == 2); // the row's own stand, never the pull row's own point (3)
+    CHECK(Tick(r, dead) == "revive party");
+    Facts up = StandRow1104Up(105.0f);
+    CHECK(Tick(r, up).empty());
+    CHECK(r.strandDue && r.strandWipe && r.strandIdx == 2); // the return's teleport target is the stand
 }
 
 // Issue #828 (round 3): the return is tried before the walk back and a refusal a wait clears keeps the regroup on
@@ -70937,6 +71075,9 @@ int main()
     TestStandPullRefusedStandSurvivesResume_1104();
     TestStandPullHeldStandRestsAtTheEarlierPoint_1212();
     TestStandPullLandingKeepsTheStandGuard_1212();
+    TestStandPullNoRestBeforeTheFallbackIsReached_1212();
+    TestStandPullStandGuardIgnoresTheGateRead_1212();
+    TestStandPullFullWipeReturnsToTheStand_1212();
     TestNearWipeSurvivorStillAttackedPausesNamingIt();
     TestWipeReturnLaterPackOutlineNeedsItsUnits();
     TestWipeReturnReadsEveryCandidate();
