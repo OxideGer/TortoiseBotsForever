@@ -652,18 +652,21 @@ namespace ai
         float keepout = 0.0f; // the row's keep-out radius (yd)
     };
 
-    inline float StandLeashRingClearRadius(float keepout)
+    // clearYd 0 is the row's own keep-out (the ordinary ring every keep-out check refuses); kStandLeashRingClearYd adds the
+    // leashed member's margin, and only a stand pull holding the member applies it.
+    inline float StandLeashRingClearRadius(float keepout, float clearYd = kStandLeashRingClearYd)
     {
-        return keepout + kStandLeashRingClearYd;
+        return keepout + clearYd;
     }
 
     // The point (2D, centre measure like the ring) lies inside a ringed unit's clear radius.
-    inline bool StandLeashInRing(float px, float py, std::vector<StandLeashRingUnit> const& units)
+    inline bool StandLeashInRing(float px, float py, std::vector<StandLeashRingUnit> const& units,
+        float clearYd = kStandLeashRingClearYd)
     {
         for (StandLeashRingUnit const& u : units)
         {
             float const dx = u.x - px, dy = u.y - py;
-            if (std::sqrt(dx * dx + dy * dy) < StandLeashRingClearRadius(u.keepout))
+            if (std::sqrt(dx * dx + dy * dy) < StandLeashRingClearRadius(u.keepout, clearYd))
                 return true;
         }
         return false;

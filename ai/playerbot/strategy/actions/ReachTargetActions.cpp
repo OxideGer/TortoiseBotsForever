@@ -235,7 +235,7 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
     if (verdict != StandPullReach::Free && sPlayerbotAIConfig.avoidCreatureAuras)
     {
         bool const here = verdict == StandPullReach::Hold;
-        bool const endRinged = ai::StandLeashEndRinged(ai, here ? facts.bx : wx, here ? facts.by : wy, here ? facts.bz : wz);
+        bool const endRinged = ai::StandLeashEndRinged(ai, bot, here ? facts.bx : wx, here ? facts.by : wy, here ? facts.bz : wz);
         verdict = StandPullRingVerdict(verdict, sPlayerbotAIConfig.avoidCreatureAuras, endRinged);
         if (verdict == StandPullReach::Free)
             return 0;
@@ -513,7 +513,7 @@ static void StandLeashRingUnitsOf(PlayerbotAI* ai, std::vector<ai::StandLeashRin
     }
 }
 
-bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z)
+bool ai::StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z)
 {
     if (!sPlayerbotAIConfig.avoidCreatureAuras || !ai)
         return false;
@@ -521,7 +521,9 @@ bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z)
         return true;
     std::vector<StandLeashRingUnit> units;
     StandLeashRingUnitsOf(ai, units);
-    return StandLeashInRing(x, y, units);
+    // The extra clear margin is the leashed member's own: with no stand pull holding this member the point is refused only inside
+    // the row's keep-out, the plain ring every walk check read before the margin.
+    return StandLeashInRing(x, y, units, StandLeashHoldsMember(ai, bot) ? kStandLeashRingClearYd : 0.0f);
 }
 
 bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)
@@ -656,7 +658,7 @@ ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(PlayerbotAI* ai, Player
     StandLeashMoveVerdict verdict = StandLeashJudgeMove(leash, f);
     // The creature keep-out ring wins over the stand (#1088 r3): read only for a move that would be held or sent to the edge.
     if (verdict.move != StandLeashMove::Allow && sPlayerbotAIConfig.avoidCreatureAuras &&
-        ai::StandLeashEndRinged(ai, x, y, z))
+        ai::StandLeashEndRinged(ai, bot, x, y, z))
     {
         f.endPointRinged = true;
         verdict = StandLeashJudgeMove(leash, f);
@@ -803,8 +805,20 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
             chaseMm.Clear(MOTION_SLOT_DEFAULT);
             chaseMm.MoveIdle();
             bot->StopMoving();
-            sLog.outString("TortoiseBots: a core %s of %s ends during the stand pull", generator == CHASE_MOTION_TYPE ? "chase" : "follow",
-                bot->GetName().c_str());
+            // A follow or chase the bot re-issues every tick is ended (and would log) every tick: one line per member per 5 s, the
+            // stand-chase veto's own cadence.
+            static thread_local std::unordered_map<uint64, uint32> endsLogMs;
+            uint32 const logNow = WorldTimer::getMSTime();
+            uint64 const botKey = TortoiseBots::guid::Key(bot->GetGUID());
+            auto const logged = endsLogMs.find(botKey);
+            if (logged == endsLogMs.end() || logNow - logged->second >= 5000)
+            {
+                if (endsLogMs.size() > 4096)
+                    endsLogMs.clear();
+                endsLogMs[botKey] = logNow;
+                sLog.outString("TortoiseBots: a core %s of %s ends during the stand pull",
+                    generator == CHASE_MOTION_TYPE ? "chase" : "follow", bot->GetName().c_str());
+            }
         }
     }
     auto& routes = StandLeashRoutes();
@@ -1121,7 +1135,7 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
     // throttle slot, not one per tick. What it must not do is hold the member's target for a move it did not make: no target hold.
     // #1083 (Gnomeregan's mine rings) is part of the same veto, on the final point and before the hold: a tether walk that crosses
     // into a live mine's ring is refused here as well, so the walk-back never leads the member into the blast.
-    if ((sPlayerbotAIConfig.avoidCreatureAuras && ai::StandLeashEndRinged(ai, wx, wy, wz)) ||
+    if ((sPlayerbotAIConfig.avoidCreatureAuras && ai::StandLeashEndRinged(ai, bot, wx, wy, wz)) ||
         StandPullWalkEntersMineRing(bot, wx, wy, wz))
         return false;
     // The unit the member fights: no pick and no reach toward it for a while (it was shot from outside the bound).

@@ -662,6 +662,10 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         end = sup[chase:sup.index("auto& routes = StandLeashRoutes();")]
         for call in ("chaseMm.Clear();", "chaseMm.Clear(MOTION_SLOT_DEFAULT);", "chaseMm.MoveIdle();", "bot->StopMoving();"):
             self.assertIn(call, end)
+        # A follow or chase the bot re-issues every tick is ended, and said, every tick: the line is throttled per member (5 s).
+        self.assertIn(">= 5000", end)
+        self.assertIn("endsLogMs", end)
+        self.assertLess(end.index("endsLogMs"), end.index('sLog.outString("TortoiseBots: a core %s of %s ends during the stand pull"'))
 
     def test_a_refused_walk_leaves_the_active_cast_alone(self):
         # Codex r10 medium: the guarded walk's cast interrupt waits for the dispatch to launch; a refused walk returns without it.
@@ -811,18 +815,21 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("constexpr float kStandLeashRingClearYd = 2.0f;", pol)
         self.assertIn("constexpr float kStandHoldInterceptYd = 10.0f;", pol)
         glue = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.cpp").read_text()
-        end = body(glue, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z)")
+        end = body(glue, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z)")
         self.assertIn("PossibleTriggersValue::EndPointRinged(ai, x, y, z, nullptr, false)", end)
-        self.assertIn("StandLeashInRing(x, y, units)", end)
+        # The +2 yd margin is the leashed member's: only a stand pull holding this member applies it, every other walk reads the
+        # plain keep-out (the fight tether's walk-back and the host's PartyWalkAllowed included).
+        self.assertIn("StandLeashHoldsMember(ai, bot) ? kStandLeashRingClearYd : 0.0f", end)
+        self.assertIn("StandLeashInRing(x, y, units,", end)
         # every leash ring check goes through it (the reach verdict, the destination judge, the tether walk)
-        self.assertEqual(glue.count("ai::StandLeashEndRinged(ai,"), 3)
+        self.assertEqual(glue.count("ai::StandLeashEndRinged(ai, bot,"), 3)
         step = body(glue, "bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)")
         self.assertIn("PlayerbotAI::IsTank(bot, true) || !StandLeashHoldsMember(ai, bot)", step)
         self.assertIn("StandLeashRingStepOutPoint(", step)
         orders = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
         sup = body(orders, "bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
         self.assertLess(sup.index("ai::StandLeashRingStepOut(ai, bot, wx, wy, wz)"), sup.index("ai::StandPullLeashSupervise(ai, bot, wx, wy, wz)"))
-        self.assertIn("return !ai::StandLeashEndRinged(ai, wx, wy, wz) &&", body(orders, "bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)"))
+        self.assertIn("return !ai::StandLeashEndRinged(ai, bot, wx, wy, wz) &&", body(orders, "bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)"))
 
     def test_launched_walk_back_route_is_read_before_it_is_trusted_and_the_ordered_target_is_no_ring(self):
         # Codex r18 high 1 and 2.
