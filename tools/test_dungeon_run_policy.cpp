@@ -25178,6 +25178,7 @@ static void TestStrandedJoinTriesTheNextMember()
     r.rescueScanZ = -172.9f;
     std::string order;
     bool askedA = false, askedB = false;
+    std::string trace;
     for (std::uint32_t t = 0; t < 60 && order.empty() && r.state == State::Running; ++t)
     {
         Facts g = f;
@@ -25204,7 +25205,10 @@ static void TestStrandedJoinTriesTheNextMember()
             }
         }
         order = Tick(r, g);
+        trace += std::to_string(t) + ": " + order + " | " + r.note + "\n";
     }
+    if (!((wetFirst || askedA) && askedB))
+        std::cerr << "wetFirst=" << wetFirst << " state=" << int(r.state) << "\n" << trace;
     CHECK((wetFirst || askedA) && askedB);
     CHECK(order == "rescue from -960.0 620.0 -172.9 to -385.0 135.0 -172.9");
     CHECK(r.strandParty && r.strandPartyX == -385.0f && r.strandPartyY == 135.0f);
