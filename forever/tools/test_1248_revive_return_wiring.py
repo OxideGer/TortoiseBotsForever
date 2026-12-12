@@ -178,12 +178,13 @@ class ReviveReturnWiring(unittest.TestCase):
         self.assertLess(gate.index("RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr"),
                         gate.index("r.standRefused = true;"))
         self.assertIn("StandPointRefused(f, stand)", gate)
-        # the replay calls it on every point, before the approach hops and the walk to the point go out
+        # the walk to the point (the move that enters the stand) reads it first; the approach hops above do not
         walk = policy[policy.index("inline bool WalkBack("):]
         self.assertIn("if (StandReplayReadGate(r, f, dt))\n        return true;", walk)
         self.assertEqual(walk.count("StandReplayReadGate(r, f, dt)"), 1)
-        early = walk[:walk.index("// #1013: the resume's route replay does not walk into a live pack either")]
-        self.assertIn("StandReplayReadGate(r, f, dt)", early)
+        gate_at = walk.index("StandReplayReadGate(r, f, dt)")
+        self.assertLess(walk.index("if (!f.seen && !(r.phase == Phase::Walk"), gate_at)
+        self.assertLess(gate_at, walk.index("if (WalkTo(r, f, p.x, p.y, p.z, direct, dt, order))"))
 
 
 if __name__ == "__main__":

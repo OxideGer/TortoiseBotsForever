@@ -23882,10 +23882,6 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
             (standWalkPoint == static_cast<std::size_t>(-1) && r.walkBackIdx >= r.step)) &&
         StandRefusalGate(r, f, dt))
         return true;
-    // A stand not (yet) refused that the replay is about to walk into is read first (StandReplayReadGate): a held one is
-    // latched above, and the gate at the point pauses with the refusal.
-    if (StandReplayReadGate(r, f, dt))
-        return true;
     if (r.walkBackIdx >= r.step)
     {
         if (r.directLosWalk && r.plan && r.step < r.plan->steps.size())
@@ -24093,6 +24089,10 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
         WalkTo(r, f, f.approachX, f.approachY, f.approachZ, false, dt, order);
         return true;
     }
+    // A stand not (yet) refused that the replay is about to walk into is read first (StandReplayReadGate): a held one is
+    // latched and the gate at the point pauses with the refusal. The approach hops above are no entrance yet.
+    if (StandReplayReadGate(r, f, dt))
+        return true;
     bool const direct = p.kind == PlanStepKind::MoveDirect;
     // An exact waypoint on the way back is replayed as its step is (ExactWalkTo),
     // and a direct step launched from one waits for its proof (MoveStep).

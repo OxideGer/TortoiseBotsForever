@@ -18957,6 +18957,12 @@ static void TestWipeRegroupsAndWalksBack()
     // A point the navmesh refuses now is passed for the next one.
     OrderRefused(r, "move 50.0 0.0 0.0", "unreachable");
     CHECK(r.state == State::Running);
+    // The next point is the stand itself (x 90): the replay reads it before the walk to it goes out.
+    f.rescueRead = true;
+    f.rescueReadX = 90.0f;
+    f.rescueReadY = 0.0f;
+    f.rescueReadZ = 0.0f;
+    f.rescueReach.clear();
     CHECK(Tick(r, f) == "move 90.0 0.0 0.0");
     f.leadX = 90;
     CHECK(Tick(r, f).empty());
