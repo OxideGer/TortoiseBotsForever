@@ -119,6 +119,14 @@ class ReviveReturnWiring(unittest.TestCase):
         self.assertLess(gate.index("RescueLiveReach(f, stand.x, stand.y, stand.z) == nullptr"),
                         gate.index("order = MoveOrder(stand.x, stand.y, stand.z, false);"))
 
+    def test_the_recovery_rest_waits_for_the_stand_arrival(self):
+        policy = text("runtime/DungeonRunPolicy.h")
+        # the rest gates sit behind wipeReturnComing, which includes a stand arrival still owed off the stand
+        self.assertIn("bool const wipeReturnComing = (r.strandDue && r.strandWipe) || StandArrivalPending(r, f);", policy)
+        self.assertEqual(policy.count("inline bool StandArrivalPending("), 1)
+        self.assertEqual(policy.count("StandArrivalPending(r, f)"), 1)
+        self.assertLess(policy.index("inline bool StandArrivalPending("), policy.index("inline bool StandArrivalGate("))
+
     def test_the_stranded_rescue_targets_the_stand_row(self):
         policy = text("runtime/DungeonRunPolicy.h")
         at = policy.index("if (IsPathRefusal(answer) && StrandedLead(r, answer))")

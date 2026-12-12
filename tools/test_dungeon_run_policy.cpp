@@ -15651,6 +15651,47 @@ static void TestStandArrivalIsOwedWithoutTheTeleportReturn_1248()
     CHECK(!r.standArrivalOwed);
 }
 
+// #1248 (Codex r8): an injured party off the stand with its arrival owed walks to the stand BEFORE it rests (the recovery
+// rest beside the pack, or at an earlier waypoint, is what the walk back is meant to avoid); it rests at the stand and only
+// then pulls. With the teleport return off or the stand refused the same order holds.
+static void TestStandArrivalPrecedesTheRecoveryRest_1248()
+{
+    for (int variant = 0; variant < 2; ++variant)
+    {
+        DungeonPlan plan;
+        plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Rest, 60.0f), PullStep(90.0f, {1})};
+        Run r = Start(&plan, 2);
+        r.startStep = 2;
+        r.checkpoint = 0;
+        r.routeKnown = true;
+        r.stepWipeRounds = 1;
+        r.wipeFullRestDue = true;
+        r.standArrivalOwed = true;
+        r.standRefused = variant == 1;
+        Facts hurt = StandRow1104Up(30.0f);
+        hurt.walkBackRescue = false;
+        hurt.minHealthPct = 30;
+        hurt.rescueRead = true;
+        hurt.rescueReadX = 60.0f;
+        hurt.rescueReadY = 0.0f;
+        hurt.rescueReadZ = 0.0f;
+        hurt.rescueReach.clear();
+        std::string const first = Tick(r, hurt);
+        CHECK(first != "rest");
+        CHECK(first.find("pull") == std::string::npos);
+        if (variant == 0)
+            CHECK(first == "move 60.0 0.0 0.0");
+        CHECK(r.state != State::Paused || r.note.find("wipe return refused") != std::string::npos);
+        if (variant == 0)
+        {
+            Facts at = StandRow1104Up(60.0f);
+            at.walkBackRescue = false;
+            at.minHealthPct = 30;
+            CHECK(Tick(r, at) == "rest");
+        }
+    }
+}
+
 // #1248 (Codex r6): a party that never gets to the stand pauses naming it, never pulls from where it stands.
 static void TestStandArrivalPausesWhenTheStandIsNeverReached_1248()
 {
@@ -67851,6 +67892,7 @@ int main()
     TestRefusedStandGatesTheRowDispatch_1248();
     TestStandReturnFallbackMustReachTheRestStand_1248();
     TestStandArrivalPausesWhenTheStandIsNeverReached_1248();
+    TestStandArrivalPrecedesTheRecoveryRest_1248();
     TestStandArrivalIsOwedWithoutTheTeleportReturn_1248();
     TestRefusedStandWithTheLeadAtTheFallbackNeverPulls_1248();
     TestPlacedRunRefusedRestStandNeverRepulls_1248();

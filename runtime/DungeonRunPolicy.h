@@ -22857,6 +22857,19 @@ inline bool StandArrivalGate(Run& r, const Facts& f, std::uint32_t dt, std::stri
     return true;
 }
 
+// #1248: the party's arrival at the selected stand is still owed and it is not there: the recovery rest waits (a rest at the
+// spot the walk ended on is beside the pack, or at a waypoint with the stand still ahead); it is taken at the stand.
+inline bool StandArrivalPending(const Run& r, const Facts& f)
+{
+    if (!r.standArrivalOwed || !r.plan || !f.leadAlive)
+        return false;
+    std::size_t const idx = WipeReturnStandRowIdx(r);
+    if (idx == static_cast<std::size_t>(-1) || idx >= r.plan->steps.size())
+        return false;
+    const PlanStep& stand = r.plan->steps[idx];
+    return ai::PlanDistance(f.leadX, f.leadY, f.leadZ, stand.x, stand.y, stand.z) > kHoldReturnYd;
+}
+
 // #1248: the guard in front of every pull or boss row: the refused stand is read (StandRefusalGate), then the party must
 // stand at the selected stand (StandArrivalGate). The row's dispatch in TickBody is its only caller.
 inline bool StandPullGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& order)
@@ -39434,7 +39447,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // A full wipe's return (issue #828) is armed and waiting to send: no rest at the entrance first. The rescue
     // teleports the party now, and this gate rests it at the point it lands on; the acceptance is the whole walk back
     // under 60 s, which a rest to the full lines at the entrance does not fit.
-    bool const wipeReturnComing = r.strandDue && r.strandWipe;
+    // #1248: so is a stand arrival still owed by a walk back that fell short of the stand (StandArrivalGate sends the party).
+    bool const wipeReturnComing = (r.strandDue && r.strandWipe) || StandArrivalPending(r, f);
     // The walk floor: a walk step never starts with a member under kWalkFloorHealthPct. The rest gate above this is owed
     // once a step (restDue) and judged on the light lines before a small pull; a rest it let go (a fight the run let go,
     // an escort's stand) or one that ended on its cap left the party to walk on at 22 % into the wall (Gnomeregan, 12-06).
