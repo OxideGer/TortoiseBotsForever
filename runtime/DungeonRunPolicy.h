@@ -3842,8 +3842,8 @@ struct Run
     std::string rezNudgeOrder;
     bool rezBodyUnreachable = false;
     // The dead whose bodies a live, unpulled pack holds (Facts::rezBodies, SyncRezBodyHeld): the run's revive leaves
-    // them down, and a resurrection offered to one is declined unless it would land the member clear of every such pack
-    // (the core raises it at the caster, not at the corpse: run::RezLandingHeld). Until the pack is cleared, and only
+    // them down, and a resurrection offered to one is declined (the core raises it at the caster's place as recorded when
+    // the spell landed, which the module cannot read: TbOrders.cpp BeforeEngineTick). Until the pack is cleared, and only
     // while the run is active. rezBodyScanWanted asks the glue for this tick's read (one grid scan a body,
     // kRezBodyScanMax bodies).
     std::vector<std::string> rezBodyHeld;
@@ -20622,8 +20622,8 @@ inline bool FightPackPulled(const Run& r, const Facts& f, std::uint64_t guid);
 
 // Whether one unit of a read holds a point the run never revives at: on the point's own storey (ai::kAggroFloorDz, as
 // the rescue read judges a landing: a floor between the two stops the aggro), within the unit's own aggro reach plus
-// kLiveHostileMarginYd, kRezBodyClearYd at least (the clearance the run's walks and stands keep). The glue's landing read
-// (run::RezLandingHeld) judges a resurrection's landing spot by the same rule as a body here.
+// kLiveHostileMarginYd, kRezBodyClearYd at least (the clearance the run's walks and stands keep). A dead body's read
+// judges its own place by this rule (RezBodyHolds); a resurrection has no such point here, its landing is the core's own.
 inline bool RezHoldHoldsPoint(const StandPackReach& unit, float x, float y, float z)
 {
     return std::fabs(unit.z - z) <= ai::kAggroFloorDz &&

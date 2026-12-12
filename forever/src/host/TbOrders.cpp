@@ -2034,15 +2034,18 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
         if (Player* offerer = ResurrectOffererOf(bot))
         {
             // A body the run's revive read found in a live, unpulled pack's reach (RunRec::rezBodyHeld, DungeonRunPolicy.h
-            // SyncRezBodyHeld). The raise does not land on the corpse, though: the core teleports the member to the caster
-            // (TbDeathHelpers.h), so the offer is judged on that landing spot, and one clear of every live, unpulled pack is
-            // taken. Declined only when the landing is in such a pack too; the run's far-body rescue raises the member at the
-            // lead bot where its rules allow. The hold is the run's alone while it is active: an ended run's record (RunOf's
-            // fallback) or a paused one keeps its last copy, and a body released by hand afterwards is nobody's to veto.
+            // SyncRezBodyHeld). The raise does not land on the corpse: the core records the caster's own place when the spell
+            // lands, lifted onto the floor there, and teleports the member to it when it answers (Player::SetResurrectRequestData,
+            // Player::ResurrectUsingRequestData). That recorded place cannot be read from the module, and the caster's place a
+            // tick later is not it: a caster that walked out of the pack after the spell landed would still raise the member in
+            // it. So no offer is taken over a held body; it is declined instead (which clears the core's single request slot,
+            // so a later offer is judged afresh), and the run's far-body rescue raises the member at the lead bot where its rules
+            // allow. The hold is the run's alone while it is active: an ended run's record (RunOf's fallback) or a paused one
+            // keeps its last copy, and a body released by hand afterwards is nobody's to veto.
             run::RunRec* const heldRec = RunOf(bot);
             bool const held = heldRec && heldRec->run.state == DungeonRun::State::Running &&
                 std::find(heldRec->rezBodyHeld.begin(), heldRec->rezBodyHeld.end(), bot->GetName()) != heldRec->rezBodyHeld.end();
-            if (held && run::RezLandingHeld(offerer))
+            if (held)
             {
                 if (bot->GetSession())
                 {
@@ -2050,7 +2053,8 @@ void BeforeEngineTick(Player* bot, PlayerbotAI* ai)
                     decline.Response = 1;
                     bot->GetSession()->HandleResurrectResponse(decline);
                     sLog.outString("TortoiseBots: %s declined the resurrection offered by %s: its body lies in a live pack the run "
-                        "does not revive in, and the offer's landing spot is in one", bot->GetName().c_str(), offerer->GetName().c_str());
+                        "does not revive in, and the raise lands where the caster stood when the spell landed, a place the run "
+                        "cannot check", bot->GetName().c_str(), offerer->GetName().c_str());
                 }
             }
             else

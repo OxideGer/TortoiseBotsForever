@@ -106,12 +106,6 @@ struct RunnerPackFact
 // was cut: no read, never a guess.
 bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, std::vector<RunnerPackFact>& out);
 
-// Whether a resurrection offered by `caster` would land the raised member inside a live, unpulled pack's reach: the core
-// raises it at the caster's own place (the request's recorded location), never at its corpse, so a caster standing clear
-// is a safe raise even over a body a live pack holds (Run::rezBodyHeld). The policy's own point rule on a body-width read
-// round the caster. True when the point cannot be read: the body stays down then, never a guess.
-bool RezLandingHeld(Player* caster);
-
 // The nearest living, not evading, hostile creature within DungeonRun::kRescueScanYd of a point and able to hold it
 // (the hold's storey rule: another floor's unit only while it is inside its 2D reach), with the aggro reach it holds
 // the point within: one line of the wipe-return refusal note (TbRun.cpp). False when there is none, or when the point

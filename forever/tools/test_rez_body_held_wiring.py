@@ -59,21 +59,19 @@ class RezBodyHeldWiring(unittest.TestCase):
         self.assertIn("decline.Response = 1;", decline)
         self.assertIn("bot->GetSession()->HandleResurrectResponse(decline);", decline)
 
-    def test_the_offer_is_judged_on_its_landing_spot(self):
-        # The core raises the member at the caster, never at the corpse: an offer that lands clear of every live, unpulled
-        # pack is taken even over a held body, and the corpse's own hold is only the precondition of that second test.
+    def test_a_held_body_takes_no_resurrection(self):
+        # The core raises the member at the caster's own place as recorded when the spell landed (lifted onto the floor
+        # there), never at the corpse, and the module cannot read that place: the caster's place a tick later is not it,
+        # so a caster that walked out of the pack after the spell landed would still raise the member in it. Every offer
+        # over a held body is declined, and no read of the caster's current place stands in for the landing.
         hooks = text("forever/src/host/TbOrders.cpp")
         landing = hooks[hooks.index("run::RunRec* const heldRec = RunOf(bot);"):hooks.index('sLog.outString("TortoiseBots: %s declined the resurrection offered by %s: its body lies in a live pack')]
-        self.assertIn("if (held && run::RezLandingHeld(offerer))", landing)
-        facts = text("forever/src/host/run/TbRunFacts.cpp")
-        read = facts[facts.index("bool RezLandingHeld("):facts.index("bool NearestPointHostile(")]
-        self.assertIn("ReadRunnerPacksImpl(caster, ObjectGuid(), x, y, z, DungeonRun::kCorpseScanYd, packs)", read)
-        self.assertIn("if (p.inert || p.evading)", read)
-        self.assertIn("DungeonRun::RezHoldHoldsPoint(unit, x, y, z)", read)
-        self.assertIn("if (!ReadRunnerPacksImpl(", read)
-        self.assertIn("return true;", read)  # unreadable: the body stays down, never a guess
-        header = text("forever/src/host/run/TbRunFacts.h")
-        self.assertIn("bool RezLandingHeld(Player* caster);", header)
+        self.assertIn("if (held)\n", landing)
+        self.assertNotIn("offerer->GetPosition", landing)
+        for rel in ("forever/src/host/TbOrders.cpp", "forever/src/host/run/TbRunFacts.cpp",
+                    "forever/src/host/run/TbRunFacts.h", "forever/src/host/run/TbRun.cpp",
+                    "runtime/DungeonRunPolicy.h"):
+            self.assertNotIn("RezLandingHeld", text(rel))
 
     def test_the_hold_is_the_active_runs_alone(self):
         # RunOf falls back to an ended record and a paused run stops refreshing its copy: the veto reads only a running one.

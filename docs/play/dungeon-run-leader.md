@@ -396,9 +396,10 @@ The run protects itself with these rules:
 - A member is never revived on a body a live, unpulled pack can reach (that unit's aggro range plus a margin, at least 22 yd, the same clearance the run's own walks and
   stands keep): a released member comes back on its body at once inside a dungeon, and a resurrection would raise it there as well, inside the pack that killed it (a
   live Maraudon run revived a mage on its body 9.9 yd from a live trickster camp four times). Such a body is left down while the party's revive raises the others, and the
-  far-body rescue above raises it beside the lead bot where its rules allow. A resurrection offered to it is judged where it would land, not by the body: the spell brings
-  the member to the caster, so an offer from a spot clear of every live pack is taken (a player standing back, or the party's own healer out of the pack), and only one
-  whose landing is in a pack too is declined. Where no safe raise is available (a real player in the party, the rescue off or out of tries) the run waits, its note naming
+  far-body rescue above raises it beside the lead bot where its rules allow. A resurrection offered to it is declined while the pack holds it: the spell brings
+  the member to the caster's own place as it was when the spell landed, a place the run cannot check, so it takes no raise on a guess (a healer that walks out of
+  the pack after the spell lands would still raise the member inside it). The healer may offer again, and a body the pack no longer holds takes the party's
+  resurrection as before. Where no safe raise is available (a real player in the party, the rescue off or out of tries) the run waits, its note naming
   the pack and the body's distance, and then pauses naming them (clear the pack, or move the party out of its reach). The rule holds only while the run is active: a pause,
   a stop or a new step clears it, so a player can revive a body by hand once the run is not leading. A near wipe on a stand-pull step keeps the party beside the pack and
   its resurrection, so the rule stays in force through that recovery; a full wipe's return raises the whole party at the entrance instead and drops it.
