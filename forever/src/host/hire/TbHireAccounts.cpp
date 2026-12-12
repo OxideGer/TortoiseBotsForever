@@ -100,6 +100,11 @@ bool HireAccountHasRoom(std::uint32_t accountId)
     return pure::HasRoom(std::uint32_t(characters.size()));
 }
 
+void ReleaseHireReservation(std::uint32_t accountId)
+{
+    g_reserved.erase(accountId);
+}
+
 std::uint32_t AcquireHireAccount(std::string& error)
 {
     error.clear();

@@ -62,7 +62,7 @@ The player `.bot` surface (rounds R1-R3 in `forever/docs/PC-R1-NOTES.md` .. `PC-
 | `.bot ah <status\|reload\|empty\|update>` (alias `.bot ahbot`) | the offline auction-house seller (TBF #304), GameMaster only: `status` prints the seller account, its characters, the item pool, each house's listings against its target and the counters; `reload` re-reads `AiPlayerbot.AhBot.*`, the item pool and prices; `empty` removes every seller listing (a bidder is mailed his money back); `update` runs the expiry sweep and one sell cycle now. The same four verbs live under `.tb ahbot` |
 | `.bot version` (aliases `v`, `about`, `credits`) | the build id, the `TBM:VERSION` line and the author notice (`NOTICE.md`); public metadata, shown even when `TortoiseBots.Player.Commands = 0` |
 | `.bot features` | the server's player-facing switches as chat lines, the same list the addon Info window reads (`host/TbAddonInfo.cpp` kFeatures) |
-| `.bot language auto\|en\|status` | switches module bot whispers for your Battle.net account between your client's language (`auto`) and English (`en`, until server restart), or prints `mode client=<tag> feature=<on\|off>`; works even when `TortoiseBots.Player.Commands = 0` |
+| `.bot language auto\|en\|status\|de\|fr\|ru\|es\|mx\|pt\|ko\|cn\|tw\|it` | Choose a language for this Battle.net account. Use `auto` for the client language and `status` for the active selection. See section 26. |
 | `.bot offers on\|off\|status` | the pool bots' quest-group offers (`TortoiseBots.World.QuestGroupOffer`): `off` stops every bot offering you a group for your quest mob, for your Battle.net account, until the server restarts; `on` restores them; `status` (or no word) shows your setting and the server switch. Answers even when `TortoiseBots.Player.Commands = 0`. A declined or ignored invite already ends the offers for that login session |
 | `.bot summon <bot>` | brings the bot to the caller's side through the `.tb tele` path. Owner (a character on the caller's Battle.net account), the recorded hirer of a hired companion, or a GM; the bot needs no place in the caller's party or raid and no master binding (a GM needs neither). Refused `teleporting`/`in-flight` while the caller or the bot is being teleported or rides a taxi, `in-battleground` on either side, `master-aboard`/`dest-aboard` while the caller stands on a moving platform (step off first), and `on-cooldown` inside the per-bot wait; a dead bot is refused `dead` with the revive hint |
 | `.bot revive <bot\|all> [here]` | raises one dead bot of the caller (or a hire the caller made), or every dead bot the caller may raise (`all`: its own and its hires, at most 40; a GM's `all` is the bots bound to it), where its body or ghost stands: `Player::ResurrectPlayer(1.0f, false)` then the body is converted on the map it lies on, in every loaded copy of that map (also when the released ghost stands elsewhere, and an instance included), and its saved row goes with it, so full health and mana, no resurrection sickness and no corpse; no party, raid or master binding is needed, and where the bot stands is no rule; `here` then brings it over through the summon path. Refused `revive-off` (`TortoiseBots.Player.Revive = 0`, GMs exempt), `not-dead`, `hardcore` (everyone), `in-battleground` (the bot stands in one, everyone), `teleporting`, `requester-dead`, `in-combat` (the last two and the per-bot wait are lifted for a non-GM by `TortoiseBots.Player.ReviveTestMode = 1`). The raise marks the bot `practice` until its next combat ends; the `all` reply is the aggregate `ok <n> raised, <m> refused` line then one `revive-row` per bot |
@@ -1631,18 +1631,15 @@ slice-only: a build without the bot engine answers `error code=engine-not-built 
 
 ## 26. Bot texts and languages (`TortoiseBots.Texts.Localize`, #43)
 
-Module whispers sent through `tbtext::Whisper` (and the add-on hint via `tbtext::For`) use the receiving player's client
-locale (`WorldSession::GetSessionDbLocaleIndex()`) when `TortoiseBots.Texts.Localize = 1` (off by default, `0` = English
-everywhere).
+With `TortoiseBots.Texts.Localize = 1`, a player's saved preference takes priority over the session's DBC and DB locales. Bots and console output stay in English. With the switch off the preference is retained for later use.
 
-- **Locale source and limits:** ForeverCore sets `m_sessionDbLocaleIndex` from `account.locale` when `Load.Locales = 1`
-  (default). On a realm with `Load.Locales = 0`, sessions get `enUS` and receive English. Bot receivers and console
-  callers always get `enUS`.
+- **Examples.** `.bot language de`, `.bot language deDE` and `.bot language deutsch` select German. `.bot language auto` removes the account override. The characters migration `2026_12_11_00_tb_language.sql` stores explicit choices. Without it, choices last until restart.
+- **Everyday orders.** In party chat or whispers, try `folgt mir`, `wartet hier`, `komm her`, `aufsitzen` and `absitzen`. Normal authorization and configured prefixes still apply. The last three require the owner or a GM. Coming to you means walking on the same map and phase.
+- **Coverage.** German help keeps command tokens intact. SelfControl and Lazy replies use the recipient language. New hires try the hirer's language for generated names. Existing characters and explicit names are preserved.
+
 - **Fallback chain:** if the session locale's cell is empty, `esMX` falls back to `esES` and `zhTW` falls back to
   `zhCN`; any remaining empty cell, `LOCALE_none` (`9`), or out-of-range value falls back to `enUS`.
-- **Player opt-out:** `.bot language en` forces English whispers for all characters on the player's Battle.net account
-  until `.bot language auto` or server restart (kept in memory only).
-- **Commands:** `.bot language auto|en|status` (any player, even with `TortoiseBots.Player.Commands = 0`) and
+- **Commands.** `.bot language status` (any player, even with `TortoiseBots.Player.Commands = 0`) and
   `.tb text <bot> <key> [arg1 ...]` (GM, in-game only).
 - **Adding a translation:** edit the checked-in table `forever/src/host/TbTextCatalog.h` by hand (12 cells per row in
   `LocaleConstant` order, index 9 always `""`, same `{1}`..`{9}` placeholder set as `enUS`, at most 200 UTF-8 bytes per
@@ -1660,5 +1657,4 @@ everywhere).
   two names the Turtle seed never had (`wandering`, `wait_travel_combat`) answer nothing. Set
   `TortoiseBots.BotTexts.Enable = 1` to load the table when the engine reads its configuration (a restart applies a
   change); with `0` (default) nothing is read: every lookup answers empty, the placeholder lookup included (an internal
-  key is never whispered), so those reply lines are not sent. These lines stay English: localizing them is the separate
-  receiver-aware lookup the catalog above would need, not this switch.
+  key is never whispered), so those reply lines are not sent. With localization enabled, direct engine whispers and party or raid packets use the receiver's translation for whole lines and supported single placeholders. Composed lines, ambiguous fragments and multi-slot messages can remain English.

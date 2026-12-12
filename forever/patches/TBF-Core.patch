@@ -1,0 +1,443 @@
+diff --git a/src/server/game/Entities/Player/CollectionMgr.cpp b/src/server/game/Entities/Player/CollectionMgr.cpp
+index 85ad0dba..08f68af2 100644
+--- a/src/server/game/Entities/Player/CollectionMgr.cpp
++++ b/src/server/game/Entities/Player/CollectionMgr.cpp
+@@ -117,6 +117,10 @@ void CollectionMgr::LoadCharacterData()
+ 
+ void CollectionMgr::SaveToDB(LoginDatabaseTransaction trans)
+ {
++    // Unlinked game accounts have no parent row for Battle.net-wide collections.
++    if (!_owner->GetBattlenetAccountId())
++        return;
++
+     SaveAccountToys(trans);
+     SaveAccountHeirlooms(trans);
+     SaveAccountMounts(trans);
+diff --git a/src/server/game/Entities/Player/KillRewarder.cpp b/src/server/game/Entities/Player/KillRewarder.cpp
+index 69216f0e..dbc6d978 100644
+--- a/src/server/game/Entities/Player/KillRewarder.cpp
++++ b/src/server/game/Entities/Player/KillRewarder.cpp
+@@ -29,6 +29,7 @@
+ #include "Scenario.h"
+ #include "SpellAuraEffects.h"
+ #include "World.h"
++#include "WorldSession.h"
+ #include <boost/container/small_vector.hpp>
+ 
+  // == KillRewarder ====================================================
+@@ -77,7 +78,7 @@
+ KillRewarder::KillRewarder(Trinity::IteratorPair<Player**> killers, Unit* victim, bool isBattleGround) :
+     // 1. Initialize internal variables to default values.
+     _killers(killers), _victim(victim),
+-    _groupRate(1.0f), _maxNotGrayMember(nullptr), _count(0), _sumLevel(0), _xp(0),
++    _groupRate(1.0f), _maxNotGrayMember(nullptr), _count(0), _sumLevel(0), _botCount(0), _botSumLevel(0), _isRaid(false), _xp(0),
+     _isFullXP(false), _maxLevel(0), _isBattleGround(isBattleGround), _isPvP(false)
+ {
+     // mark the credit as pvp if victim is player
+@@ -94,6 +95,9 @@ inline void KillRewarder::_InitGroupData(Player const* killer)
+     // party on the tap list kept the first one's count, level sum and highest level)
+     _count = 0;
+     _sumLevel = 0;
++    _botCount = 0;
++    _botSumLevel = 0;
++    _isRaid = false;
+     _maxLevel = 0;
+     _maxNotGrayMember = nullptr;
+     _isFullXP = false;
+@@ -112,6 +116,12 @@ inline void KillRewarder::_InitGroupData(Player const* killer)
+                 ++_count;
+                 // 2.2. _sumLevel - sum of levels of alive group members within reward distance;
+                 _sumLevel += lvl;
++                // the bots among them, so Bots.XP.DisableGroupPenalty can leave them out of the XP share
++                if (member->GetSession() && member->GetSession()->IsBot())
++                {
++                    ++_botCount;
++                    _botSumLevel += lvl;
++                }
+                 // 2.3. _maxLevel - maximum level of alive group member within reward distance;
+                 if (_maxLevel < lvl)
+                     _maxLevel = lvl;
+@@ -218,8 +228,21 @@ void KillRewarder::_RewardPlayer(Player* player, bool isDungeon)
+             _groupRate * float(player->GetLevel()) / _sumLevel : // Group rate depends on summary level.
+             1.0f;                                                // Personal rate is 100%.
+         if (_xp)
+-            // 4.2. Give XP.
+-            _RewardXP(player, rate);
++        {
++            // 4.2. Give XP. With Bots.XP.DisableGroupPenalty the XP share leaves the bots in range out of the group size and
++            //      level sum (reputation below keeps the whole party's share).
++            float xpRate = rate;
++            if (_botCount && player->GetGroup() && sWorld->getBoolConfig(CONFIG_BOTS_XP_DISABLE_GROUP_PENALTY))
++            {
++                bool const isBot = player->GetSession() && player->GetSession()->IsBot();
++                Trinity::XP::GroupShareBase const base = Trinity::XP::GroupShareWithoutBots(_count, _sumLevel, _botCount, _botSumLevel,
++                    isBot, player->GetLevel());
++                // battlegrounds keep their flat group rate (it is not taken from the group size there)
++                float const groupRate = _isBattleGround ? _groupRate : Trinity::XP::xp_in_group_rate(base.Count, _isRaid);
++                xpRate = groupRate * float(player->GetLevel()) / base.SumLevel;
++            }
++            _RewardXP(player, xpRate);
++        }
+         if (!_isBattleGround)
+         {
+             // If killer is in dungeon then all members receive full reputation at kill.
+@@ -246,8 +269,8 @@ void KillRewarder::_RewardGroup(Group const* group, Player const* killer)
+             if (!_isBattleGround)
+             {
+                 // 3.1.2. Alter group rate if group is in raid (not for battlegrounds).
+-                bool const isRaid = !_isPvP && sMapStore.LookupEntry(killer->GetMapId())->IsRaid() && group->isRaidGroup();
+-                _groupRate = Trinity::XP::xp_in_group_rate(_count, isRaid);
++                _isRaid = !_isPvP && sMapStore.LookupEntry(killer->GetMapId())->IsRaid() && group->isRaidGroup();
++                _groupRate = Trinity::XP::xp_in_group_rate(_count, _isRaid);
+             }
+ 
+             // 3.1.3. Reward each group member (even dead or corpse) within reward distance.
+diff --git a/src/server/game/Entities/Player/KillRewarder.h b/src/server/game/Entities/Player/KillRewarder.h
+index 6abf0aae..0994a678 100644
+--- a/src/server/game/Entities/Player/KillRewarder.h
++++ b/src/server/game/Entities/Player/KillRewarder.h
+@@ -49,6 +49,9 @@ private:
+     Player* _maxNotGrayMember;
+     uint32 _count;
+     uint32 _sumLevel;
++    uint32 _botCount;       // bots among _count (Bots.XP.DisableGroupPenalty)
++    uint32 _botSumLevel;    // their part of _sumLevel
++    bool _isRaid;           // group rate was taken as a raid's
+     uint32 _xp;
+     bool _isFullXP;
+     uint8 _maxLevel;
+diff --git a/src/server/game/Globals/ObjectAccessor.cpp b/src/server/game/Globals/ObjectAccessor.cpp
+index f43f13d7..bc22b031 100644
+--- a/src/server/game/Globals/ObjectAccessor.cpp
++++ b/src/server/game/Globals/ObjectAccessor.cpp
+@@ -283,6 +283,13 @@ Player* ObjectAccessor::FindConnectedPlayerByName(std::string_view name)
+     return PlayerNameMapHolder::Find(name);
+ }
+ 
++void ObjectAccessor::RefreshPlayerName(Player* player, std::string const& name)
++{
++    PlayerNameMapHolder::Remove(player);
++    player->SetName(name);
++    PlayerNameMapHolder::Insert(player);
++}
++
+ HashMapHolder<Player>::MapType const& ObjectAccessor::GetPlayers()
+ {
+     return HashMapHolder<Player>::GetContainer();
+diff --git a/src/server/game/Globals/ObjectAccessor.h b/src/server/game/Globals/ObjectAccessor.h
+index ea9d5165..fc0c35e5 100644
+--- a/src/server/game/Globals/ObjectAccessor.h
++++ b/src/server/game/Globals/ObjectAccessor.h
+@@ -86,6 +86,7 @@ namespace ObjectAccessor
+     // this returns Player even if he is not in world, for example teleporting
+     TC_GAME_API Player* FindConnectedPlayer(ObjectGuid const&);
+     TC_GAME_API Player* FindConnectedPlayerByName(std::string_view name);
++    TC_GAME_API void RefreshPlayerName(Player* player, std::string const& name);
+ 
+     // when using this, you must use the hashmapholder's lock
+     TC_GAME_API HashMapHolder<Player>::MapType const& GetPlayers();
+diff --git a/src/server/game/Groups/Group.cpp b/src/server/game/Groups/Group.cpp
+index de7f12ab..1ed1c2ec 100644
+--- a/src/server/game/Groups/Group.cpp
++++ b/src/server/game/Groups/Group.cpp
+@@ -855,6 +855,17 @@ void Group::SendTargetIconList(WorldSession* session) const
+     session->SendPacket(updateAll.Write());
+ }
+ 
++void Group::RefreshMemberName(Player const& player)
++{
++    auto member = _getMemberWSlot(player.GetGUID());
++    if (member == m_memberSlots.end() || member->name == player.GetName())
++        return;
++    member->name = player.GetName();
++    if (m_leaderGuid == player.GetGUID())
++        m_leaderName = member->name;
++    SendUpdate();
++}
++
+ void Group::SendUpdate() const
+ {
+     for (MemberSlot const& memberSlot : m_memberSlots)
+diff --git a/src/server/game/Groups/Group.h b/src/server/game/Groups/Group.h
+index f1ae9072..d47f0a30 100644
+--- a/src/server/game/Groups/Group.h
++++ b/src/server/game/Groups/Group.h
+@@ -339,6 +339,7 @@ class TC_GAME_API Group
+         GroupRefManager& GetMembers() { return m_memberMgr; }
+         GroupRefManager const& GetMembers() const { return m_memberMgr; }
+         MemberSlotList const& GetMemberSlots() const { return m_memberSlots; }
++        void RefreshMemberName(Player const& player);
+         uint32 GetMembersCount() const { return uint32(m_memberSlots.size()); }
+         uint32 GetInviteeCount() const { return m_invitees.size(); }
+         GroupFlags GetGroupFlags() const { return m_groupFlags; }
+diff --git a/src/server/game/Handlers/CharacterAppearancePreview.h b/src/server/game/Handlers/CharacterAppearancePreview.h
+new file mode 100644
+index 00000000..0ecf691f
+--- /dev/null
++++ b/src/server/game/Handlers/CharacterAppearancePreview.h
+@@ -0,0 +1,16 @@
++#pragma once
++
++#include "Define.h"
++#include <utility>
++#include <vector>
++
++class WorldSession;
++
++// Only the receiving session can retrieve its most recent preview.
++namespace CharacterAppearancePreview
++{
++    using Choices = std::vector<std::pair<uint32, uint32>>;
++    TC_GAME_API uint32 Send(WorldSession& session, uint8 race, uint8 gender, uint8 playerClass, Choices const& choices, uint64 target);
++    TC_GAME_API Choices Resolve(WorldSession& session, uint32 displayId, uint8 race, uint8 gender, uint8 playerClass, uint64 target);
++    void Forget(WorldSession const& session);
++}
+diff --git a/src/server/game/Handlers/HotfixHandler.cpp b/src/server/game/Handlers/HotfixHandler.cpp
+index 154019a6..024ea27f 100644
+--- a/src/server/game/Handlers/HotfixHandler.cpp
++++ b/src/server/game/Handlers/HotfixHandler.cpp
+@@ -16,16 +16,128 @@
+  */
+ 
+ #include "WorldSession.h"
++#include "CharacterAppearancePreview.h"
++#include "DB2Stores.h"
++#include "DB2Metadata.h"
++#include "Player.h"
+ #include "GameTime.h"
+ #include "HotfixPackets.h"
+ #include "Log.h"
+ #include "MapUtils.h"
+ #include "World.h"
++#include <atomic>
++#include <array>
++#include <bit>
++#include <chrono>
++#include <map>
++#include <mutex>
+ 
+ namespace
+ {
+ // TactKey.db2
+ constexpr uint32 TactKeyTableHash = 0xDF2F53CF;
++
++// Creator preview adapted from OxideGer/ForeverCore-latest 2ed2b1f4654.
++// Only these three packed, numeric DB2 rows are sent. Option IDs are not in the row payload.
++constexpr uint32 DisplayOptionHash = 0x88C61AE6;
++constexpr uint32 PreviewBase = 1900000000;
++using Clock = std::chrono::steady_clock;
++struct Preview
++{
++    ObjectGuid Viewer;
++    uint64 Target;
++    uint32 DisplayId;
++    uint8 Race, Gender, Class;
++    Clock::time_point Created;
++    CharacterAppearancePreview::Choices Look;
++    std::map<std::pair<uint32, uint32>, std::vector<uint8>> Rows;
++};
++std::mutex PreviewLock;
++std::map<WorldSession const*, Preview> Previews;
++
++bool AppendPreviewRow(WorldSession& session, uint32 table, uint32 id, ByteBuffer& output)
++{
++    std::lock_guard lock(PreviewLock);
++    auto it = Previews.find(&session);
++    if (it == Previews.end() || Clock::now() - it->second.Created > std::chrono::minutes(10))
++        return false;
++    auto row = it->second.Rows.find({table, id});
++    if (row == it->second.Rows.end())
++        return false;
++    output.append(row->second.data(), row->second.size());
++    return true;
++}
++}
++
++void CharacterAppearancePreview::Forget(WorldSession const& session)
++{
++    std::lock_guard lock(PreviewLock);
++    Previews.erase(&session);
++}
++
++CharacterAppearancePreview::Choices CharacterAppearancePreview::Resolve(WorldSession& session, uint32 displayId,
++    uint8 race, uint8 gender, uint8 playerClass, uint64 target)
++{
++    std::lock_guard lock(PreviewLock);
++    auto it = Previews.find(&session);
++    if (it == Previews.end())
++        return {};
++    auto const& p = it->second;
++    if (!session.GetPlayer() || session.GetPlayer()->GetGUID() != p.Viewer || p.DisplayId != displayId || p.Target != target ||
++        p.Race != race || p.Gender != gender || p.Class != playerClass || Clock::now() - p.Created > std::chrono::minutes(10))
++        return {};
++    return p.Look;
++}
++
++uint32 CharacterAppearancePreview::Send(WorldSession& session, uint8 race, uint8 gender, uint8 playerClass, Choices const& choices, uint64 target)
++{
++    static_assert(CreatureDisplayInfoOptionMeta::Instance.LayoutHash == 0x2F331C33);
++    static_assert(CreatureDisplayInfoMeta::Instance.IndexField == 0 && CreatureDisplayInfoExtraMeta::Instance.IndexField == 0);
++    if (!session.GetPlayer() || choices.empty() || choices.size() > 64 || std::endian::native != std::endian::little)
++        return 0;
++    auto const* model = sDB2Manager.GetChrModel(race, gender);
++    auto const* base = model ? sCreatureDisplayInfoStore.LookupEntry(model->DisplayID) : nullptr;
++    if (!base)
++        return 0;
++
++    // The client uses signed IDs and caches old rows. Allocate fresh IDs for each display and its 64 possible children.
++    static std::atomic<uint32> next{uint32(std::chrono::system_clock::now().time_since_epoch().count())};
++    uint32 const slot = next.fetch_add(1) % 3000000;
++    uint32 const id = PreviewBase + slot;
++    Preview p{session.GetPlayer()->GetGUID(), target, id, race, gender, playerClass, Clock::now(), choices, {}};
++    WorldPackets::Hotfix::HotfixConnect packet;
++    auto add = [&](uint32 table, uint32 key, auto const& value)
++    {
++        auto const* begin = reinterpret_cast<uint8 const*>(&value);
++        auto& row = packet.Hotfixes.emplace_back();
++        row.Record.ID.PushID = int32(id);
++        row.Record.ID.UniqueID = uint32(packet.Hotfixes.size());
++        row.Record.TableHash = table;
++        row.Record.RecordID = int32(key);
++        row.Record.HotfixStatus = DB2Manager::HotfixRecord::Status::Valid;
++        row.Size = sizeof(value);
++        packet.HotfixContent.append(begin, sizeof(value));
++        p.Rows.emplace(std::make_pair(table, key), std::vector<uint8>(begin, begin + sizeof(value)));
++    };
++    CreatureDisplayInfoExtraEntry extra{};
++    extra.ID = id;
++    extra.DisplayRaceID = int8(race);
++    extra.DisplaySexID = int8(gender);
++    extra.DisplayClassID = int8(playerClass);
++    add(sCreatureDisplayInfoExtraStore.GetTableHash(), id, extra);
++    uint32 index = 0;
++    for (auto const& [option, choice] : choices)
++        add(DisplayOptionHash, PreviewBase + slot * 64 + index++, std::array<uint32, 3>{option, choice, id});
++    CreatureDisplayInfoEntry display = *base;
++    display.ID = id;
++    display.ExtendedDisplayInfoID = int32(id);
++    add(sCreatureDisplayInfoStore.GetTableHash(), id, display);
++    {
++        std::lock_guard lock(PreviewLock);
++        Previews.insert_or_assign(&session, std::move(p));
++    }
++    session.SendPacket(packet.Write());
++    return id;
+ }
+ 
+ void WorldSession::HandleDBQueryBulk(WorldPackets::Hotfix::DBQueryBulk& dbQuery)
+@@ -37,7 +149,12 @@ void WorldSession::HandleDBQueryBulk(WorldPackets::Hotfix::DBQueryBulk& dbQuery)
+         dbReply.TableHash = dbQuery.TableHash;
+         dbReply.RecordID = record.RecordID;
+ 
+-        if (store && store->HasRecord(record.RecordID))
++        if (record.RecordID >= PreviewBase && AppendPreviewRow(*this, dbQuery.TableHash, record.RecordID, dbReply.Data))
++        {
++            dbReply.Status = DB2Manager::HotfixRecord::Status::Valid;
++            dbReply.Timestamp = GameTime::GetGameTime();
++        }
++        else if (store && store->HasRecord(record.RecordID))
+         {
+             dbReply.Status = DB2Manager::HotfixRecord::Status::Valid;
+             dbReply.Timestamp = GameTime::GetGameTime();
+diff --git a/src/server/game/Miscellaneous/Formulas.h b/src/server/game/Miscellaneous/Formulas.h
+index 449c51db..14810c8e 100644
+--- a/src/server/game/Miscellaneous/Formulas.h
++++ b/src/server/game/Miscellaneous/Formulas.h
+@@ -271,6 +271,30 @@ namespace Trinity
+             sScriptMgr->OnGroupRateCalculation(rate, count, isRaid);
+             return rate;
+         }
++
++        // Bots.XP.DisableGroupPenalty: the party a member's kill XP share is counted against (member count for the group rate and
++        // level sum the share is divided by) when bots are left out of it: the real players in reward range plus the member itself.
++        // A real player then gets what the party without its bots would give, a bot what it would get as the only bot among them.
++        struct GroupShareBase
++        {
++            uint32 Count;
++            uint32 SumLevel;
++        };
++
++        inline constexpr GroupShareBase GroupShareWithoutBots(uint32 count, uint32 sumLevel, uint32 botCount, uint32 botSumLevel,
++            bool memberIsBot, uint8 memberLevel)
++        {
++            GroupShareBase base{ count - botCount, sumLevel - botSumLevel };
++            if (memberIsBot)
++            {
++                ++base.Count;
++                base.SumLevel += memberLevel;
++            }
++            // a member outside the count (a dead one, not the killer) with no real player in range: counted as alone
++            if (!base.Count || !base.SumLevel)
++                base = { 1, memberLevel };
++            return base;
++        }
+     } // namespace Trinity::XP
+ 
+     namespace Currency
+diff --git a/src/server/game/Server/WorldSession.cpp b/src/server/game/Server/WorldSession.cpp
+index f5d9f6de..f64ac96c 100644
+--- a/src/server/game/Server/WorldSession.cpp
++++ b/src/server/game/Server/WorldSession.cpp
+@@ -16,6 +16,7 @@
+  */
+ 
+ #include "WorldSession.h"
++#include "CharacterAppearancePreview.h"
+ #include "Account.h"
+ #include "AccountMgr.h"
+ #include "AuthenticationPackets.h"
+@@ -171,6 +172,7 @@ WorldSession::WorldSession(uint32 id, std::string&& name, uint32 battlenetAccoun
+ /// WorldSession destructor
+ WorldSession::~WorldSession()
+ {
++    CharacterAppearancePreview::Forget(*this);
+     ///- unload player if not unloaded
+     if (_player)
+         LogoutPlayer (true);
+diff --git a/src/server/game/World/World.cpp b/src/server/game/World/World.cpp
+index 9ff59999..83c14850 100644
+--- a/src/server/game/World/World.cpp
++++ b/src/server/game/World/World.cpp
+@@ -731,6 +731,7 @@ void World::LoadConfigSettings(bool reload)
+         { .Name = "Classic.ForeverCreatureHealth"sv, .DefaultValue = false, .Index = CONFIG_CLASSIC_FOREVER_CREATURE_HEALTH },
+         { .Name = "Classic.ForeverKillXp"sv, .DefaultValue = false, .Index = CONFIG_CLASSIC_FOREVER_KILL_XP },
+         { .Name = "Classic.DungeonCarryXpBlock"sv, .DefaultValue = true, .Index = CONFIG_CLASSIC_DUNGEON_CARRY_XP_BLOCK },
++        { .Name = "Bots.XP.DisableGroupPenalty"sv, .DefaultValue = false, .Index = CONFIG_BOTS_XP_DISABLE_GROUP_PENALTY },
+         { .Name = "Classic.AutoEquipNewBags"sv, .DefaultValue = false, .Index = CONFIG_CLASSIC_AUTO_EQUIP_NEW_BAGS },
+         { .Name = "Classic.FirstTagOwnsMob"sv, .DefaultValue = false, .Index = CONFIG_CLASSIC_FIRST_TAG_OWNS_MOB },
+         { .Name = "Classic.CreatureHealth.Raids"sv, .DefaultValue = false, .Index = CONFIG_CLASSIC_CREATURE_HEALTH_RAIDS },
+diff --git a/src/server/game/World/World.h b/src/server/game/World/World.h
+index 5b7c6cdb..7ab7a194 100644
+--- a/src/server/game/World/World.h
++++ b/src/server/game/World/World.h
+@@ -215,6 +215,7 @@ enum WorldBoolConfigs : uint32
+     CONFIG_CLASSIC_FOREVER_CREATURE_HEALTH,
+     CONFIG_CLASSIC_FOREVER_KILL_XP,
+     CONFIG_CLASSIC_DUNGEON_CARRY_XP_BLOCK,
++    CONFIG_BOTS_XP_DISABLE_GROUP_PENALTY,
+     CONFIG_CLASSIC_AUTO_EQUIP_NEW_BAGS,
+     CONFIG_CLASSIC_FIRST_TAG_OWNS_MOB,
+     CONFIG_CLASSIC_CREATURE_HEALTH_RAIDS,
+diff --git a/src/server/worldserver/worldserver.conf.dist b/src/server/worldserver/worldserver.conf.dist
+index 788e48a7..b356c7de 100644
+--- a/src/server/worldserver/worldserver.conf.dist
++++ b/src/server/worldserver/worldserver.conf.dist
+@@ -661,6 +661,18 @@ Bots.SkipClientPackets = 1
+ 
+ Bots.SkipClientVisibility = 1
+ 
++#
++#    Bots.XP.DisableGroupPenalty
++#        Description: Bots in a party do not lower its kill experience. A party's kill XP is split by the number of members
++#                     in reward range and their levels; with this enabled the bots among them are left out of that split, so
++#                     each real player gets what the party without its bots would give (alone with bots: solo XP), and each
++#                     bot gets what it would as the only bot among the real players. Parties of real players only, quest XP,
++#                     XP rates, rested and aura bonuses, the dungeon carry block and reputation are not affected.
++#        Default:     0 - (Disabled, bots count like any party member, Blizzlike)
++#                     1 - (Enabled, no group XP penalty from bots)
++
++Bots.XP.DisableGroupPenalty = 0
++
+ #
+ #    WorldTickStats.Log
+ #        Description: Once a minute, write a [world_tick] line to the server log: how long a game step took

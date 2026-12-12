@@ -9,12 +9,17 @@
 #include "host/hire/TbHire.h"
 #include "host/hire/TbHireProvision.h"
 #include "host/hire/TbHireProvisionPure.h"
+#include "host/hire/TbHireNamesPure.h"
+#include "host/TbText.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
 
 #include "host/hire/TbHireAccounts.h"   // P1: a hire account with room for one more character
 #include "host/TbFieldKit.h"
+#include "host/TbAutoProfs.h"
+#include "runtime/ProfessionGrantPolicy.h"
+#include "Config.h"
 #include "host/gear/TbGearGen.h"
 #include "host/gear/TbGearMode.h"
 #include "host/TbTalents.h"
@@ -43,18 +48,24 @@
 #include "Mail.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
+#include "Random.h"
 #include "Map.h"
 #include "Player.h"
 #include "SpellMgr.h"
 #include "Util.h"
 #include "World.h"
 #include "WorldSession.h"
+#if __has_include("CharacterAppearancePreview.h")
+#include "CharacterAppearancePreview.h"
+#endif
 
 #include "playerbot/AiFactory.h"
 #include "playerbot/ChatHelper.h"
 #include "playerbot/PlayerbotAIConfig.h"
 
 #include <cmath>
+#include <chrono>
+#include <map>
 #include <cstdint>
 #include <ctime>
 #include <string>
@@ -96,6 +107,7 @@ struct Pending
     uint32_t ownerAccountId = 0;      // the hirer's game account, the ledger's owner
     uint32_t characterAccountId = 0;  // the hire account P1 made
     std::string name;
+    std::vector<uint32_t> professions;
     uint8_t classId = 0;
     uint8_t race = 0;
     uint8_t gender = 0;
@@ -234,7 +246,7 @@ void Abort(Pending& pending, std::string const& why)
         (pending.charged ? " Your fee was returned." : " No gold was taken."));
 }
 
-void Provision(Player* bot, Pending const& pending)
+bool Provision(Player* bot, Pending const& pending)
 {
     if (bot->GetLevel() != pending.level)
     {
@@ -247,6 +259,9 @@ void Provision(Player* bot, Pending const& pending)
         }
     }
     bot->SetXP(0);
+    for (uint32_t skill : pending.professions)
+        if (!autoprofs::TeachHireApprentice(bot, skill))
+            return false;
     // The forced tab (or the role tree) was stored before the login, so the level's own talent sync already spent the
     // points on it; this pass is the idempotent catch-up.
     talents::Sync(bot, "hire");
@@ -273,6 +288,7 @@ void Provision(Player* bot, Pending const& pending)
     if (bot->GetMaxPower(POWER_MANA) > 0)
         bot->SetFullPower(POWER_MANA);
     bot->SaveToDB();
+    return true;
 }
 
 void SendParty(Group* group, Player* speaker, std::string const& text)
@@ -486,7 +502,11 @@ bool StepLogin(Pending& pending, uint32_t stepMs)
     }
     if (!pending.provisioned)
     {
-        Provision(bot, pending);
+        if (!Provision(bot, pending))
+        {
+            Abort(pending, "a requested profession could not be learned");
+            return true;
+        }
         pending.provisioned = true;
     }
 
@@ -549,6 +569,40 @@ bool Enabled()
 bool HireAnywhere()
 {
     return sPlayerbotAIConfig.hireAnywhere;
+}
+
+LookOptions CreatorOptions(Player* hirer, uint8_t race, uint8_t classId, uint8_t gender)
+{
+    if (!hirer || !hirer->GetSession() || !hirer->IsInWorld() || BotMgr::Instance().IsBot(hirer->GetGUID()) ||
+        !Enabled() || !sConfigMgr->GetBoolDefault("TortoiseBots.Creator.Enable", false) ||
+        SecurityOf(hirer) < static_cast<int>(sPlayerbotAIConfig.hireMinAccountSecurity) ||
+        !race || !classId || gender > 1 || !sObjectMgr->GetPlayerInfo(race, classId) ||
+        Player::TeamForRace(race) != hirer->GetTeam())
+        return {};
+    return AppearanceOptions(*hirer->GetSession(), race, classId, gender);
+}
+
+static std::string CreatorLabel(LocalizedString const& label, uint8_t locale, std::string fallback)
+{
+    char const* text = locale < TOTAL_LOCALES && locale != LOCALE_none ? label[LocaleConstant(locale)] : nullptr;
+    if (!text || !*text)
+        text = label[LOCALE_enUS];
+    return text && *text ? addon::Safe(text) : fallback;
+}
+
+std::string CreatorOptionLabel(uint32_t optionId, uint8_t locale)
+{
+    auto const* option = sChrCustomizationOptionStore.LookupEntry(optionId);
+    return option ? CreatorLabel(option->Name, locale, "Option " + std::to_string(optionId)) : std::string{};
+}
+
+std::string CreatorChoiceLabel(uint32_t optionId, uint32_t choiceId, uint8_t locale)
+{
+    if (auto const* choices = sDB2Manager.GetCustomiztionChoices(optionId))
+        for (auto const* choice : *choices)
+            if (choice && choice->ID == choiceId)
+                return CreatorLabel(choice->Name, locale, "#" + std::to_string(choiceId));
+    return {};
 }
 
 uint32_t HiredOrMustering(Player* hirer)
@@ -672,6 +726,12 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
     facts.groupIsRaid = !selection.raidSlot && group && group->isRaidGroup();
     uint32_t const cost = ChargeableHireFee(QuoteHireFee(FeeConfig(), facts.activeHires, level, tier),
         SecurityOf(hirer), sPlayerbotAIConfig.hireFreeMinSecurity);
+    if (selection.raidSlot && cost > selection.remainingRaidBudget)
+    {
+        outcome.status = Status::Poor;
+        outcome.message = "The remaining confirmed raid budget is too low.";
+        return outcome;
+    }
     facts.canAfford = hirer->GetMoney() >= cost;
 
     HireGateResult const gate = DecideHireGates(facts);
@@ -698,6 +758,52 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
         return outcome;
     }
 
+    std::string requested = selection.customName;
+    std::string surname = selection.surname;
+    Look appearance = selection.look;
+    if (!requested.empty() || !surname.empty() || !selection.professions.empty() || !appearance.empty() || selection.previewId)
+    {
+        outcome.status = Status::InvalidChoice;
+        if (!sConfigMgr->GetBoolDefault("TortoiseBots.Creator.Enable", false))
+        {
+            outcome.message = "Custom hires are disabled.";
+            return outcome;
+        }
+        if (selection.previewId)
+        {
+#if __has_include("CharacterAppearancePreview.h")
+            for (auto const& [option, choice] : CharacterAppearancePreview::Resolve(*hirer->GetSession(),
+                selection.previewId, selection.race, selection.gender, classId, 0))
+                appearance.push_back({option, choice});
+#endif
+            if (!selection.look.empty() || appearance.empty())
+            {
+                outcome.message = "That preview expired. Preview this appearance again.";
+                return outcome;
+            }
+        }
+        auto validName = [hirer](std::string& text)
+        {
+            return text.empty() || (normalizePlayerName(text) &&
+                ObjectMgr::CheckPlayerName(text, hirer->GetSession()->GetSessionDbcLocale(), true) == CHAR_NAME_SUCCESS &&
+                !sObjectMgr->IsReservedName(text));
+        };
+        if (!validName(requested) || !validName(surname) || (!surname.empty() &&
+            (!CharacterCache::AreSurnamesEnabled() || !sConfigMgr->GetBoolDefault("TortoiseBots.Names.Surnames", true))))
+        {
+            outcome.message = "That name or surname is not allowed.";
+            return outcome;
+        }
+        auto const& skills = selection.professions;
+        if (!skills.empty() && (level < PRIMARY_PROFESSION_MIN_LEVEL || skills.size() > 2 ||
+            !prof::IsPrimaryProfession(skills.front()) || !prof::IsPrimaryProfession(skills.back()) ||
+            (skills.size() == 2 && skills.front() == skills.back())))
+        {
+            outcome.message = "Choose up to two distinct primary professions for a level 5 or higher hire.";
+            return outcome;
+        }
+    }
+
     std::string accountError;
     uint32_t const characterAccountId = AcquireHireAccount(accountError);
     if (!characterAccountId)
@@ -709,22 +815,60 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
         return outcome;
     }
 
+    std::string localName;
+    uint8_t const locale = tbtext::LocaleOf(hirer);
+    if (HireNames const* names = tbtext::Enabled() ? LocalNames(locale) : nullptr)
+    {
+        auto valid = [locale](std::string& candidate)
+        {
+            return normalizePlayerName(candidate) && !sObjectMgr->IsReservedName(candidate) &&
+                ObjectMgr::CheckPlayerName(candidate, static_cast<LocaleConstant>(locale), true) == CHAR_NAME_SUCCESS;
+        };
+        if (requested.empty())
+        {
+            auto const& choices = selection.gender ? names->female : names->male;
+            localName = PickLocalName(choices, urand(0, uint32(choices.size() - 1)), false, [&](std::string& candidate)
+            {
+                return valid(candidate) && sCharacterCache->GetCharacterGuidByName(candidate).IsEmpty() &&
+                    !BotMgr::Instance().CreationInFlight(candidate);
+            });
+        }
+        bool const optional = selection.race == 2 || selection.race == 8;
+        if (surname.empty() && CharacterCache::AreSurnamesEnabled() &&
+            sConfigMgr->GetBoolDefault("TortoiseBots.Names.Surnames", true) &&
+            (!optional || urand(0, 99) >= kBotOrcTrollNoSurnamePct))
+            surname = PickLocalName(names->family, urand(0, uint32(names->family.size() - 1)), true, valid);
+    }
+
     std::string name;
     std::string createError = "no usable character name came up";
-    for (int attempt = 0; attempt < 4; ++attempt)
+    for (int attempt = 0; attempt < (requested.empty() ? 4 : 1); ++attempt)
     {
-        name = PickBotCharacterName(selection.race, classId, selection.gender);
+        name = requested.empty() ? localName : requested;
+        if (name.empty())
+            name = PickBotCharacterName(selection.race, classId, selection.gender);
+        localName.clear();
         if (name.empty())
             continue;
-        createError = BotMgr::Instance().CreateCharacter(characterAccountId, name, selection.race, classId, selection.gender);
+        createError = BotMgr::Instance().CreateCharacter(characterAccountId, name, selection.race, classId, selection.gender,
+            surname, appearance);
+        if (createError == "invalid appearance")
+        {
+            ReleaseHireReservation(characterAccountId);
+            outcome.status = Status::InvalidChoice;
+            outcome.message = "That appearance is unavailable or conflicts with another choice. No gold was taken.";
+            return outcome;
+        }
         if (createError.empty())
             break;
         name.clear();
     }
     if (name.empty())
     {
+        ReleaseHireReservation(characterAccountId);
         outcome.status = Status::Failed;
-        outcome.message = "No mercenary of that kind is available right now. Try again shortly.";
+        outcome.message = requested.empty() ? "No mercenary of that kind is available right now. Try again shortly." :
+            "The requested hire could not be created. Check the name or try again later.";
         LogAt("tortoisebots", LOG_LEVEL_ERROR, "hire: character creation for {} failed: {}", hirer->GetName(), createError);
         return outcome;
     }
@@ -734,6 +878,7 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
     pending.ownerAccountId = hirer->GetSession()->GetAccountId();
     pending.characterAccountId = characterAccountId;
     pending.name = name;
+    pending.professions = selection.professions;
     pending.classId = classId;
     pending.race = selection.race;
     pending.gender = selection.gender;
@@ -794,12 +939,227 @@ void Update(uint32_t diff)
     }
 }
 
+// Return one choice at a time so a single request cannot flood the addon channel.
+static void HandleCreator(Player* player, std::string_view args)
+{
+    auto const words = detail::Words(args);
+    uint32_t request = 0, option = 0, choice = 0;
+    auto number = [](std::string const& word, uint32_t& value)
+    {
+        auto end = word.data() + word.size();
+        auto parsed = std::from_chars(word.data(), end, value);
+        return parsed.ec == std::errc{} && parsed.ptr == end;
+    };
+    if (words.size() != 6 || !number(words[0], request) || !number(words[4], option) || !number(words[5], choice))
+    {
+        addon::Err(player, "creator", "usage", "Expected request, class, race, gender, option and choice.");
+        return;
+    }
+
+    auto gender = ParseGenderWord(words[3]);
+    auto groups = gender ? CreatorOptions(player, ParseRaceWord(words[2]), ParseClassWord(words[1]), *gender) : LookOptions{};
+    std::string prefix = "TBM:CREATOR|" + std::to_string(request) + "|";
+    if (option >= groups.size() || choice >= groups[option].choiceIds.size())
+    {
+        addon::Send(player, prefix + "unavailable");
+        return;
+    }
+    auto const& group = groups[option];
+    auto const id = group.choiceIds[choice];
+    auto const locale = player->GetSession()->GetSessionDbcLocale();
+    auto label = CreatorOptionLabel(group.optionId, locale);
+    auto value = CreatorChoiceLabel(group.optionId, id, locale);
+    if (label.size() > 70)
+        label = "Option " + std::to_string(group.optionId);
+    if (value.size() > 70)
+        value = "#" + std::to_string(id);
+    addon::Send(player, prefix + std::to_string(groups.size()) + "|" + std::to_string(group.optionId) + "|" +
+        std::to_string(group.choiceIds.size()) + "|" + std::to_string(id) + "|" + label + "|" + value);
+}
+
+#if __has_include("CharacterAppearancePreview.h")
+// Resolve a GUID again on every request. Neither targeting a player nor owning
+// the account is sufficient to edit another character.
+static bool EditableHire(Player* owner, Player* bot)
+{
+    auto safe = [](Player* p)
+    {
+        return p && p->GetSession() && !p->GetSession()->PlayerLogout() && p->IsInWorld() && p->IsAlive() &&
+            !p->IsBeingTeleported() && !p->IsInCombat() && !p->GetTradeData() && !p->InBattlegroundQueue() &&
+            !p->InBattleground() && !p->GetMap()->Instanceable() && !p->GetOriginalGroup();
+    };
+    if (!HireAnywhere() || !safe(owner) || !safe(bot) || owner->GetSession()->IsBot() || !bot->GetSession()->IsBot() ||
+        !owner->GetGroup() || owner->GetGroup() != bot->GetGroup() || owner->GetMap() != bot->GetMap())
+        return false;
+    auto guid = bot->GetGUID();
+    return BotMgr::Instance().FindBot(guid) == bot && BotMgr::Instance().MasterOf(guid) == owner->GetGUID() &&
+        HireLifecycle::Instance().IsHired(guid) && HireLifecycle::Instance().GetMaster(guid) == owner->GetGUID() &&
+        !CreatorOptions(owner, bot->GetRace(), bot->GetClass(), bot->GetNativeGender()).empty();
+}
+
+template <typename UInt>
+static bool ReadCreatorNumber(std::string const& word, UInt& value)
+{
+    auto end = word.data() + word.size();
+    auto parsed = std::from_chars(word.data(), end, value);
+    return parsed.ec == std::errc{} && parsed.ptr == end;
+}
+
+static void HandleCreatorInspect(Player* player, std::string_view args)
+{
+    auto words = detail::Words(args);
+    uint32 request = 0;
+    auto bot = words.size() == 2 ? ObjectAccessor::FindConnectedPlayerByName(words[1]) : nullptr;
+    if (!EditableHire(player, bot) || !ReadCreatorNumber(words[0], request))
+    {
+        addon::Err(player, "creatorinspect", "unavailable", "Target your active hired group member outside combat and instances.");
+        return;
+    }
+    addon::Send(player, "TBM:CREATOR_INSPECT|" + std::to_string(request) + "|" + std::to_string(bot->GetGUID().GetCounter()) +
+        "|" + addon::Safe(bot->GetName()) + "|" + std::to_string(bot->GetClass()) + "|" +
+        std::to_string(bot->GetRace()) + "|" + std::to_string(bot->GetNativeGender()));
+}
+
+static void HandleCreatorPreview(Player* player, std::string_view args)
+{
+    auto words = detail::Words(args);
+    uint32 request = 0;
+    uint64 guid = 0;
+    Look wanted;
+    if (!HireAnywhere() || words.size() != 6 || !ReadCreatorNumber(words[0], request) ||
+        !ReadCreatorNumber(words[4], guid) || (words[5] != "-" && !ParseLook(words[5], wanted)))
+    {
+        addon::Err(player, "creatorpreview", "usage", "Expected request, class, race, gender, target and choices.");
+        return;
+    }
+    auto gender = ParseGenderWord(words[3]);
+    auto race = ParseRaceWord(words[2]);
+    auto classId = ParseClassWord(words[1]);
+    Player* bot = guid ? BotMgr::Instance().FindBot(ObjectGuid::Create<HighGuid::Player>(guid)) : nullptr;
+    if (!gender || CreatorOptions(player, race, classId, *gender).empty() ||
+        (guid && (!EditableHire(player, bot) || bot->GetGUID().GetCounter() != guid || bot->GetRace() != race ||
+            bot->GetClass() != classId || bot->GetNativeGender() != *gender)))
+    {
+        addon::Err(player, "creatorpreview", "unavailable", "This preview is unavailable.");
+        return;
+    }
+    CharacterAppearancePreview::Choices choices;
+    for (auto const& row : ResolveCreatorLook(*player->GetSession(), race, classId, *gender, wanted, bot))
+        choices.emplace_back(row.optionId, row.choiceId);
+    auto id = CharacterAppearancePreview::Send(*player->GetSession(), race, *gender, classId, choices, guid);
+    if (!id)
+    {
+        addon::Err(player, "creatorpreview", "bad-look", "Those choices conflict or have no preview.");
+        return;
+    }
+    addon::Send(player, "TBM:CREATOR_PREVIEW|" + std::to_string(request) + "|" + std::to_string(id));
+}
+
+static void HandleCreatorEdit(Player* player, std::string_view args)
+{
+    auto words = detail::Words(args);
+    uint64 guid = 0;
+    uint32 display = 0;
+    Player* bot = words.size() == 4 && ReadCreatorNumber(words[0], guid) && guid ?
+        BotMgr::Instance().FindBot(ObjectGuid::Create<HighGuid::Player>(guid)) : nullptr;
+    if (!EditableHire(player, bot) || bot->GetGUID().GetCounter() != guid || !ReadCreatorNumber(words[3], display))
+    {
+        addon::Err(player, "creatoredit", "unavailable", "Select an active hire and leave combat and instances first.");
+        return;
+    }
+    // The addon queue drains on the world thread. Bound expensive full saves
+    // and global name invalidations even when a client replays a request.
+    using Clock = std::chrono::steady_clock;
+    static std::map<ObjectGuid, Clock::time_point> cooldown;
+    auto const now = Clock::now();
+    std::erase_if(cooldown, [now](auto const& entry) { return entry.second <= now; });
+    if (cooldown.contains(player->GetGUID()))
+    {
+        addon::Err(player, "creatoredit", "busy", "Wait a few seconds before editing again.");
+        return;
+    }
+    auto valid = [player](std::string& text)
+    {
+        return text == "-" || (normalizePlayerName(text) &&
+            ObjectMgr::CheckPlayerName(text, player->GetSession()->GetSessionDbcLocale(), true) == CHAR_NAME_SUCCESS &&
+            !sObjectMgr->IsReservedName(text));
+    };
+    auto& name = words[1];
+    auto& surname = words[2];
+    if (!valid(name) || !valid(surname) || (surname != "-" && (!CharacterCache::AreSurnamesEnabled() ||
+        !sConfigMgr->GetBoolDefault("TortoiseBots.Names.Surnames", true))))
+    {
+        addon::Err(player, "creatoredit", "bad-name", "That name or surname is not allowed.");
+        return;
+    }
+    bool rename = name != "-" && name != bot->GetName();
+    auto cache = sCharacterCache->GetCharacterCacheByGuid(bot->GetGUID());
+    if (cache && surname == cache->Surname)
+        surname = "-";
+    if (rename && (!cache || cache->GuildId || cache->ArenaTeamId[0] || cache->ArenaTeamId[1] || cache->ArenaTeamId[2] ||
+        !sCharacterCache->GetCharacterGuidByName(name).IsEmpty() || ObjectAccessor::FindConnectedPlayerByName(name) ||
+        BotMgr::Instance().CreationInFlight(name)))
+    {
+        addon::Err(player, "creatoredit", "bad-name", "Name taken or companion belongs to a guild or arena team.");
+        return;
+    }
+    std::vector<UF::ChrCustomizationChoice> choices;
+    if (display)
+    {
+        for (auto const& [option, choice] : CharacterAppearancePreview::Resolve(*player->GetSession(), display,
+            bot->GetRace(), bot->GetNativeGender(), bot->GetClass(), guid))
+        {
+            auto& row = choices.emplace_back();
+            row.ChrCustomizationOptionID = option;
+            row.ChrCustomizationChoiceID = choice;
+        }
+        if (choices.empty() || !bot->GetSession()->ValidateAppearance(Races(bot->GetRace()), Classes(bot->GetClass()),
+            bot->GetNativeGender(), MakeChrCustomizationChoiceRange(choices)))
+        {
+            addon::Err(player, "creatoredit", "bad-look", "Preview this appearance again.");
+            return;
+        }
+    }
+    if (!rename && surname == "-" && !display)
+    {
+        addon::Err(player, "creatoredit", "usage", "Choose a name, surname or preview first.");
+        return;
+    }
+    cooldown[player->GetGUID()] = now + std::chrono::seconds(5);
+    if (surname != "-")
+        BotMgr::Instance().ApplyCharacterSurnames({{guid, surname}});
+    if (rename)
+        ObjectAccessor::RefreshPlayerName(bot, name);
+    if (rename || surname != "-")
+    {
+        sCharacterCache->UpdateCharacterData(bot->GetGUID(), bot->GetName());
+        bot->GetGroup()->RefreshMemberName(*bot);
+    }
+    if (display)
+        bot->SetCustomizations(MakeChrCustomizationChoiceRange(choices));
+    bot->SaveToDB();
+    CharacterAppearancePreview::Forget(*player->GetSession());
+    addon::Ack(player, "creatoredit", bot->GetName(), 1, "Companion updated.");
+}
+#endif
+
 void AdvertiseAddonCaps()
 {
     if (Enabled())
         addon::AdvertiseCap("hiring");
     if (HireAnywhere())
         addon::AdvertiseCap("hire-anywhere");
+    if (Enabled() && HireAnywhere())
+        addon::RegisterVerb("raidquote", HandleRaidQuote);
+    if (Enabled() && HireAnywhere() && sConfigMgr->GetBoolDefault("TortoiseBots.Creator.Enable", false))
+    {
+        addon::RegisterVerb("creator", HandleCreator);
+#if __has_include("CharacterAppearancePreview.h")
+        addon::RegisterVerb("creatorinspect", HandleCreatorInspect);
+        addon::RegisterVerb("creatorpreview", HandleCreatorPreview);
+        addon::RegisterVerb("creatoredit", HandleCreatorEdit);
+#endif
+    }
 }
 
 bool ShamanTankEnabled()

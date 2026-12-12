@@ -51,6 +51,7 @@ struct RaidPlanInput
     bool jobAlreadyRunning = false;
     bool raidsEnabled = true;        // TortoiseBots.Raid.Enable
     bool hirerInFivePlayerInstance = false;
+    uint32_t instanceSeats = 40;
 
     uint32_t owned = 0;              // live plus mustering companions
     uint32_t maxCompanions = kHireRaidMaxCompanions;
@@ -183,11 +184,16 @@ inline RaidPlan PlanHireRaid(RaidPlanInput const& in)
     // The raid holds the hirer and 39 companions. Members already in the group plus this master's hires still
     // mustering (they will take a seat when they join) are the taken seats.
     uint32_t const taken = in.groupMembers + in.mustering;
-    uint32_t const freeSeats = taken >= kHireRaidMaxCompanions + 1 ? 0 : kHireRaidMaxCompanions + 1 - taken;
+    // Keep the normal dungeon refusal instead of charging for a truncated raid request.
+    if (in.hirerInFivePlayerInstance && !in.groupIsRaid && taken + plan.requested > 5)
+        return refuse(RaidVerdict::PartyInInstance, "party-in-instance",
+            "A member of the party is inside a five-player instance; leave it before hiring a raid. Nothing was hired.");
+    uint32_t const capacity = std::min<uint32_t>(in.instanceSeats, kHireRaidMaxCompanions + 1);
+    uint32_t const freeSeats = taken >= capacity ? 0 : capacity - taken;
     if (freeSeats == 0)
         return refuse(RaidVerdict::GroupFull, "raid-full",
             "Your raid has no free seats (" + std::to_string(taken) + " of " +
-                std::to_string(kHireRaidMaxCompanions + 1) + " taken).");
+                std::to_string(capacity) + " taken).");
 
     plan.tier = EffectiveGearTier(in.tiersEnabled, in.hireLevel, in.request.tier);
     if (in.tiersEnabled && in.hireLevel == kHireGearHireLevel && plan.tier > 0 &&
@@ -237,9 +243,6 @@ inline RaidPlan PlanHireRaid(RaidPlanInput const& in)
             "Raid groups are turned off (TortoiseBots.Raid.Enable = 0), so a raid and its roster cannot be filled.");
     if (formsRaid)
     {
-        if (in.hirerInFivePlayerInstance)
-            return refuse(RaidVerdict::PartyInInstance, "party-in-instance",
-                "A member of the party is inside a five-player instance; leave it before hiring a raid. Nothing was hired.");
         if (plan.convertParty && !in.isLeader)
             return refuse(RaidVerdict::NotLeader, "not-leader",
                 "Only the party leader can convert it to a raid. Nothing was hired.");

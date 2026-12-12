@@ -18,6 +18,8 @@ namespace hire
 
 // An account with room for a hire's character, creating one when needed. 0 = failed, and `error` says why.
 std::uint32_t AcquireHireAccount(std::string& error);
+// Only for synchronous failures before character creation has been queued.
+void ReleaseHireReservation(std::uint32_t accountId);
 
 // False for 0, for a name outside `TBHIRE<nnnn>`, and for an account whose e-mail does not carry the module's stamp.
 bool IsHireAccount(std::uint32_t accountId);

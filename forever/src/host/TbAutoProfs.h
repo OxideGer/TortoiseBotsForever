@@ -17,6 +17,7 @@ namespace autoprofs
 // TortoiseBots.AutoProfessions (default 1), read by OnConfigLoad.
 void LoadConfig();
 bool Enabled();
+bool TeachHireApprentice(Player* bot, std::uint32_t skillId);
 
 // Grants missing primary pair + First Aid + Cooking, raises held professions' skill/ranks to fit
 // the bot's level, and teaches eligible Classic tradeskill trainer recipes.

@@ -15,6 +15,7 @@
 #include "playerbot/playerbot.h"
 #include "host/TbBackpackSlots.h"
 #include "host/TbPerfGuard.h"
+#include "host/TbHostWorldBoss.h"
 #include "host/TbSpellHelpers.h"
 #include "host/TbItemTemplateHelpers.h"
 #include "host/TbGridHelpers.h"
@@ -145,6 +146,9 @@
 #include "host/TbPetActionHelpers.h"
 #include "host/player/TbPlayerCmd.h"
 #include "host/TbChatLinkPure.h"
+#include "host/TbText.h"
+#include "host/chat/TbEverydayOrderPure.h"
+#include "playerbot/strategy/actions/CheckMountStateAction.h"
 
 using namespace ai;
 
@@ -3440,6 +3444,15 @@ void PlayerbotAI::HandleCommand(uint32 type, const std::string& text, Player& fr
         filtered = filtered.substr(sPlayerbotAIConfig.commandPrefix.size());
     }
 
+    std::string_view everyday;
+    if ((type == CHAT_MSG_WHISPER || type == CHAT_MSG_PARTY || type == CHAT_MSG_PARTY_LEADER)
+        && &fromPlayer != bot && fromPlayer.GetSession() && !fromPlayer.GetSession()->IsBot())
+    {
+        everyday = TortoiseBots::chatin::EverydayOrder(filtered, TortoiseBots::tbtext::Enabled());
+        if (!everyday.empty())
+            filtered.assign(everyday);
+    }
+
     if (chatMap.empty())
     {
         chatMap["#w "] = CHAT_MSG_WHISPER;
@@ -3509,6 +3522,20 @@ void PlayerbotAI::HandleCommand(uint32 type, const std::string& text, Player& fr
     }
     if (!IsAllowedCommand(filtered) && !GetSecurity()->CheckLevelFor(PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, type != CHAT_MSG_WHISPER, &fromPlayer))
         return;
+    // Follow and stay already have chat triggers. The other three orders use the
+    // same permission and run-leader checks above before starting a one-shot action.
+    if (everyday == "come")
+    {
+        if (bot->IsAlive() && !bot->IsInFlight() && !bot->IsBeingTeleported() && bot->IsInMap(&fromPlayer)
+            && bot->InSamePhase(&fromPlayer))
+            MovementAction::LaunchLandWalk(bot, WorldPosition(&fromPlayer));
+        return;
+    }
+    if (everyday == "mount" || everyday == "dismount")
+    {
+        CheckMountStateAction(this).ExecuteOrder(&fromPlayer, everyday == "mount");
+        return;
+    }
     if (type == CHAT_MSG_RAID_WARNING && filtered.find(bot->GetName()) != std::string::npos && filtered.find("award") == std::string::npos)
     {
         ChatCommandHolder cmd("warning", &fromPlayer, type);
@@ -3922,6 +3949,9 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
         {
             // Ideally we want to have the real player in the group as master.
             Player* newMaster = GetGroupMaster();
+            // Responders must stay free. A real player can still take command.
+            if (newMaster && !IsRealPlayer(newMaster) && TortoiseBots::worldboss::IsResponder(bot))
+                newMaster = nullptr;
 
             // Are there any non-bot players in the group?
             if (!newMaster || !IsRealPlayer(newMaster))

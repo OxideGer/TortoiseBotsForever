@@ -35,7 +35,11 @@ int main()
                                  "run", "features", "config", "help",
                                  "follow", "stay", "attack", "flee"})
             CHECK(!v::IsPassthroughVerb(verb));
-        CHECK(v::PassthroughVerbs().size() == 28);
+        CHECK(v::PassthroughVerbs().size() == 29);
+        CHECK(v::IsPassthroughVerb("lfg"));
+        CHECK(v::Summarize("lfg", {"TortoiseBots: lfg: not queued"}).ok);
+        CHECK(!v::Summarize("lfg", {"TortoiseBots: lfg: refused bad-role: choose a role"}).ok);
+        CHECK(v::Summarize("hire", {"TortoiseBots: hire raid: hiring 19 companions"}).ok);
     }
 
     // A revive of one bot acks that bot; the `all` aggregate line acks the party and counts the bots it raised, and the

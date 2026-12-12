@@ -154,6 +154,26 @@ class GuildInviteGates(unittest.TestCase):
 
 
 class HostRelease(unittest.TestCase):
+    def test_disband_before_first_tick_keeps_evidence_of_a_real_party(self):
+        # GroupWith joins, then binds. An immediate disband can occur before the first budgeted bot visit.
+        bind = BOTMGR[BOTMGR.index("void BotMgr::BindMaster("):BOTMGR.index("std::string BotMgr::GroupWith(")]
+        self.assertIn("tbhost::social::RememberParty(me, master);", bind)
+        capture = HOST[HOST.index("void RememberParty("):HOST.index("void Tick(")]
+        self.assertIn("group->IsMember(master)", capture)
+        self.assertIn("group->GetGUID(), master", capture)
+
+    def test_disband_wins_over_master_reconnect_and_prior_clear(self):
+        # A disconnect after disband must not reach UpdateMasterAway's automatic rejoin first.
+        # Ungroup may also have cleared the master GUID already, while the free flag is still off.
+        turn = BOTMGR[BOTMGR.index("if (!bot.session->Tick(diff))"):BOTMGR.index("if (!UpdateMasterAway(bot, diff))")]
+        self.assertIn("bot.freeBeforeMaster && !bot.questBuddy", turn)
+        self.assertIn("!me->GetGroup()", turn)
+        self.assertIn("tbhost::social::Tick(me, bot.owned);", turn)
+        self.assertLess(turn.index("tbhost::social::Tick("), turn.index("if (bot.masterAway)"))
+        restore = BOTMGR[BOTMGR.index("void BotMgr::ReturnToFreeKit("):BOTMGR.index("void BotMgr::FailEntry(")]
+        for flag in ("bot.masterAway = false", "bot.wantParty = false", "bot.free = true"):
+            self.assertIn(flag, restore)
+
     def test_the_host_releases_a_bot_whose_master_left(self):
         self.assertRegex(BOTMGR, r"if \(!bot\.master\.IsEmpty\(\)\)\s*\n\s*tbhost::social::Tick\(me, bot\.owned\);")
         for bit in ("LeavesWithMaster", "HireLifecycle::Instance().IsHired", "BotCommands::IsInCommandedGroup",

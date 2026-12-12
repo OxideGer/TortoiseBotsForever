@@ -5,6 +5,7 @@
 #pragma once
 
 #include "ObjectGuid.h"
+#include "host/TbBotAppearancePure.h"
 #include "ai/playerbot/FollowTrailPolicy.h"   // shared with the Turtle build, no core includes
 #include "runtime/AdaptiveBudget.h"          // the tick-budget controller, shared with the Turtle build
 #include "runtime/BotTurnScheduler.h"        // when a pool bot is due its next turn, shared with the Turtle build
@@ -62,7 +63,7 @@ public:
     // committed, OnPlayerCreate fired and the character cache told (ConfirmCreations in Update). A caller that needs a confirmed
     // character reads the database (the pool's registry does; see host/pool/TbPoolCreate.cpp).
     std::string CreateCharacter(uint32 accountId, std::string const& name, uint8 race, uint8 playerClass, uint8 gender,
-        std::string const& surname = {});
+        std::string const& surname = {}, std::vector<tbhost::appearance::Choice> const& look = {});
     // Batch-writes surnames to `characters.surname` via CHAR_UPD_CHAR_SURNAME and updates CharacterCache.
     // No-op when updates is empty or Classic.CharacterSurnames is off.
     void ApplyCharacterSurnames(std::vector<std::pair<uint64, std::string>> const& updates);

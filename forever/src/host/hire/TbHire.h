@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Define.h"
+#include "TbCreatorAppearance.h"
 #include "ObjectGuid.h"
 #include "host/gear/TbGearGen.h"
 
@@ -33,6 +34,12 @@ struct Selection
     uint8 level = 0;       // 0 = the hirer's level (runtime/HireLevelPolicy.h clamps)
     bool anyFaction = false;
     bool raidSlot = false; // one seat of an accepted `.bot hire raid`: the group checks are the job's, and the login may join a raid
+    std::string customName;
+    std::string surname;
+    std::vector<uint32_t> professions;
+    Look look;
+    uint32_t previewId = 0;
+    uint64 remainingRaidBudget = ~uint64(0);
 };
 
 enum class Status
@@ -93,6 +100,7 @@ struct RaidOutcome
 };
 
 RaidOutcome Raid(Player* hirer, std::string_view args);
+void HandleRaidQuote(Player* hirer, std::string_view args);
 // Emits the add-on's refused TBM:HIRE_RAID frame so all wire formatting stays in TbHireRaid.cpp.
 void SendRaidRefusedAddonLine(Player* hirer, RaidOutcome const& out);
 // Steps every queued raid job (two hires per 250 ms); called by Update.

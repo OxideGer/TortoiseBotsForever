@@ -354,8 +354,16 @@ void TestPartyConversionAndRefusals()
     in.isLeader = true;
     in.raidsEnabled = true;
     in.hirerInFivePlayerInstance = true;
+    in.instanceSeats = 5;
     RaidPlan const instance = PlanHireRaid(in);
     CHECK(instance.verdict == RaidVerdict::PartyInInstance && instance.code == "party-in-instance");
+
+    in.hirerInFivePlayerInstance = false;
+    in.instanceSeats = 10;
+    in.mustering = 1;
+    CHECK(PlanHireRaid(in).planned == 6);
+    in.groupMembers = 9;
+    CHECK(PlanHireRaid(in).verdict == RaidVerdict::GroupFull);
 
     // The base gates, in order, with no roster.
     struct GateCase

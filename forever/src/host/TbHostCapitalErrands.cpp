@@ -2,6 +2,7 @@
 #include "host/TbBackpackSlots.h"
 #include "host/TbHostBank.h"
 #include "host/TbHostCapitalErrands.h"
+#include "host/TbHostWorldBoss.h"
 
 #include "TbBotMgr.h"
 #include "host/TbEngineBrain.h"
@@ -413,7 +414,8 @@ bool HasRealPlayerMaster(Player* bot)
 // bot nor accepts a bot's challenge: the setup's equips and positions must not be interrupted. A real player may still challenge it.
 bool BotMayDuel(Player* bot)
 {
-    return TortoiseBots::world::BotsMayDuel(GroupHasRealPlayer(bot), HasRealPlayerMaster(bot),
+    return !TortoiseBots::worldboss::IsResponder(bot)
+        && TortoiseBots::world::BotsMayDuel(GroupHasRealPlayer(bot), HasRealPlayerMaster(bot),
         TortoiseBots::run::BotInRunningRun(bot));
 }
 

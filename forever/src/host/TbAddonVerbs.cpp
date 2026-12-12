@@ -12,6 +12,7 @@
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
 #include "host/TbAddonChannel.h"
+#include "host/TbH3.h"
 #include "host/player/TbPlayerCmd.h"
 
 #include <string>
@@ -60,6 +61,7 @@ void HandleWho(Player* requester, std::string_view args) { RunVerb("who", reques
 void HandleMaintenance(Player* requester, std::string_view args) { RunVerb("maintenance", requester, args); }
 void HandleAutogear(Player* requester, std::string_view args) { RunVerb("autogear", requester, args); }
 void HandleHire(Player* requester, std::string_view args) { RunVerb("hire", requester, args); }
+void HandleLfg(Player* requester, std::string_view args) { RunVerb("lfg", requester, args); }
 void HandleFormation(Player* requester, std::string_view args) { RunVerb("formation", requester, args); }
 void HandleStrategy(Player* requester, std::string_view args) { RunVerb("strategy", requester, args); }
 void HandleDowntime(Player* requester, std::string_view args) { RunVerb("downtime", requester, args); }
@@ -93,6 +95,8 @@ void RegisterAddonVerbsPassthrough()
     addon::RegisterVerb("maintenance", &HandleMaintenance);
     addon::RegisterVerb("autogear", &HandleAutogear);
     addon::RegisterVerb("hire", &HandleHire);
+    addon::RegisterVerb("lfg", &HandleLfg);
+    addon::RegisterVerb("questlog", &h3::HandleAddonQuestLog);
     addon::RegisterVerb("formation", &HandleFormation);
     addon::RegisterVerb("strategy", &HandleStrategy);
     addon::RegisterVerb("downtime", &HandleDowntime);
@@ -112,6 +116,7 @@ void RegisterAddonVerbsPassthrough()
     addon::RegisterVerb("learn", &HandleLearn);
     // The Armory tab lights once this server answers its verb (host/TbArmory.cpp).
     addon::AdvertiseCap("armory");
+    addon::AdvertiseCap("raid-hire");
     // The Camp chore `.bot downtime` (host/player/TbPlayerOps.cpp -> host/TbHostDowntime.h).
     addon::AdvertiseCap("downtime");
 }

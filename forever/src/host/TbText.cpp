@@ -16,6 +16,7 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -27,9 +28,9 @@ namespace
 {
 bool s_localize = false;
 
-std::unordered_set<uint32_t>& EnglishAccounts()
+std::unordered_map<uint32_t, uint8_t>& LanguageAccounts()
 {
-    static std::unordered_set<uint32_t> accounts;
+    static std::unordered_map<uint32_t, uint8_t> accounts;
     return accounts;
 }
 
@@ -61,7 +62,8 @@ uint8_t LocaleOf(Player const* receiver)
         return LOCALE_enUS;
     if (English(session->GetBattlenetAccountId()))
         return LOCALE_enUS;
-    return static_cast<uint8_t>(session->GetSessionDbLocaleIndex());
+    uint8_t const selected = SelectedLocale(session->GetBattlenetAccountId());
+    return selected == ClientLocale ? DetectLocale(session->GetSessionDbcLocale(), session->GetSessionDbLocaleIndex()) : selected;
 }
 
 std::string For(Player const* receiver, std::string_view key, std::vector<std::string> const& args)
@@ -98,21 +100,30 @@ std::string CreatureName(uint32_t entry, uint8_t locale)
     return name;
 }
 
-void SetEnglish(uint32_t bnet, bool en)
+void SetLocale(uint32_t bnet, uint8_t locale)
 {
     if (!bnet)
         return;
-    if (en)
-        EnglishAccounts().insert(bnet);
+    if (locale < 12 && locale != LOCALE_none)
+        LanguageAccounts()[bnet] = locale;
     else
-        EnglishAccounts().erase(bnet);
+        LanguageAccounts().erase(bnet);
+}
+
+uint8_t SelectedLocale(uint32_t bnet)
+{
+    auto const it = LanguageAccounts().find(bnet);
+    return it == LanguageAccounts().end() ? ClientLocale : it->second;
+}
+
+void SetEnglish(uint32_t bnet, bool en)
+{
+    SetLocale(bnet, en ? uint8_t(LOCALE_enUS) : ClientLocale);
 }
 
 bool English(uint32_t bnet)
 {
-    if (!bnet)
-        return false;
-    return EnglishAccounts().count(bnet) != 0;
+    return SelectedLocale(bnet) == LOCALE_enUS;
 }
 
 } // namespace tbtext

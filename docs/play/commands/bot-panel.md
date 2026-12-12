@@ -152,6 +152,20 @@ trade [<bot>]
 
 There is no `.bot inv`, `.bot item` or `.bot professions` chat command on Forever.
 
+### Remote preparation and bag moves
+
+With `TortoiseBots.Remote.Enable = 1` (default 0), the TBM addon channel accepts these requests for your own online hires and account alts. Alts controlled by another player are excluded. Writes are blocked during combat, trade, flight, teleport, a running dungeon run or while the bot is dead.
+
+```text
+prep <bot> [repair]
+bag <bot>
+bag <bot> move <guid> <bag> <slot> <newBag> <newSlot>
+bag <bot> split <guid> <bag> <slot> <newBag> <newSlot> <count>
+```
+
+- `prep` checks worn equipment and ordinary bag space. Only `prep <bot> repair` spends the bot's money, at an accessible repair vendor. The post-check is `TBM:PREP|<bot>|<worst durability percent>|<free slots>|<copper spent>|<status>`. The status lists `repair` below 50%, `bags` below four free slots, both separated by a comma, or `ok`.
+- `bag` returns an inventory snapshot with the decimal item GUID counter appended to each `INV_ITEM` line. Echo it unchanged together with the source bag and slot. The destination must be an empty slot in the backpack or a carried bag. A split leaves at least one item in the original stack. Successful moves return an acknowledgement and a refreshed snapshot. The original `inv` request keeps its existing format.
+
 ## Loot History
 
 ```text

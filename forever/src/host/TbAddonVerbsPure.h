@@ -39,14 +39,14 @@ inline bool IsPassthroughVerb(std::string_view verb)
            word == "formation" || word == "strategy" || word == "downtime" || word == "armory" ||
            word == "role" || word == "talents" || word == "status" || word == "lease" || word == "command" ||
            word == "cc" || word == "ready" || word == "loot" || word == "focus" || word == "release" ||
-           word == "corpse" || word == "corpserun" || word == "learn";
+           word == "corpse" || word == "corpserun" || word == "learn" || word == "lfg";
 }
 
 // The advertised TBM:VERBS tokens: one per registered word, sorted. Registering the word advertises the bare verb itself.
 inline std::vector<std::string> PassthroughVerbs()
 {
     return {"add", "armory", "autogear", "cc", "command", "corpse", "corpserun", "downtime", "focus", "formation", "hire",
-        "invite", "learn", "lease", "logout", "loot", "maintenance", "ready", "release", "remove", "revive", "role", "stats",
+        "invite", "learn", "lease", "lfg", "logout", "loot", "maintenance", "ready", "release", "remove", "revive", "role", "stats",
         "status", "strategy", "summon", "talents", "who"};
 }
 
@@ -112,6 +112,13 @@ inline ReplyLine ParseReplyLine(std::string_view verb, std::string_view line)
             return out;
         while (!rest.empty() && rest.front() == ' ')
             rest.remove_prefix(1);
+        if ((canonical == "lfg" && !rest.empty() && !StartsWith(rest, "refused ")) ||
+            (canonical == "hire" && name == "raid" && StartsWith(rest, "hiring ")))
+        {
+            out.kind = ReplyLine::Kind::Ok;
+            out.text = std::string(rest);
+            return out;
+        }
         if (canonical == "who" && EndsWith(rest, "bot(s)"))
         {
             out.kind = ReplyLine::Kind::Ok;

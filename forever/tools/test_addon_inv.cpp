@@ -94,6 +94,28 @@ static void TestWireLines()
 
 int main()
 {
+    CHECK(inv::ParsePrep(" Garr ").bot == "garr" && !inv::ParsePrep("Garr").repair);
+    CHECK(inv::ParsePrep("Garr   REPAIR").repair);
+    CHECK(inv::ParsePrep("Garr repair extra").bot.empty());
+    CHECK(inv::ParsePrep("Garr sell").bot.empty());
+    CHECK(inv::CanManageRemote(true, true, false, false));
+    CHECK(!inv::CanManageRemote(true, false, true, false));
+    CHECK(!inv::CanManageRemote(false, false, true, true));
+    CHECK(inv::CanManageRemote(false, false, true, false));
+    CHECK(!inv::CanManageRemote(false, false, false, false));
+    CHECK(inv::ParseBag("Garr").bot == "Garr" && !inv::ParseBag("Garr").guid);
+    auto const split = inv::ParseBag("Garr split 12345678901 255 42 20 1 3");
+    CHECK(split.guid == 12345678901ULL && split.fromBag == 255 && split.fromSlot == 42 && split.toBag == 20 &&
+        split.toSlot == 1 && split.count == 3);
+    CHECK(inv::ParseBag("Garr move 25 20 0 20 1").guid == 25);
+    for (auto invalid : { "Garr move 0 20 0 20 1", "Garr move 5 20 0 20 0", "Garr move 5 20 0 256 1",
+        "Garr move 5 20 0 21 1 2", "Garr split 5 20 0 21 1 0", "Garr split 5 20 0 21 1 -1",
+        "Garr split 5 20 0 21 1 4294967296", "Garr split 5 20 0 21 1", "Garr move 8x 20 0 21 1", "Garr sell" })
+        CHECK(inv::ParseBag(invalid).bot.empty());
+    CHECK(inv::PrepLine("Garr", 50, 4, 50) == "TBM:PREP|Garr|50|4|50|ok");
+    CHECK(inv::PrepLine("Garr", 49, 3, 0) == "TBM:PREP|Garr|49|3|0|repair,bags");
+    CHECK(inv::PrepLine("Garr", 25, 8, 0) == "TBM:PREP|Garr|25|8|0|repair");
+    CHECK(inv::PrepLine("Garr", 100, 0, 0) == "TBM:PREP|Garr|100|0|0|bags");
     TestParseInv();
     TestParseItem();
     TestParseItemRejects();

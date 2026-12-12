@@ -32,6 +32,7 @@ bool VisibleToCaller(Player* requester, Player* bot);
 // `.bot` handlers decide with; the verb files beside the entry (TbPlayerOps.cpp, TbPlayerUse.cpp) use it instead of
 // rebuilding the facts.
 Verdict CallerVerdict(Player* requester, Player* bot, Tier tier);
+bool MayManageQuestLog(Player* requester, Player* bot);
 void Say(Player* player, std::string const& line);
 void Refuse(Player* player, std::string const& verb, char const* code, std::string const& text);
 // TortoiseBots.Player.Commands and TortoiseBots.Player.MaxBots, read at world config load and on a reload.

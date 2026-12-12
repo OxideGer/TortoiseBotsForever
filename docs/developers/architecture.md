@@ -116,3 +116,9 @@ Player-facing boundaries, gameplay quirks and project non-goals are catalogued i
 Placement order lifetime: a successful `guard` cancels queued automatic walk-backs and replaces the hold; a failed guard keeps it. `resume` waits for its own follow result even when another order is queued. A failed follow keeps the placement and tells the connected commander. Automatic walk-backs and row-release follows do not supersede a pending minimap ping; explicit commands still do.
 
 Run combat orders release movement in the host order layer, before native attack dispatch. An event policy emitting an attack is not evidence that stay was released: host dispatch and the subsequent out-of-combat leader hook are both covered by `forever/tools/test_run_attack_release.py`. Only registered run leaders suppress restored follow; other members keep it after attack/assist orders. This does not change core movement or navigation.
+
+## Optional player features and expanded instances
+
+The host uses the pinned core's existing instance capacity for admission and raid hire planning. Encounter size stays unchanged. The optional group XP patch belongs in the separate core branch because the kill reward split precedes the module's XP callback. The module still builds without that patch. The XP switch defaults to off and does not alter reputation, loot or grey-level eligibility.
+
+Combat assistance works on a connected human session. It does not register the player as a bot. Temporary world boss groups draw only from available pool bots. Bots already in a duel are ineligible. Responders neither challenge other bots nor automatically adopt a bot leader as their master. Active participants stay exempt from orphan group cleanup until the event ends or they leave the registered raid. Player orders take priority.

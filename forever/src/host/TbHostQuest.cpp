@@ -3,6 +3,12 @@
 // TbH3Off.cpp answers `error code=engine-not-built cmd=quest` when OFF.
 #include "host/TbCoreGlue.h"
 #include "host/TbH3.h"
+#include "host/TbAddonChannel.h"
+#include "host/player/TbPlayerCmd.h"
+#include "host/TbQuestHelpers.h"
+#include "Creature.h"
+#include "WorldSession.h"
+#include <algorithm>
 #include "TbBotMgr.h"
 #include "host/TbEngineBrain.h"
 
@@ -106,6 +112,110 @@ Player* ResolveQuestBot(ChatHandler* handler, Words const& args)
     return bot;
 }
 } // namespace
+
+void HandleAddonQuestLog(Player* requester, std::string_view input)
+{
+    auto fail = [&](char const* message) { addon::Err(requester, "questlog", "refused", message); };
+    Words const args = Split(input);
+    auto const& w = args.w;
+    auto number = [](std::string const& word, uint32& value)
+    {
+        return word.find_first_not_of("0123456789") == std::string::npos && ParseQuestId(word, value);
+    };
+    uint32 nonce = 0;
+    if (args.badToken || w.size() < 3 || !number(w[1], nonce))
+        return fail("Invalid quest request.");
+    Player* bot = FindOnline(w[0]);
+    if (!player::MayManageQuestLog(requester, bot))
+        return fail("Select your own available companion.");
+    auto const& action = w[2];
+    if (action == "list" && w.size() == 3)
+    {
+        uint32 count = 0;
+        for (uint16 slot = 0; slot < MAX_QUEST_LOG_SIZE; ++slot)
+        {
+            uint32 const id = GetQuestSlotIdCompat(bot, slot);
+            Quest const* q = id ? sObjectMgr->GetQuestTemplate(id) : nullptr;
+            if (!q)
+                continue;
+            std::string choices;
+            for (auto item : q->RewardChoiceItemId)
+                if (item)
+                    choices += (choices.empty() ? "" : ",") + std::to_string(item);
+            std::string title(QuestTitleCompat(q));
+            std::replace(title.begin(), title.end(), '|', ' ');
+            addon::Send(requester, "TBM:QUEST_ROW|" + w[1] + "|" + std::to_string(id) + "|" +
+                QuestStatusName(bot->GetQuestStatus(id)) + "|" + ObjectivesSummary(bot, q) + "|" + choices + "|" + title);
+            ++count;
+        }
+        addon::Send(requester, "TBM:QUEST_END|" + w[1] + "|" + std::to_string(count));
+        return;
+    }
+
+    uint32 id = 0, choice = 0;
+    if ((w.size() != 4 && !(action == "turnin" && w.size() == 5 && number(w[4], choice))) ||
+        !number(w[3], id) || !bot->IsAlive() || bot->IsInCombat() || bot->IsBeingTeleported())
+        return fail("Invalid quest or companion busy.");
+    Quest const* q = sObjectMgr->GetQuestTemplate(id);
+    if (!q)
+        return fail("Unknown quest.");
+    QuestStatus const state = bot->GetQuestStatus(id);
+    if (action != "accept" && bot->FindQuestSlot(id) >= MAX_QUEST_LOG_SIZE)
+        return fail("Quest no longer in log.");
+    if (action == "drop")
+    {
+        if (q->HasFlagEx(QUEST_FLAGS_EX_NO_ABANDON_ONCE_BEGUN))
+            return fail("This quest cannot be abandoned.");
+        tbhost::quest::RemoveFromLog(bot, id);
+        if (bot->FindQuestSlot(id) < MAX_QUEST_LOG_SIZE)
+            return fail("Could not abandon quest.");
+    }
+    else if (action == "share")
+    {
+        if (!bot->GetGroup() || bot->GetGroup() != requester->GetGroup() || !bot->CanShareQuest(id))
+            return fail("This quest cannot be shared with your group.");
+        tbhost::quest::PushToParty(bot, id);
+    }
+    else if (action == "accept" || action == "turnin")
+    {
+        Unit* target = requester->GetSelectedUnit();
+        Creature* giver = target ? bot->GetNPCIfCanInteractWith(target->GetGUID(), UNIT_NPC_FLAG_QUESTGIVER, UNIT_NPC_FLAG_2_NONE) : nullptr;
+        if (!giver)
+            return fail("Target a quest giver near your companion.");
+        if (action == "accept")
+        {
+            if (!giver->hasQuest(id) || !QuestIsVanillaEligibleCompat(q))
+                return fail("Quest unavailable here.");
+            WorldPackets::Quest::QuestGiverAcceptQuest packet{ WorldPacket(CMSG_QUEST_GIVER_ACCEPT_QUEST) };
+            packet.QuestGiverGUID = giver->GetGUID();
+            packet.QuestID = id;
+            bot->GetSession()->HandleQuestgiverAcceptQuestOpcode(packet);
+            if (!QuestIsAcceptedStatusCompat(bot->GetQuestStatus(id)))
+                return fail("Quest not accepted.");
+        }
+        else
+        {
+            if (!giver->hasInvolvedQuest(id) || state != QUEST_STATUS_COMPLETE)
+                return fail("Quest not ready here.");
+            auto const& items = q->RewardChoiceItemId;
+            auto const it = std::find(items.begin(), items.end(), choice);
+            if ((choice && (it == items.end() || q->RewardChoiceItemType[it - items.begin()] != LootItemType::Item)) ||
+                (!choice && std::any_of(items.begin(), items.end(), [](uint32 item) { return item != 0; })))
+                return fail("Select a valid reward item.");
+            WorldPackets::Quest::QuestGiverChooseReward packet{ WorldPacket(CMSG_QUEST_GIVER_CHOOSE_REWARD) };
+            packet.QuestGiverGUID = giver->GetGUID();
+            packet.QuestID = id;
+            packet.Choice.LootItemType = LootItemType::Item;
+            packet.Choice.Item.ItemID = choice;
+            bot->GetSession()->HandleQuestgiverChooseRewardOpcode(packet);
+            if (bot->FindQuestSlot(id) < MAX_QUEST_LOG_SIZE)
+                return fail("Could not turn in quest.");
+        }
+    }
+    else
+        return fail("Unknown quest action.");
+    addon::Ack(requester, "questlog", w[0], 1, action + " " + w[3]);
+}
 
 bool HandleQuest(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 {

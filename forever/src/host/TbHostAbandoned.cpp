@@ -7,6 +7,7 @@
 #include "host/TbCoreGlue.h"
 #include "host/TbHostAbandoned.h"
 #include "host/TbHostAbandonedPure.h"
+#include "host/TbHostWorldBoss.h"
 
 #include "TbBotMgr.h"
 #include "host/TbHostAltBots.h"
@@ -249,6 +250,7 @@ void SweepOrphanedBotGroups(std::uint32_t diff)
             facts.pinned = false;
             facts.dungeonCrew = DungeonCrew(guid);
             facts.commandedGroup = TortoiseBots::BotCommands::IsInCommandedGroup(bot);
+            facts.worldBossResponder = TortoiseBots::worldboss::IsResponder(bot);
             facts.inGroup = bot->GetGroup() != nullptr;
             facts.groupHasRealPlayer = GroupHasRealPlayer(bot);
             facts.alive = bot->IsAlive();

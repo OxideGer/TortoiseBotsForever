@@ -19,6 +19,27 @@
 
 #include "host/TbAddonChannel.h"
 #include "host/TbAddonTrade.h"
+#include "host/TbHostTown.h"
+#include "DB2Stores.h"
+#include "GameObject.h"
+#include "Mail.h"
+#include "MailPackets.h"
+#include "SpellPackets.h"
+#include "SpellMgr.h"
+#include "SpellInfo.h"
+#include "TradeData.h"
+#include "TradePackets.h"
+#include <ctime>
+#include <set>
+#include "host/TbHostBank.h"
+#include "host/TbHostGuildOrders.h"
+#include "runtime/HireLifecycle.h"
+#include "playerbot/strategy/actions/ServiceNpcsInReach.h"
+#include "playerbot/strategy/actions/LootRollAction.h"
+#include "Config.h"
+#include "Creature.h"
+#include "ObjectMgr.h"
+#include "Util.h"
 #include "host/cmd/TbCmdBinding.h"
 #include "host/player/TbPlayerAuthPure.h"
 #include "host/run/TbRunHooks.h"
@@ -145,7 +166,7 @@ std::string LiveFlags(PlayerbotAI* ai, Player* bot, Player* requester, Item* ite
 }
 } // namespace
 
-void SendInventorySnapshot(Player* requester, Player* bot)
+static void SendSnapshot(Player* requester, Player* bot, bool withGuid)
 {
     if (!requester || !bot)
         return;
@@ -179,8 +200,10 @@ void SendInventorySnapshot(Player* requester, Player* bot)
             ++free;
             return;
         }
-        addon::Send(requester,
-            FormatInvItem(bag, slot, item->GetEntry(), item->GetCount(), LiveFlags(ai, bot, requester, item)));
+        std::string line = FormatInvItem(bag, slot, item->GetEntry(), item->GetCount(), LiveFlags(ai, bot, requester, item));
+        if (withGuid)
+            line += "|" + std::to_string(item->GetGUID().GetCounter());
+        addon::Send(requester, line);
     };
     for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < TortoiseBots::BackpackSlotEnd(bot); ++slot)
         emit(INVENTORY_SLOT_BAG_0, slot, bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
@@ -194,6 +217,11 @@ void SendInventorySnapshot(Player* requester, Player* bot)
             emit(bagSlot, slot, bag->GetItemByPos(slot));
     }
     addon::Send(requester, FormatInvEnd(name, free, total));
+}
+
+void SendInventorySnapshot(Player* requester, Player* bot)
+{
+    SendSnapshot(requester, bot, false);
 }
 
 void HandleInvVerb(Player* requester, std::string_view args)
@@ -417,8 +445,298 @@ void HandleItemVerb(Player* requester, std::string_view args)
     SendInventorySnapshot(requester, bot);
 }
 
+// For callers with an already authenticated requester, including every
+// secondary bot considered by a camp supply plan.
+static bool RemoteOwned(Player* requester, Player* bot)
+{
+    if (!bot || !bot->GetSession() || bot == requester || !bot->IsInWorld())
+        return false;
+    ObjectGuid const guid = bot->GetGUID();
+    if (!BotMgr::Instance().IsBot(guid) || BotMgr::Instance().LogoutRequested(guid) ||
+        HireLifecycle::Instance().HireEnded(guid))
+        return false;
+    ObjectGuid const owner = requester->GetGUID();
+    ObjectGuid const master = BotMgr::Instance().MasterOf(guid);
+    bool const hired = HireLifecycle::Instance().IsHired(guid);
+    uint32 const account = sCharacterCache->GetCharacterAccountIdByGuid(guid);
+    uint32 const bnet = hired ? 0 : InvBnet(requester);
+    bool const ownAccount = account && (account == requester->GetSession()->GetAccountId() ||
+        (bnet && Battlenet::AccountMgr::GetIdByGameAccount(account) == bnet));
+    bool const otherMaster = !master.IsEmpty() && master != owner;
+    bool const ownHire = HireLifecycle::Instance().GetMaster(guid) == owner && !otherMaster &&
+        !HireLifecycle::Instance().IsDismissalPending(guid);
+    return CanManageRemote(hired, ownHire, ownAccount, otherMaster);
+}
+
+static bool RemoteBusy(Player* bot)
+{
+    return !bot->IsAlive() || bot->IsInCombat() || bot->IsBeingTeleported() || bot->IsInFlight() ||
+        bot->GetTradeData() || run::BotInRunningRun(bot);
+}
+
+static Player* RemoteTarget(Player* requester, std::string name, std::string_view verb, bool write)
+{
+    if (!requester || !requester->IsInWorld() || !requester->GetSession() || requester->GetSession()->IsBot() ||
+        BotMgr::Instance().IsBot(requester->GetGUID()))
+        return nullptr;
+    if (!sConfigMgr->GetBoolDefault("TortoiseBots.Remote.Enable", false))
+    {
+        addon::Err(requester, verb, "disabled", "Remote management is disabled.");
+        return nullptr;
+    }
+    if (name.empty() || !normalizePlayerName(name))
+    {
+        addon::Err(requester, verb, "invalid", verb == "prep" ? "Usage: prep <bot> [repair]" :
+            verb == "remote" ? "Usage: remote <bot> mail|supply|camp|equip" :
+            verb == "bank" ? "Usage: bank <bot> [deposit|withdraw <guid> <bag> <slot>]" :
+            "Usage: bag <bot> [move|split|merge <guid> <bag> <slot> <newBag> <newSlot> [count|targetGuid]]");
+        return nullptr;
+    }
+    ObjectGuid const guid = sCharacterCache->GetCharacterGuidByName(name);
+    Player* bot = guid.IsEmpty() ? nullptr : BotMgr::Instance().FindBot(guid);
+    if (!RemoteOwned(requester, bot))
+    {
+        addon::Err(requester, verb, "no-bot", "Choose an online hire or alt of your own.");
+        return nullptr;
+    }
+    if (write && RemoteBusy(bot))
+    {
+        addon::Err(requester, verb, "busy", "The bot cannot do that right now.");
+        return nullptr;
+    }
+    return bot;
+}
+
+static bool CarriedSlot(Player* bot, uint16 pos)
+{
+    uint8 const bag = uint8(pos >> 8), slot = uint8(pos & 255);
+    return bot->IsValidPos(pos, true) && ((bag == INVENTORY_SLOT_BAG_0 &&
+        slot >= INVENTORY_SLOT_ITEM_START && slot < BackpackSlotEnd(bot)) ||
+        (bag >= INVENTORY_SLOT_BAG_START && bag < INVENTORY_SLOT_BAG_END));
+}
+
+static bool CharacterBankSlot(Player* bot, uint16 pos)
+{
+    uint8 const bag = uint8(pos >> 8);
+    return bag >= BANK_SLOT_BAG_START && bag < BANK_SLOT_BAG_END && bot->IsValidPos(pos, true);
+}
+
+static bool CurrentItem(Player* bot, Item* item, uint64 guid)
+{
+    return item && item->GetGUID().GetCounter() == guid && item->GetOwnerGUID() == bot->GetGUID() &&
+        !item->IsInTrade() && bot->GetLootGUID() != item->GetGUID();
+}
+
+static void HandleBag(Player* requester, std::string_view args)
+{
+    BagRequest const req = ParseBag(args);
+    Player* bot = RemoteTarget(requester, req.bot, "bag", req.guid != 0);
+    if (!bot)
+        return;
+    if (!req.guid)
+    {
+        SendSnapshot(requester, bot, true);
+        return;
+    }
+    uint16 const src = uint16((req.fromBag << 8) | req.fromSlot);
+    uint16 const dst = uint16((req.toBag << 8) | req.toSlot);
+    Item* item = CarriedSlot(bot, src) ? bot->GetItemByPos(src) : nullptr;
+    if (!CurrentItem(bot, item, req.guid) || req.count >= item->GetCount() || !CarriedSlot(bot, dst))
+    {
+        addon::Err(requester, "bag", "invalid", "Refresh the item and choose a valid bag slot.");
+        return;
+    }
+    Item* target = bot->GetItemByPos(dst);
+    uint32 const entry = item->GetEntry();
+    uint32 expected = req.count ? req.count : item->GetCount();
+    if (req.targetGuid)
+    {
+        // SwapItem falls back to swapping two stacks if the merge is impossible.
+        // Require a complete one-slot merge before giving the core that request.
+        ItemPosCountVec plan;
+        if (!CurrentItem(bot, target, req.targetGuid) || target->GetEntry() != entry ||
+            !FitsMerge(item->GetCount(), target->GetCount(), target->GetMaxStackCount()) ||
+            bot->CanStoreItem(uint8(req.toBag), uint8(req.toSlot), plan, item, false) != EQUIP_ERR_OK ||
+            plan.size() != 1 || plan.front().pos != dst || plan.front().count != item->GetCount())
+        {
+            addon::Err(requester, "bag", "invalid", "Choose two matching stacks that fit in one slot.");
+            return;
+        }
+        expected += target->GetCount();
+    }
+    else if (target)
+    {
+        addon::Err(requester, "bag", "occupied", "Choose an empty bag slot.");
+        return;
+    }
+    if (req.count)
+        bot->SplitItem(src, dst, req.count);
+    else
+        bot->SwapItem(src, dst);
+    Item* moved = bot->GetItemByPos(dst);
+    if (!moved || moved->GetEntry() != entry || moved->GetCount() != expected ||
+        (!req.count && (bot->GetItemByPos(src) || moved->GetGUID().GetCounter() != (req.targetGuid ? req.targetGuid : req.guid))))
+    {
+        addon::Err(requester, "bag", "failed", "The move was refused.");
+        return;
+    }
+    bot->SaveToDB();
+    addon::Ack(requester, "bag", ItemScope(addon::Safe(bot->GetName())), 1, std::to_string(entry));
+    SendSnapshot(requester, bot, true);
+}
+
+static void SendBank(Player* requester, Player* bot)
+{
+    std::string const name = addon::Safe(bot->GetName());
+    addon::Send(requester, "TBM:BANK_BEGIN|" + name);
+    uint32 free = 0, total = 0;
+    for (uint8 bag = BANK_SLOT_BAG_START; bag < BANK_SLOT_BAG_END; ++bag)
+    {
+        Bag* tab = bot->GetBagByPos(bag);
+        if (!tab)
+            continue;
+        total += tab->GetBagSize();
+        for (uint32 slot = 0; slot < tab->GetBagSize(); ++slot)
+        {
+            if (Item* item = tab->GetItemByPos(slot))
+                addon::Send(requester, BankItemLine(bag, slot, item->GetEntry(), item->GetCount(), item->GetGUID().GetCounter()));
+            else
+                ++free;
+        }
+    }
+    addon::Send(requester, "TBM:BANK_END|" + name + "|" + std::to_string(free) + "|" + std::to_string(total));
+}
+
+static void HandleBank(Player* requester, std::string_view args)
+{
+    BankRequest const req = ParseBank(args);
+    Player* bot = RemoteTarget(requester, req.bot, "bank", true);
+    if (!bot)
+        return;
+    Creature* banker = nullptr;
+    for (Creature* candidate : ai::ServiceCreaturesInReach(bot))
+    {
+        banker = tbhost::town::NpcIfCanInteract(bot, candidate->GetGUID(), UNIT_NPC_FLAG_BANKER);
+        if (banker)
+            break;
+    }
+    if (!banker)
+    {
+        addon::Err(requester, "bank", "no-banker", "The bot needs a banker within reach.");
+        return;
+    }
+    if (!req.guid)
+    {
+        SendBank(requester, bot);
+        return;
+    }
+    uint16 const src = uint16((req.bag << 8) | req.slot);
+    bool const valid = req.deposit ? CarriedSlot(bot, src) : CharacterBankSlot(bot, src);
+    Item* item = valid ? bot->GetItemByPos(src) : nullptr;
+    if (!CurrentItem(bot, item, req.guid))
+    {
+        addon::Err(requester, "bank", "invalid", "Refresh the item and try again.");
+        return;
+    }
+    uint32 const entry = item->GetEntry(), count = item->GetCount();
+    if (req.deposit && tbhost::guild_orders::IsItemReservedForOrder(bot, entry))
+    {
+        addon::Err(requester, "bank", "reserved", "A guild order needs this item.");
+        return;
+    }
+    if (req.deposit && !tbhost::bank::EnsureCharacterBankTab(bot, banker))
+    {
+        addon::Err(requester, "bank", "no-tab", "No character bank tab is available.");
+        return;
+    }
+    ItemPosCountVec dest;
+    InventoryResult const result = req.deposit ? bot->CanBankItem(NULL_BAG, NULL_SLOT, dest, item, false) :
+        bot->CanStoreItem(NULL_BAG, NULL_SLOT, dest, item, false);
+    if (result != EQUIP_ERR_OK || dest.empty() || !std::all_of(dest.begin(), dest.end(), [&](ItemPosCount const& part)
+        { return req.deposit ? CharacterBankSlot(bot, part.pos) : CarriedSlot(bot, part.pos); }))
+    {
+        addon::Err(requester, "bank", "no-room", "No suitable space for this stack.");
+        return;
+    }
+    // The core may consume the source object while merging into an existing stack.
+    bot->RemoveItem(uint8(req.bag), uint8(req.slot), true);
+    if (req.deposit)
+    {
+        bot->ItemRemovedQuestCheck(entry, count);
+        bot->BankItem(dest, item, true);
+    }
+    else
+    {
+        bot->StoreItem(dest, item, true);
+        bot->ItemAddedQuestCheck(entry, count);
+    }
+    bot->SaveToDB();
+    addon::Ack(requester, "bank", ItemScope(addon::Safe(bot->GetName())), count, std::to_string(entry));
+    SendBank(requester, bot);
+    SendSnapshot(requester, bot, true);
+}
+
+static void HandlePrep(Player* requester, std::string_view args)
+{
+    PrepRequest const request = ParsePrep(args);
+    Player* bot = RemoteTarget(requester, request.bot, "prep", request.repair);
+    if (!bot)
+        return;
+    uint32 spent = 0;
+    if (request.repair)
+    {
+        Creature* vendor = nullptr;
+        for (Creature* candidate : ai::ServiceCreaturesInReach(bot))
+        {
+            vendor = tbhost::town::NpcIfCanInteract(bot, candidate->GetGUID(), UNIT_NPC_FLAG_REPAIR);
+            if (vendor)
+                break;
+        }
+        if (!vendor)
+        {
+            addon::Err(requester, "prep", "no-repair", "The bot needs a repair vendor within reach.");
+            return;
+        }
+        spent = tbhost::town::RepairAll(bot, vendor, bot->GetReputationPriceDiscount(vendor));
+    }
+    uint32 worst = 100;
+    for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+    {
+        Item* item = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+        if (!item || !*item->m_itemData->MaxDurability)
+            continue;
+        uint32 const pct = 100u * *item->m_itemData->Durability / *item->m_itemData->MaxDurability;
+        if (pct < worst)
+            worst = pct;
+    }
+    Supplies supplies;
+    bot->ForEachItem(ItemSearchLocation::Inventory, [&](Item* item)
+    {
+        ItemTemplate const* proto = item->GetTemplate();
+        if (proto && CarriedSlot(bot, item->GetPos()))
+        {
+            uint32 const count = item->GetCount();
+            if (ai::ItemUsageValue::IsHpFoodOrDrink(proto)) supplies.food += count;
+            if (ai::ItemUsageValue::IsManaFoodOrDrink(proto)) supplies.drink += count;
+            if (ai::ItemUsageValue::IsBandage(proto)) supplies.bandages += count;
+            if (ai::ItemUsageValue::IsHealingPotion(proto)) supplies.healing += count;
+            if (ai::ItemUsageValue::IsManaPotion(proto)) supplies.mana += count;
+        }
+        return ItemSearchCallbackResult::Continue;
+    });
+    std::string const name = addon::Safe(bot->GetName());
+    addon::Send(requester, supplies.Line(name));
+    addon::Send(requester, PrepLine(name, worst, ai::FreePlainBagSlots(bot), spent));
+}
+
+#include "host/TbAddonRemote.inl"
+
 void RegisterAddonVerbsInv()
 {
+    addon::RegisterVerb("remote", &HandleRemote);
+    addon::RegisterVerb("prep", &HandlePrep);
+    addon::RegisterVerb("bag", &HandleBag);
+    addon::RegisterVerb("bank", &HandleBank);
     addon::RegisterVerb("inv", &HandleInvVerb);
     addon::RegisterVerb("inventory", &HandleInvVerb);
     addon::RegisterVerb("item", &HandleItemVerb);

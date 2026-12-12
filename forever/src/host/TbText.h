@@ -21,6 +21,8 @@ uint8_t LocaleOf(Player const* receiver);
 std::string For(Player const* receiver, std::string_view key, std::vector<std::string> const& args = {});
 void Whisper(Player* bot, Player* receiver, std::string_view key, std::vector<std::string> const& args = {});
 std::string CreatureName(uint32_t entry, uint8_t locale);
+void SetLocale(uint32_t bnet, uint8_t locale);
+uint8_t SelectedLocale(uint32_t bnet);
 void SetEnglish(uint32_t bnet, bool en);
 bool English(uint32_t bnet);
 

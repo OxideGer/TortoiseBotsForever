@@ -5,6 +5,7 @@
 #include "runtime/ClaimLifecycle.h"
 #include "behavior/PlayerConvenience.h"
 #include "host/player/TbPlayerCmd.h"
+#include "host/player/self/TbSelfControl.h"
 #include "host/player/TbChoiceCmd.h"
 #include "host/player/TbPlayerAuthPure.h"
 #include "host/player/TbPlayerCommander.h"
@@ -57,6 +58,8 @@
 #include "host/TbTalents.h"
 #include "host/TbHostAhBot.h"
 #include "host/TbText.h"
+#include "host/TbLanguageStore.h"
+#include "host/player/TbGermanHelp.h"
 #include "host/TbHostRaidChat.h"
 #include "host/TbTextPure.h"
 #include "host/TbOrdersApi.h"
@@ -131,7 +134,7 @@ void Say(Player* player, std::string const& line)
     if (!player || !player->GetSession())
         return;
     ChatHandler handler(player->GetSession());
-    handler.SendSysMessage(line);
+    handler.SendSysMessage(tbtext::LocaleOf(player) == LOCALE_deDE ? tbtext::GermanHelp(line) : line);
 }
 
 void Refuse(Player* player, std::string const& verb, char const* code, std::string const& text)
@@ -299,7 +302,7 @@ bool HandleHelp(Player* player, Caller const& caller)
     Say(player, "TortoiseBots: help: .bot version - module version and credits");
     Say(player, "TortoiseBots: help: .bot features - the server's player-facing switches");
     Say(player, "TortoiseBots: help: .bot offers on|off|status - bots on your quest target may offer you a group (off stops them, until the server restarts)");
-    Say(player, "TortoiseBots: help: .bot language auto|en|status - bot whispers in your client's language or in English (until the server restarts)");
+    Say(player, "TortoiseBots: help: .bot language auto|en|status|de|fr|ru|es|mx|pt|ko|cn|tw|it - choose your bot language or follow the client language");
     Say(player, "TortoiseBots: help: .bot raidchat off|on|status - stop or restore the bots' party/raid mechanic calls for you (until the server restarts)");
     Say(player, "TortoiseBots: help: .bot summon <bot> - bring your own bot or your hire to your side (a short per-bot wait; not in a battleground)");
     Say(player, "TortoiseBots: help: .bot invite <bot> - your own bot or a guild bot you control joins your party");
@@ -310,6 +313,8 @@ bool HandleHelp(Player* player, Caller const& caller)
     Say(player, "TortoiseBots: help: .bot logout <bot> - log your bot out");
     Say(player, "TortoiseBots: help: .bot alts - your alts playing on their own, and what they did since your last logout");
     Say(player, "TortoiseBots: help: .bot role <self|bot> <tank|healer|dps|clear|spec> - the combat role and spec (the kit and gear follow)");
+    Say(player, "TortoiseBots: help: .bot lazy [role] - one combat action, .bot self on|off|status|role|reset - combat assistance");
+    Say(player, "TortoiseBots: help: .bot self mode | only | profile | status raid - assistance settings and raid duty");
     Say(player, "TortoiseBots: help: .bot talents <bot> [reset] - spend the bot's free talent points, or reset and re-spend its build");
     Say(player, "TortoiseBots: help: .bot maintenance <bot> - refresh your bot's kit and repair (when enabled)");
     Say(player, "TortoiseBots: help: .bot regear <bot|all> - re-roll a companion's gear (varied companion gear; needs the switch)");
@@ -319,6 +324,8 @@ bool HandleHelp(Player* player, Caller const& caller)
     Say(player, "TortoiseBots: help: .bot choice <bot|party|raid> <aura|aspect|curse|poison_mh|poison_oh|sting|pet> <value|auto> | status - the ordered buff, poison or demon, until logout");
     Say(player, "TortoiseBots: help: .bot service <bot> [portal <spellId> | conjure <food|water|healthstone>] - what a bot can conjure or portal");
     Say(player, "TortoiseBots: help: .bot hire <class> [race] [male/female] [tank/healer/dps|spec] [tier] [level=<n>] - hire a companion (recruiter unless HireAnywhere)");
+    if (sConfigMgr->GetBoolDefault("TortoiseBots.Creator.Enable", false))
+        Say(player, "TortoiseBots: help: .bot hire mage name=Merla surname=Vale professions=tailoring.enchanting - customize a hire (professions from level 5)");
     Say(player, "TortoiseBots: help: .bot hire raid <preset|composition> [tier] [level=<n>] - hire a whole raid (needs HireAnywhere; presets zg, aq20, onyxia, mc, bwl, aq40, naxx)");
     Say(player, "TortoiseBots: help: .bot lfg join <dungeon id> <tank|healer|dps> | status | leave - the dungeon fill for your own character; bot crews advertise in LookingForGroup (whisper inv)");
     if (cmdr::SurfaceOn())
@@ -392,6 +399,11 @@ bool HandleHire(Player* player, std::string_view tail)
     }
     hire::Selection selection;
     selection.classId = parse.classId;
+    selection.customName = parse.customName;
+    selection.surname = parse.surname;
+    selection.professions = parse.professions;
+    selection.look = parse.look;
+    selection.previewId = parse.previewId;
     selection.race = parse.race;
     selection.gender = parse.gender;
     selection.role = parse.role;
@@ -1751,32 +1763,33 @@ bool HandleLanguage(Player* player, std::string_view tail)
     }
     if (!FirstWord(AfterFirstWord(tail)).empty())
     {
-        Refuse(player, "language", "usage", ".bot language auto|en|status");
+        Refuse(player, "language", "usage", ".bot language auto|en|status|de|fr|ru|es|mx|pt|ko|cn|tw|it");
         return true;
     }
     std::string const mode = Lower(FirstWord(tail));
-    if (mode == "en")
+    bool saved = tbtext::storeReady;
+    if (!mode.empty() && mode != "status")
     {
-        tbtext::SetEnglish(bnet, true);
-        Say(player, "TortoiseBots: language: en (bot whispers in English until you type .bot language auto)");
-        return true;
+        uint8_t const locale = tbtext::LanguageLocale(mode);
+        if (locale == tbtext::ClientLocale && !tbtext::Automatic(mode))
+        {
+            Refuse(player, "language", "usage", ".bot language auto|en|status|de|fr|ru|es|mx|pt|ko|cn|tw|it");
+            return true;
+        }
+        saved = tbtext::ChooseLanguage(bnet, locale);
     }
-    if (mode == "auto")
-    {
-        tbtext::SetEnglish(bnet, false);
-        std::string const tag = tbtext::LocaleTag(static_cast<uint8_t>(session->GetSessionDbLocaleIndex()));
-        Say(player, "TortoiseBots: language: auto " + tag);
-        return true;
-    }
-    if (mode.empty() || mode == "status")
-    {
-        std::string const current = tbtext::English(bnet) ? "en" : "auto";
-        std::string const tag = tbtext::LocaleTag(static_cast<uint8_t>(session->GetSessionDbLocaleIndex()));
-        std::string const feat = tbtext::Enabled() ? "on" : "off";
-        Say(player, "TortoiseBots: language: " + current + " client=" + tag + " feature=" + feat);
-        return true;
-    }
-    Refuse(player, "language", "usage", ".bot language auto|en|status");
+    auto const selected = tbtext::SelectedLocale(bnet);
+    auto const client = tbtext::DetectLocale(session->GetSessionDbcLocale(), session->GetSessionDbLocaleIndex());
+    std::string const current(tbtext::LanguageCode(selected));
+    std::string const effective = tbtext::LocaleTag(tbtext::LocaleOf(player));
+    std::string const tag = tbtext::LocaleTag(client);
+    if (s_replySink)
+        Say(player, "TortoiseBots: language: " + current + " client=" + tag + " feature=" + (tbtext::Enabled() ? "on" : "off"));
+    else if (!tbtext::Enabled())
+        Say(player, "TortoiseBots: language: " + current + " (localization disabled on server)" + (saved ? "" : " (temporary)"));
+    else
+        Say(player, "TortoiseBots: " + tbtext::For(player, "tb_language_status", { current, tag, effective })
+            + (saved ? "" : " " + tbtext::For(player, "tb_language_temporary")));
     return true;
 }
 
@@ -2067,6 +2080,17 @@ BotFacts FactsOf(Player* requester, Player* bot, OwnerScope const& scope)
     return facts;
 }
 
+bool MayManageQuestLog(Player* requester, Player* bot)
+{
+    if (!requester || !requester->GetSession() || !bot || !bot->IsInWorld() || !bot->GetSession() ||
+        !BotMgr::Instance().IsBot(bot->GetGUID()) || !s_commands)
+        return false;
+    OwnerScope const scope = ScopeOf(requester);
+    BotFacts const facts = FactsOf(requester, bot, scope);
+    return !facts.inRun && (facts.hirer ? facts.hirer == requester->GetGUID().GetCounter() :
+        OwnsBnet(scope.bnet, facts.account));
+}
+
 Verdict CallerVerdict(Player* requester, Player* bot, Tier tier)
 {
     WorldSession* session = requester ? requester->GetSession() : nullptr;
@@ -2083,6 +2107,8 @@ Verdict CallerVerdict(Player* requester, Player* bot, Tier tier)
 void LoadConfig()
 {
     s_commands = sConfigMgr->GetBoolDefault("TortoiseBots.Player.Commands", true);
+    self::Configure(s_commands && sConfigMgr->GetBoolDefault("TortoiseBots.Player.LazyKey", false),
+                    s_commands && sConfigMgr->GetBoolDefault("TortoiseBots.Player.SelfControl", false));
     s_revive = sConfigMgr->GetBoolDefault("TortoiseBots.Player.Revive", true);
     s_reviveTestMode = sConfigMgr->GetBoolDefault("TortoiseBots.Player.ReviveTestMode", false);
     std::int32_t const configuredMaxBots = sConfigMgr->GetIntDefault("TortoiseBots.Player.MaxBots", 4);
@@ -2152,6 +2178,14 @@ bool Dispatch(Player* player, std::string_view rest)
     if (!s_commands && !caller.gm)
     {
         Refuse(player, verb.empty() ? "bot" : verb, "players-off", "player commands are off (TortoiseBots.Player.Commands = 0)");
+        return true;
+    }
+
+    if (verb == "self" || verb == "lazy")
+    {
+        std::string const reply = self::Command(player, verb == "lazy", Lower(AfterFirstWord(rest)));
+        if (!reply.empty())
+            Say(player, reply);
         return true;
     }
 
@@ -2311,6 +2345,7 @@ public:
         if (player)
         {
             ForgetGotoTrip(player->GetGUID());
+            self::Forget(player);
             cmdr::ForgetOrderBudget(player->GetGUID().GetCounter());
         }
     }
@@ -2323,7 +2358,11 @@ class tortoisebots_player_goto_tick final : public WorldScript
 public:
     tortoisebots_player_goto_tick() : WorldScript("tortoisebots_player_goto_tick") { }
 
-    void OnUpdate(uint32 /*diff*/) override { SettleGotoTrips(); }
+    void OnUpdate(uint32 diff) override
+    {
+        SettleGotoTrips();
+        self::Update(diff);
+    }
 };
 }
 

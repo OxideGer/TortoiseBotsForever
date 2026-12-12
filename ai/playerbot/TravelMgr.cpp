@@ -1851,8 +1851,6 @@ TravelState TravelTarget::GetTravelState() {
 
 void TravelMgr::Clear()
 {
-    for (auto const& entry : ObjectAccessor::GetPlayers())
-        TravelMgr::SetNullTravelTarget(entry.second);
     for (auto& [purpose, entries] : destinationMap)
         for (auto& [id, dests] : entries)
             for (auto& dest : dests)
@@ -2043,7 +2041,10 @@ void TravelMgr::LoadQuestTravelTable()
     if (!sTravelMgr.destinationMap.empty())
         return;
 
-    // Clearing store (for reloading case)
+    // Only a live reload can detach player targets. During static teardown the
+    // core's player registry and the AI storage may already have been destroyed.
+    for (auto const& entry : ObjectAccessor::GetPlayers())
+        SetNullTravelTarget(entry.second);
     Clear();
 
     sLog.outString("Loading object locations.");

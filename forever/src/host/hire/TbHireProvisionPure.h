@@ -4,6 +4,8 @@
 #pragma once
 
 #include "host/hire/TbHireTiersPure.h"
+#include "TbCreatorAppearance.h"
+#include "ai/playerbot/policy/profession/ProfessionPickPolicy.h"
 #include "runtime/HireCost.h"
 #include "runtime/HireFeePolicy.h"
 #include "runtime/HireLevelPolicy.h"
@@ -14,6 +16,7 @@
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -211,6 +214,11 @@ inline LoginWait DecideLoginWait(bool playerInWorld, bool sessionExists, bool ti
 
 struct HireCommandParse
 {
+    Look look;
+    uint32_t previewId = 0;
+    std::string customName;
+    std::string surname;
+    std::vector<uint32_t> professions;
     bool ok = false;
     uint8_t classId = 0;
     uint8_t race = 0;
@@ -313,13 +321,13 @@ inline uint8_t ParseRaceWord(std::string const& word)
     return 0;
 }
 
-inline uint8_t ParseGenderWord(std::string const& word)
+inline std::optional<uint8_t> ParseGenderWord(std::string const& word)
 {
     if (word == "male")
         return 0;
     if (word == "female")
         return 1;
-    return 0;
+    return std::nullopt;
 }
 
 inline uint8_t ParseRoleWord(std::string const& word)
@@ -540,6 +548,60 @@ inline HireCommandParse ParseHireCommand(std::string_view args, uint32_t hirerLe
     for (std::size_t index = 0; index < tokens.size(); ++index)
     {
         std::string const& token = tokens[index];
+        if (token.rfind("preview=", 0) == 0)
+        {
+            auto const end = token.data() + token.size();
+            uint32_t id = 0;
+            auto parsed = std::from_chars(token.data() + 8, end, id);
+            if (out.previewId || !out.look.empty() || !id || parsed.ec != std::errc{} || parsed.ptr != end)
+            {
+                out.errorCode = "bad-look";
+                out.message = "Use one preview and no additional appearance choices.";
+                return out;
+            }
+            out.previewId = id;
+            continue;
+        }
+        if (token.rfind("look=", 0) == 0)
+        {
+            if (out.previewId || !out.look.empty() || !ParseLook(std::string_view(token).substr(5), out.look))
+            {
+                out.errorCode = "bad-look";
+                out.message = "Give one appearance choice per option, e.g. look=12:83,13:94.";
+                return out;
+            }
+            continue;
+        }
+        if (token.rfind("name=", 0) == 0 || token.rfind("surname=", 0) == 0)
+        {
+            std::string& field = token.front() == 'n' ? out.customName : out.surname;
+            if (!field.empty() || token.back() == '=')
+            {
+                out.errorCode = "bad-name";
+                out.message = "Give one non-empty name or surname per option.";
+                return out;
+            }
+            field = token.substr(token.find('=') + 1);
+            continue;
+        }
+        if (token.rfind("professions=", 0) == 0)
+        {
+            std::string_view const choices = std::string_view(token).substr(12);
+            auto const split = choices.find('.');
+            uint32_t const first = prof::SkillIdFromName(choices.substr(0, split));
+            uint32_t const second = split == std::string_view::npos ? 0 : prof::SkillIdFromName(choices.substr(split + 1));
+            if (!out.professions.empty() || !prof::IsPrimaryProfession(first) ||
+                (split != std::string_view::npos && (!prof::IsPrimaryProfession(second) || first == second)))
+            {
+                out.errorCode = "bad-profession";
+                out.message = "Choose one or two different primary professions, e.g. professions=mining.engineering.";
+                return out;
+            }
+            out.professions.push_back(first);
+            if (second)
+                out.professions.push_back(second);
+            continue;
+        }
         uint32_t levelWord = 0;
         HireLevelWord levelKind = ParseHireLevelWord(token, levelWord);
         if (levelKind == HireLevelWord::Bad)
@@ -612,9 +674,9 @@ inline HireCommandParse ParseHireCommand(std::string_view args, uint32_t hirerLe
         }
         if (!out.genderGiven)
         {
-            if (uint8_t const parsed = ParseGenderWord(token))
+            if (std::optional<uint8_t> const parsed = ParseGenderWord(token))
             {
-                out.gender = parsed;
+                out.gender = *parsed;
                 out.genderGiven = true;
                 continue;
             }
@@ -649,6 +711,13 @@ inline HireCommandParse ParseHireCommand(std::string_view args, uint32_t hirerLe
     {
         out.errorCode = "usage";
         out.message = "Usage: .bot hire <class> [race] [male/female] [tank/healer/dps|spec] [tier] [level=<1-60>]";
+        return out;
+    }
+
+    if ((out.previewId || !out.look.empty()) && (!out.race || !out.genderGiven))
+    {
+        out.errorCode = "bad-look";
+        out.message = "Choose a race and male or female when specifying an appearance.";
         return out;
     }
 

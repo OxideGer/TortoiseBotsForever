@@ -1516,7 +1516,7 @@ TortoiseBots.RaidConsumables.LevellingFood = 1
 #    TortoiseBots.Texts.Localize
 #        Description: Send module whispers in the receiving player's client language when the checked-in catalog has a
 #                     translation (esMX falls back to esES, zhTW to zhCN, missing or unknown to enUS). 0 = English
-#                     everywhere (today's text). Players may opt into English with `.bot language en`.
+#                     everywhere. Choose e.g. `.bot language de` or restore the client setting with `.bot language auto`.
 #        Default:     0
 #
 
@@ -1527,7 +1527,7 @@ TortoiseBots.Texts.Localize = 0
 #    TortoiseBots.BotTexts.Enable
 #        Description: Load the engine's own reply lines from the world table `ai_playerbot_texts` (the 52 rows shipped
 #                     in forever/sql/world/2026_11_27_00_tortoisebots_bot_texts.sql): the quest answers, the equip, loot
-#                     and use replies, the stay, grind and attack lines and the travel waits. The rows are English; a
+#                     and use replies, the stay, grind and attack lines and the travel waits. Texts.Localize enables receiver-specific replies. A
 #                     name with several rows answers one at random. With 0 the table is not read: every lookup answers
 #                     the empty text, so those reply lines are not sent; a placeholder lookup still answers the
 #                     engine's literal English lines, never an internal key. Read when the bot engine loads its configuration (a restart applies a
@@ -1624,3 +1624,23 @@ TortoiseBots.Chat.Say = 0
 
 TortoiseBots.Chat.Suggest = 0
 TortoiseBots.Chat.Rpg = 0
+
+# Optional player controls. Custom names and primary professions use the normal hire checks.
+# Remote preparation and inventory commands require ownership.
+TortoiseBots.Creator.Enable = 0
+TortoiseBots.Remote.Enable = 0
+TortoiseBots.Player.LazyKey = 0
+TortoiseBots.Player.SelfControl = 0
+
+# Pool bot response to world bosses requires the engine and TortoiseBots.Raid.Enable.
+# Distances are yards. The event requires both a tank and a healer.
+TortoiseBots.WorldBoss.Enable = 0
+TortoiseBots.WorldBoss.MinBots = 10
+TortoiseBots.WorldBoss.MaxBots = 20
+TortoiseBots.WorldBoss.MinLevel = 55
+TortoiseBots.WorldBoss.DetectionRadius = 500
+TortoiseBots.WorldBoss.AssembleRadius = 80
+TortoiseBots.WorldBoss.EngageRadius = 100
+TortoiseBots.WorldBoss.CooldownSeconds = 900
+TortoiseBots.WorldBoss.StandbySeconds = 60
+TortoiseBots.WorldBoss.EventTimeoutSeconds = 1800

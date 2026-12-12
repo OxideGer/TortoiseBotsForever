@@ -7,6 +7,8 @@
 #pragma once
 
 #include <cctype>
+#include <charconv>
+#include <sstream>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -71,6 +73,37 @@ inline InvRequest ParseInvRequest(std::string_view args)
     return out;
 }
 
+struct PrepRequest
+{
+    std::string bot;
+    bool repair = false;
+};
+
+inline PrepRequest ParsePrep(std::string_view args)
+{
+    std::string const input = Trim(std::string(args));
+    auto const end = input.find_first_of(" \t");
+    if (end == std::string::npos)
+        return { Lower(input), false };
+    if (Lower(Trim(input.substr(end))) != "repair")
+        return {};
+    return { Lower(input.substr(0, end)), true };
+}
+
+inline bool CanManageRemote(bool hired, bool ownHire, bool ownAccount, bool otherMaster)
+{
+    return hired ? ownHire : ownAccount && !otherMaster;
+}
+
+inline std::string PrepLine(std::string const& bot, std::uint32_t durability, std::uint32_t freeSlots,
+    std::uint32_t spent)
+{
+    std::string const status = durability < 50 ? (freeSlots < 4 ? "repair,bags" : "repair") :
+        (freeSlots < 4 ? "bags" : "ok");
+    return "TBM:PREP|" + bot + "|" + std::to_string(durability) + "|" + std::to_string(freeSlots) + "|" +
+        std::to_string(spent) + "|" + status;
+}
+
 // One parsed `item <bot> <op> ...` tail (TB's HandleItem: intent `item <op>`).
 struct ItemRequest
 {
@@ -111,6 +144,90 @@ inline bool ParseBagSlot(std::string const& word, std::uint32_t& number)
         return false;
     number = value;
     return true;
+}
+
+struct BagRequest
+{
+    std::string bot;
+    std::uint64_t guid = 0;
+    std::uint64_t targetGuid = 0;
+    std::uint32_t fromBag = 0, fromSlot = 0, toBag = 0, toSlot = 0, count = 0;
+};
+
+template <typename Number>
+inline bool PositiveNumber(std::string const& word, Number& result)
+{
+    auto const end = word.data() + word.size();
+    auto const parsed = std::from_chars(word.data(), end, result);
+    return parsed.ec == std::errc{} && parsed.ptr == end && result != 0;
+}
+
+struct BankRequest
+{
+    std::string bot;
+    bool deposit = false;
+    std::uint64_t guid = 0;
+    std::uint32_t bag = 0, slot = 0;
+};
+
+inline BankRequest ParseBank(std::string_view args)
+{
+    std::istringstream input{ std::string(args) };
+    BankRequest out;
+    std::string op, guid, bag, slot, extra;
+    if (!(input >> out.bot >> op))
+        return out;
+    if ((op != "deposit" && op != "withdraw") || !(input >> guid >> bag >> slot) ||
+        !PositiveNumber(guid, out.guid) || !ParseBagSlot(bag, out.bag) ||
+        !ParseBagSlot(slot, out.slot) || (input >> extra))
+        return {};
+    out.deposit = op == "deposit";
+    return out;
+}
+
+inline bool FitsMerge(std::uint32_t fromCount, std::uint32_t toCount, std::uint32_t maxCount)
+{
+    return fromCount && toCount && toCount < maxCount && fromCount <= maxCount - toCount;
+}
+
+inline std::string BankItemLine(std::uint32_t bag, std::uint32_t slot, std::uint32_t entry, std::uint32_t count,
+    std::uint64_t guid)
+{
+    return "TBM:BANK_ITEM|" + std::to_string(bag) + "|" + std::to_string(slot) + "|" +
+        std::to_string(entry) + "|" + std::to_string(count) + "|" + std::to_string(guid);
+}
+
+struct Supplies
+{
+    std::uint32_t food = 0, drink = 0, bandages = 0, healing = 0, mana = 0;
+
+    std::string Line(std::string const& name) const
+    {
+        return "TBM:SUPPLIES|" + name + "|" + std::to_string(food) + "|" + std::to_string(drink) +
+            "|" + std::to_string(bandages) + "|" + std::to_string(healing) + "|" + std::to_string(mana);
+    }
+};
+
+inline BagRequest ParseBag(std::string_view args)
+{
+    std::istringstream input{ std::string(args) };
+    BagRequest out;
+    std::string op, guid, fromBag, fromSlot, toBag, toSlot, extra;
+    if (!(input >> out.bot >> op))
+        return out;
+    if ((op != "move" && op != "split" && op != "merge") || !(input >> guid >> fromBag >> fromSlot >> toBag >> toSlot))
+        return {};
+    if (!PositiveNumber(guid, out.guid) || !ParseBagSlot(fromBag, out.fromBag) || !ParseBagSlot(fromSlot, out.fromSlot) ||
+        !ParseBagSlot(toBag, out.toBag) || !ParseBagSlot(toSlot, out.toSlot) ||
+        (out.fromBag == out.toBag && out.fromSlot == out.toSlot))
+        return {};
+    if (op == "split" && (!(input >> extra) || !PositiveNumber(extra, out.count)))
+        return {};
+    if (op == "merge" && (!(input >> extra) || !PositiveNumber(extra, out.targetGuid) || out.targetGuid == out.guid))
+        return {};
+    if (input >> extra)
+        return {};
+    return out;
 }
 
 inline ItemRequest ParseItemRequest(std::string_view args)

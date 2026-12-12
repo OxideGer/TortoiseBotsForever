@@ -32,6 +32,7 @@
 #include "host/TbHostSummonFlow.h"
 #include "host/TbHostShareMobs.h"
 #include "host/TbHostQuestOffer.h"
+#include "host/TbHostWorldBoss.h"
 #include "host/TbHostRelocate.h"
 #include "host/TbHostSocial.h"
 #include "runtime/GuildOrderStore.h"
@@ -47,6 +48,7 @@
 #include "QuestDef.h"
 #include "GridNotifiers.h"
 #include "Group.h"
+#include "host/TbInstanceSeats.h"
 #include "GroupMgr.h"
 #include "InstanceScript.h"
 #include "InstanceLockMgr.h"
@@ -59,6 +61,7 @@
 #include "DB2Stores.h"
 #include "Random.h"
 #include "host/TbBotAppearancePure.h"
+#include "host/hire/TbCreatorAppearance.h"
 #include "host/TbEngineMapPure.h"
 #include "host/run/TbRunFollowPure.h"
 #include "host/TbLuaBotsPure.h"   // TBF-B1 finding 1: KeepInSnapshot, the provider's retention rule, also read here (game-free)
@@ -375,6 +378,7 @@ void BotMgr::LoadConfig()
     _fishingEnabled = sConfigMgr->GetBoolDefault("TortoiseBots.World.Fishing", true);
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
     tbhost::altguild::LoadConfig();
+    worldboss::LoadConfig();
     for (auto& entry : _bots)
         if (entry.second.session)
         {
@@ -464,26 +468,6 @@ std::vector<uint32> BotMgr::BotAccounts() const
     std::sort(accounts.begin(), accounts.end());
     accounts.erase(std::unique(accounts.begin(), accounts.end()), accounts.end());
     return accounts;
-}
-
-namespace
-{
-bool InFivePlayerInstance(Player* who)
-{
-    return who && who->GetMap() && who->GetMap()->IsDungeon() && !who->GetMap()->IsRaid();
-}
-
-// A join that would turn the party into a raid must not while one of its members is inside a five-player instance: the core
-// credits a raid group with no non-raid quest, so converting would silently stop the dungeon's quests for the party.
-bool PartyInFivePlayerInstance(Group* group)
-{
-    if (!group)
-        return false;
-    for (Group::MemberSlot const& slot : group->GetMemberSlots())
-        if (InFivePlayerInstance(ObjectAccessor::FindConnectedPlayer(slot.guid)))
-            return true;
-    return false;
-}
 }
 
 std::string BotMgr::Login(ObjectGuid characterGuid, ObjectGuid master, bool free, bool pool, bool owned, bool engine, bool allowRaid)
@@ -581,17 +565,23 @@ std::string BotMgr::Login(ObjectGuid characterGuid, ObjectGuid master, bool free
         // has joined yet. A party holds five; with TortoiseBots.Raid.Enable a full party becomes a raid at the join and a raid holds 40.
         uint32 members = 1;
         bool isRaid = false;
-        bool inInstance = false;
+        uint32 seats = 40;
         if (Player* leader = ObjectAccessor::FindPlayer(master))
+        {
+            seats = InstanceSeats(leader);
             if (Group* group = leader->GetGroup())
             {
                 isRaid = group->isRaidGroup();
                 members = group->GetMembersCount();
-                inInstance = PartyInFivePlayerInstance(group);
+                seats = PartyInstanceSeats(group, leader);
             }
+        }
         for (auto const& [guid, other] : _bots)
             if (other.wantParty && other.master == master)
                 ++members;
+        bool const inInstance = seats <= 5;
+        if (seats < 40 && members >= seats && (isRaid || seats != 5))
+            return "the group has reached the instance capacity";
         raidgroups::JoinPlan const plan = raidgroups::PlanJoin(_raidsEnabled && allowRaid, isRaid, members, inInstance);
         if (plan.code == "raids-off")
             return _raidsEnabled ? "the master leads a raid and this login keeps 5-man parties (.tb login <bot> <master> joins a raid)"
@@ -670,7 +660,10 @@ std::string BotMgr::JoinParty(Player* bot, Player* master, bool allowRaid)
         // Counted here and not through Group::IsFull, which is the raid's 40 for a raid and the party's five otherwise.
         // The newcomer is not in the group yet, so its own map counts too: a bot logging in inside a five-player instance must
         // not turn an outside party into a raid either.
-        bool const inInstance = PartyInFivePlayerInstance(group) || InFivePlayerInstance(bot);
+        uint32 const seats = PartyInstanceSeats(group, bot);
+        bool const inInstance = seats <= 5;
+        if (seats < 40 && group->GetMembersCount() >= seats && (group->isRaidGroup() || seats != 5))
+            return "the group has reached the instance capacity";
         raidgroups::JoinPlan const plan = raidgroups::PlanJoin(raidsEnabled, group->isRaidGroup(), group->GetMembersCount(), inInstance);
         if (plan.code == "party-full")
             return Instance().RaidsEnabled()
@@ -758,6 +751,9 @@ void BotMgr::BindMaster(Bot& bot, ObjectGuid master)
         if (bot.brain)
             engine::BindMaster(bot.brain.get(), ObjectAccessor::FindPlayer(master));
         Player* me = bot.session->GetPlayer();
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        tbhost::social::RememberParty(me, master);
+#endif
         TC_LOG_INFO("tortoisebots", "BotMgr: {} is no longer a free bot (a master is bound)", me ? me->GetName() : bot.session->GetCharacterGuid().ToString());
     }
     bot.master = master;
@@ -1073,24 +1069,11 @@ void BotMgr::OnPlayerLogout(Player* player)
 #endif
 }
 
-namespace
-{
-// A new character's look, rolled inside the race's own customisation data
-// (ChrCustomizationOption/Choice, the same tables the client draws from) and put
-// in the set the core's own appearance check accepts. A group is skipped when
-// the race/gender does not have it or when every choice is ruled out for the
-// race and class; one choice is rolled per remaining group. The core's create
-// handler fixes a choice another choice rules out (Feather Color with
-// Feathers: None) and then checks the set, so this does the same before the
-// character is made. A set the check refuses is dropped: no appearance is the
-// core's own default look and what creation used before, never a failed
-// character or one the client cannot render.
-void RollAppearance(WorldSession& session, uint8 race, uint8 playerClass, uint8 gender,
-    WorldPackets::Character::CharacterCreateInfo& info)
+hire::LookOptions hire::AppearanceOptions(WorldSession& session, uint8 race, uint8 playerClass, uint8 gender)
 {
     std::vector<ChrCustomizationOptionEntry const*> const* optionGroups = sDB2Manager.GetCustomiztionOptions(race, gender);
     if (!optionGroups)
-        return;
+        return {};
 
     Races const raceId = Races(race);
     Classes const classId = Classes(playerClass);
@@ -1121,13 +1104,51 @@ void RollAppearance(WorldSession& session, uint8 race, uint8 playerClass, uint8 
         for (ChrCustomizationChoiceEntry const* choice : *choices)
             if (choice && meetsRequirement(choice->ChrCustomizationReqID))
                 group.choiceIds.push_back(choice->ID);
-        groups.push_back(std::move(group));
+        if (!group.choiceIds.empty() && std::none_of(groups.begin(), groups.end(),
+            [&](auto const& prior) { return prior.optionId == group.optionId; }))
+            groups.push_back(std::move(group));
     }
+    return groups;
+}
 
-    std::vector<tbhost::appearance::Choice> picked = tbhost::appearance::PickOnePerGroup(std::move(groups),
+namespace
+{
+bool RollAppearance(WorldSession& session, uint8 race, uint8 playerClass, uint8 gender,
+    WorldPackets::Character::CharacterCreateInfo& info, hire::Look const& look, Player const* existing = nullptr)
+{
+    Races const raceId = Races(race);
+    Classes const classId = Classes(playerClass);
+    auto groups = hire::AppearanceOptions(session, race, playerClass, gender);
+    // Restrict unspecified parent options before rolling. A selected colour must not randomly fail
+    // because an unselected feather or tattoo happened to roll "none".
+    for (auto const& chosen : look)
+    {
+        auto const* choices = sDB2Manager.GetCustomiztionChoices(chosen.optionId);
+        if (!choices)
+            return false;
+        auto const row = std::find_if(choices->begin(), choices->end(),
+            [&](auto const* choice) { return choice && choice->ID == chosen.choiceId; });
+        if (row == choices->end())
+            return false;
+        if (auto const* dependencies = sDB2Manager.GetRequiredCustomizationChoices((*row)->ChrCustomizationReqID))
+            for (auto const& [option, allowed] : *dependencies)
+                if (!hire::RestrictOption(groups, option, allowed))
+                    return false;
+    }
+    auto picked = tbhost::appearance::PickOnePerGroup(look.empty() && !existing ? std::move(groups) : groups,
         [](std::size_t count) { return std::size_t(urand(0, uint32(count - 1))); });
+    if (existing)
+        for (auto& choice : picked)
+        {
+            auto const old = existing->GetCustomizationChoice(choice.optionId);
+            for (auto const& group : groups)
+                if (group.optionId == choice.optionId && std::find(group.choiceIds.begin(), group.choiceIds.end(), old) != group.choiceIds.end())
+                    choice.choiceId = old;
+        }
     if (picked.empty() || picked.size() > decltype(info.Customizations)::max_capacity::value)
-        return;
+        return look.empty();
+    if (!look.empty() && !hire::ApplyLook(picked, look, groups))
+        return false;
 
     for (tbhost::appearance::Choice const& choice : picked)
     {
@@ -1138,16 +1159,35 @@ void RollAppearance(WorldSession& session, uint8 race, uint8 playerClass, uint8 
 
     session.NormalizeDependentChoices(raceId, classId, info.Customizations);
     if (session.ValidateAppearance(raceId, classId, Gender(gender), MakeChrCustomizationChoiceRange(info.Customizations)))
-        return;
+    {
+        for (auto const& wanted : look)
+            if (std::none_of(info.Customizations.begin(), info.Customizations.end(), [&](auto const& actual)
+                { return actual.ChrCustomizationOptionID == wanted.optionId && actual.ChrCustomizationChoiceID == wanted.choiceId; }))
+                return false;
+        return true;
+    }
 
     info.Customizations.clear();
+    if (!look.empty())
+        return false;
     TC_LOG_DEBUG("tortoisebots", "BotMgr: race {} gender {}: the appearance roll was refused by the core, using the default look",
         uint32(race), uint32(gender));
+    return true;
 }
 } // namespace
 
+hire::Look hire::ResolveCreatorLook(WorldSession& session, uint8 race, uint8 classId, uint8 gender, Look const& look, Player const* existing)
+{
+    WorldPackets::Character::CharacterCreateInfo info;
+    Look resolved;
+    if (RollAppearance(session, race, classId, gender, info, look, existing))
+        for (auto const& entry : info.Customizations)
+            resolved.push_back({entry.ChrCustomizationOptionID, entry.ChrCustomizationChoiceID});
+    return resolved;
+}
+
 std::string BotMgr::CreateCharacter(uint32 accountId, std::string const& name, uint8 race, uint8 playerClass, uint8 gender,
-    std::string const& surname)
+    std::string const& surname, hire::Look const& look)
 {
     if (!_enabled)
         return "TortoiseBots.Enable is 0";
@@ -1191,8 +1231,9 @@ std::string BotMgr::CreateCharacter(uint32 accountId, std::string const& name, u
     // W0: a pool character is made in its race's own start position. The core's default is already false (CharacterPackets.h:67);
     // written out because the pool's gate depends on the normal (not the NPE) create position.
     info.UseNPE = false;
-    // A newly made bot looks unlike the last one of its race and gender; nothing reads or writes the look again after creation.
-    RollAppearance(*pending->session, race, playerClass, gender, info);
+    // Explicit choices must survive the core's dependency check before any character rows are queued.
+    if (!RollAppearance(*pending->session, race, playerClass, gender, info, look))
+        return "invalid appearance";
 
     // Made and destroyed the way the core's own character creation does it.
     pending->player = std::shared_ptr<Player>(new Player(pending->session.get()), [](Player* p)
@@ -2372,6 +2413,7 @@ void BotMgr::Update(uint32 diff)
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
     // #14: the ritual fill's own once-a-second pass (the objects real players use, the summons that are channeled, the held bots).
     tbhost::ritualfill::Tick(diff);
+    worldboss::Tick(diff);
     // The summon service's arrivals and the meeting-stone/innkeeper clicks a real player made since the last pass.
     tbhost::summon::Tick(diff);
 #endif
@@ -2426,6 +2468,13 @@ void BotMgr::Update(uint32 diff)
             kb::Update(me, bot.brain.get());
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+        // #1154: the player can disband and disconnect between visits. Check the remembered
+        // party before UpdateMasterAway can rejoin it, even if Ungroup already cleared the GUID.
+        // A still-grouped disconnect keeps its normal grace. Quest buddies own their release.
+        if (bot.freeBeforeMaster && !bot.questBuddy && me && me->IsInWorld() && !me->IsBeingTeleported() &&
+            !me->GetGroup() && !me->InBattleground() && !bot.session->LogoutRequested())
+            tbhost::social::Tick(me, bot.owned);
+
         // The ride errand is host state, not the engine's: it must end at the dock even in a visit where Think drops the
         // brain (a cross-map ride is exactly that state) or where the master-away gate would skip the engine turn.
         if (me && me->IsInWorld() && !me->IsBeingTeleported() && tbhost::ride::HoldsMovement(me))
@@ -2512,6 +2561,8 @@ void BotMgr::Update(uint32 diff)
         // A party invite or a summon request the core sent this bot: answered before the engine's own tick, so the engine follows
         // the new master in the same tick (host/TbHostSummonFlow.h).
         tbhost::summon::TickBot(me);
+        if (worldboss::Holding(me))
+            return;
         // Every bot answers a duel, not only a free one: TB gives the duel strategy to any bot outside a battleground
         // (AiFactory.cpp:1489-1495), and the core's Player::duel is the only signal a socketless session gets.
         tbhost::errands::TickDuelResponse(me);

@@ -65,6 +65,7 @@ struct GroupFacts
     bool pinned = false;
     bool dungeonCrew = false;
     bool commandedGroup = false;
+    bool worldBossResponder = false;
     bool inGroup = false;
     bool groupHasRealPlayer = false;
     // Never read: a dead bot is judged like a living one.
@@ -77,7 +78,7 @@ inline bool IsOrphanedInBotGroup(GroupFacts const& f)
         return false;
     if (!f.poolOrAutonomous || f.hasMaster)
         return false;
-    if (f.hired || f.pinned || f.dungeonCrew || f.commandedGroup)
+    if (f.hired || f.pinned || f.dungeonCrew || f.commandedGroup || f.worldBossResponder)
         return false;
     if (!f.inGroup || f.groupHasRealPlayer)
         return false;

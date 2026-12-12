@@ -52,6 +52,7 @@ bool HandleStatCensus(ChatHandler* handler, Trinity::ChatCommands::Tail args); /
 bool HandleGear(ChatHandler* handler, Trinity::ChatCommands::Tail args);       // .tb gear <bot|party [leader]> upgrade [#token]
 bool HandleGearup(ChatHandler* handler, Trinity::ChatCommands::Tail args);     // .tb gearup <character> [level] [role] [replace] | .tb gearup party [#token]
 bool HandleQuest(ChatHandler* handler, Trinity::ChatCommands::Tail args);      // .tb quest <bot> status|accept|turnin|share|drop|reward ... [#token]
+void HandleAddonQuestLog(Player* requester, std::string_view args);
 bool HandleGuildOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args); // .tb guildorder create|list|cancel|status ... [#token]
 bool HandleCraftOrder(ChatHandler* handler, Trinity::ChatCommands::Tail args); // .tb craftorder create|status|cancel ... [#token]
 

@@ -1,6 +1,7 @@
 // The hire-provision decisions without the core (forever/src/host/hire/TbHireProvisionPure.h).
 //   g++ -std=c++17 -Wall -Wextra -I. -Iforever/src forever/tools/test_hire_provision_pure.cpp runtime/HireCost.cpp -o /tmp/t && timeout 30 /tmp/t
 #include "forever/src/host/hire/TbHireProvisionPure.h"
+#include "forever/src/host/hire/TbHireNamesPure.h"
 
 #include <cstdio>
 #include <string>
@@ -28,6 +29,37 @@ HireGateFacts AllowedFacts()
 
 int main()
 {
+    CHECK(!LocalNames(9) && !LocalNames(12) && !LocalNames(255));
+    for (uint8_t locale = 0; locale < 12; ++locale)
+    {
+        if (locale == 9)
+            continue;
+        auto const* pool = LocalNames(locale);
+        CHECK(pool);
+        if (!pool)
+            continue;
+        for (auto list : { &pool->male, &pool->female, &pool->family })
+        {
+            std::set<std::string> seen;
+            for (auto entry : *list)
+            {
+                CHECK(entry && *entry && seen.insert(entry).second);
+                CHECK(std::string(entry).find_first_of(" \t|") == std::string::npos);
+                CHECK(!IsUnfortunateBotName(entry) && !IsExcludedBotSurname(entry));
+            }
+        }
+    }
+    auto const& german = LocalNames(3)->male;
+    CHECK(PickLocalName(german, 11, false, [](auto& value) { return value == "Eckhart"; }) == "Eckhart");
+    CHECK(PickLocalName(german, 1, false, [](auto&) { return false; }).empty());
+    auto const custom = ParseHireCommand("mage name=Merla surname=Vale professions=186.engineering level=20", 30, true);
+    CHECK(custom.ok && custom.customName == "merla" && custom.surname == "vale" && custom.requestedLevel == 20);
+    CHECK(custom.professions.size() == 2 && custom.professions[0] == 186 && custom.professions[1] == 202);
+    CHECK(ParseHireCommand("mage professions=tailoring", 30, true).ok);
+    for (auto invalid : { "name=", "name=a name=b", "surname=", "professions=", "professions=186.186",
+        "professions=186.mining", "professions=mine.", "professions=186.164.202", "professions=cooking",
+        "professions=164 professions=202", "professions=99999" })
+        CHECK(!ParseHireCommand(std::string("mage ") + invalid, 30, true).ok);
     // The row a role with no spec keeps as its spec: the druid's bear and cat and the shaman tank, the parser's and the raid's one
     // rule. Every other class and role keeps nothing, so a later role write still moves the kit.
     CHECK(DefaultHireSpecIndex(kHireClassDruid, kHireRoleTank) == 0);
@@ -218,7 +250,7 @@ int main()
         HireCommandParse const mage = ParseHireCommand("mage", 40, true);
         CHECK(mage.ok && mage.classId == kHireClassMage);
         CHECK(mage.role == kHireRoleDps);
-        CHECK(mage.race == 0 && mage.gender == 0);
+        CHECK(mage.race == 0 && mage.gender == 0 && !mage.genderGiven);
         CHECK(mage.specIndex == -1 && mage.specTab == -1);
 
         HireCommandParse const frost = ParseHireCommand("frost mage", 40, true);
@@ -230,7 +262,20 @@ int main()
         CHECK(prot.specTab == -1 && prot.specIndex == -1);   // role-driven, as TortoiseBots leaves it
 
         HireCommandParse const protByName = ParseHireCommand("human female protection warrior", 40, true);
-        CHECK(protByName.ok && protByName.race == 1 && protByName.gender == 1);
+        CHECK(protByName.ok && protByName.race == 1 && protByName.gender == 1 && protByName.genderGiven);
+        HireCommandParse const male = ParseHireCommand("human male protection warrior", 40, true);
+        CHECK(male.ok && male.race == 1 && male.gender == 0 && male.genderGiven);
+        auto const styled = ParseHireCommand("mage look=12:83,13:94 human male", 40, true);
+        CHECK(styled.ok && styled.look.size() == 2 && styled.look[1].choiceId == 94);
+        for (auto args : {"mage male look=12:83", "mage human look=12:83", "mage human male look=12:83,12:94",
+                          "mage human male look=12:0", "mage human male look=12:83,", "mage human male look=12:83 look=13:94"})
+            CHECK(!ParseHireCommand(args, 40, true).ok);
+        LookOptions options = {{12, {83, 84}}, {13, {94}}};
+        Look choices = {{12, 84}, {13, 94}};
+        CHECK(ApplyLook(choices, {{12, 83}}, options));
+        CHECK(choices[0].choiceId == 83 && choices[1].choiceId == 94);
+        CHECK(!ApplyLook(choices, {{12, 84}, {13, 83}}, options));
+        CHECK(choices[0].choiceId == 83 && choices[1].choiceId == 94);
         CHECK(protByName.role == kHireRoleTank && protByName.specTab == 2);
 
         HireCommandParse const bear = ParseHireCommand("druid bear", 40, true);
@@ -270,6 +315,13 @@ int main()
         CHECK(!ParseHireCommand("mage level=0", 40, true).ok);
         CHECK(!ParseHireCommand("mage level=x", 40, true).ok);
         CHECK(!ParseHireCommand("", 40, true).ok);
+        auto const preview = ParseHireCommand("warrior human male preview=1900000042 tank t1", 40, true);
+        CHECK(preview.ok && preview.previewId == 1900000042u && preview.look.empty());
+        CHECK(!ParseHireCommand("warrior human preview=1", 40, true).ok);
+        CHECK(!ParseHireCommand("warrior male preview=1", 40, true).ok);
+        for (auto suffix : {"preview=", "preview=0", "preview=-1", "preview=4294967296",
+                 "preview=2x", "preview=3 preview=3", "preview=3 look=1:2", "look=1:2 preview=3"})
+            CHECK(!ParseHireCommand(std::string("warrior human male ") + suffix, 40, true).ok);
 
         // A role the class cannot fill refuses.
         HireCommandParse const badRole = ParseHireCommand("warrior healer", 40, true);

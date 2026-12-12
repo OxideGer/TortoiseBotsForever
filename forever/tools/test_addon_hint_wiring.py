@@ -299,7 +299,7 @@ def check_no_raw_db():
         text = strip_comments(path.read_text(encoding="utf-8", errors="replace"))
         hits = [text.count("\n", 0, m.start()) + 1 for m in DIRECT.finditer(text)]
         if hits:
-            found[str(path.relative_to(ROOT))] = hits
+            found[path.relative_to(ROOT).as_posix()] = hits
     allowed = {"forever/src/host/TbWorldQueryHelpers.h", "forever/src/host/TbCharStore.h",
                "forever/src/host/TbSqlNames.h", "forever/src/host/TbWorldWrite.h",
                "forever/src/host/TbUnported.h", "forever/src/host/TbTravelNodeHelpers.h",

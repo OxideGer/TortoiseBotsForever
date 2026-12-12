@@ -15,6 +15,9 @@ namespace tbhost
 {
 namespace social
 {
+// Capture an actual shared party before a short-lived group can disappear between bot visits.
+void RememberParty(Player* bot, ObjectGuid master);
+
 // One pass for one bot with a master. Remembers the party and the master it had there; when that master is no longer a
 // member, the bot leaves with him, unless it is a hire, a commanded bot or a dungeon crew.
 void Tick(Player* bot, bool ownedBot);

@@ -100,6 +100,7 @@ Every structured line starts with `TBM:`. The ones the Forever server sends:
 | Stream | Meaning |
 | :--- | :--- |
 | `VERSION`, `PROTO`, `LATEST`, `VERBS_*`, `CAPS`, `TRANSPORT` | Handshake: module version, protocol level and minimum addon level, update-check result (`-` when unknown), advertised verbs, capabilities and the command channel. |
+| `CREATOR` | With the creator and direct hiring enabled, `creator <request> <class> <race> <gender> <option index> <choice index>` returns the request number, option count, option ID, choice count, choice ID and both labels. Indices start at zero. An unavailable combination returns the request number and `unavailable`. Send actual IDs with `hire ... look=optionID:choiceID`. |
 | `ROSTER_BEGIN`, `ROSTER`, `ROSTER_END` | The roster: one row per owned character (`guid`, name, class id, state, grouped, location, class name). The state is `online`, or `removing` once its session has been asked to log out. A hired companion is not a row (its Logout would delete it); `BOTSTATE` still names it, so the bot panels work. |
 | `ALTBOTS` | Comma-separated alts of yours playing on their own (`AiPlayerbot.AltBots`). |
 | `ALTSUM`, `ALTSUM_END` | One away-summary line per such alt (level, gold, quests, deaths, equipped upgrades, zone), then the count. |
@@ -124,6 +125,27 @@ Every structured line starts with `TBM:`. The ones the Forever server sends:
 | `ACTION_ACK`, `ACTION_ERR` | One answer to one request: what ran (with the scope and count) or why it did not. An order give's `ACTION_ACK` detail starts with its kind and, for a farm order, carries the same estimate sentence as its preview. |
 
 The Turtle build's perception feed (`VIEW`) and the scout lines are not wired on Forever, so they never arrive.
+
+## Local Forever panel integration
+
+The client checks advertised verbs before sending requests. The Creator uses
+`creatorpreview`, `creatorinspect` and `creatoredit` for preview and editing.
+The server validates the chosen appearance and ownership again on save.
+Use `lfg join <id> tank|healer|dps`, `lfg status` and `lfg leave` for queues.
+The `raid-hire` capability enables raid recruitment. Request a `raidquote`
+before confirming a hire. The initial hire acknowledgement starts a job.
+Actual recruitment can stop before it reaches the planned size.
+
+`questlog <bot> <sequence> list` returns QUEST_ROW records followed by
+QUEST_END with the sequence and row count. Replace list with
+`accept|share|turnin|drop <questId>` and append the reward item ID to
+turnin if choices exist. Acceptance and turn-in require a selected NPC in
+interaction range of the bot. Only an owned or actively hired bot outside
+a managed run is eligible. Sharing invokes the normal party invitation.
+
+`selfpanel <sequence> <command>` returns SELF state, group, profile or
+error records. Remote inventory operations require TortoiseBots.Remote.Enable.
+Purchases are made by a companion near a merchant. Transfer supplies manually.
 
 ## See also
 

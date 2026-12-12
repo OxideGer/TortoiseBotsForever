@@ -2,6 +2,7 @@
 // lookups the engine asks for. The rules (row shape, pick, locale fallback, placeholders) are in TbBotTextsPure.h.
 #include "host/text/TbBotTexts.h"
 #include "host/text/TbBotTextsPure.h"
+#include "host/text/TbReplyCatalog.h"
 
 #include "host/TbSqlNames.h"
 
@@ -28,12 +29,25 @@ constexpr std::size_t kMaxRows = 20000;
 
 bool s_enabled = false;
 Table s_table;
+ReplyCatalog s_replies;
 
 // The seed's only value-bearing columns: the eight locale cells are LocaleConstant 1..8.
 char const* const kQuery =
     "SELECT `name`, `text`, `text_loc1`, `text_loc2`, `text_loc3`, `text_loc4`, `text_loc5`, `text_loc6`, `text_loc7`, "
     "`text_loc8` FROM `ai_playerbot_texts`";
 } // namespace
+
+std::string LocalizedReply(std::string const& msg, uint8_t locale)
+{
+    if (locale == 3)
+    {
+        if (msg == "I do not understand that command.") return "Diesen Befehl verstehe ich nicht.";
+        if (msg == "That command is restricted to GameMasters.") return "Diesen Befehl darf nur die Spielleitung verwenden.";
+        if (msg == "Only this bot's owner (or a GameMaster) may do that.") return "Das dürfen nur der Besitzer dieses Bots und die Spielleitung.";
+        if (msg == "Max wait time is 20 seconds!") return "Ich kann höchstens 20 Sekunden warten!";
+    }
+    return s_replies.Translate(msg, locale);
+}
 
 bool Enabled()
 {
@@ -42,6 +56,7 @@ bool Enabled()
 
 void Load()
 {
+    s_replies = {};
     s_table.clear();
     s_enabled = sConfigMgr->GetBoolDefault("TortoiseBots.BotTexts.Enable", false);
     if (!s_enabled)
@@ -78,6 +93,7 @@ void Load()
         } while (result->NextRow());
     }
 
+    s_replies.Build(s_table);
     TC_LOG_INFO("tortoisebots", "{} playerbot texts loaded", count);
 }
 

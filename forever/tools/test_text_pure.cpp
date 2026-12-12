@@ -6,6 +6,8 @@
 #include "host/TbTextCatalog.h"
 #include "host/TbTextPure.h"
 #include "host/TbQuestOfferPure.h"
+#include "host/text/TbReplyCatalog.h"
+#include "host/player/TbGermanHelp.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -76,6 +78,13 @@ static void NoneAndOutOfRangeAreEnglish()
     CHECK(tbtext::Pick(*row, 12) == "Hello");
     CHECK(tbtext::Pick(*row, 255) == "Hello");
 
+    CHECK(tbtext::LanguageLocale("de") == 3);
+    CHECK(tbtext::LanguageLocale("mx") == 7);
+    CHECK(tbtext::LanguageLocale("") == tbtext::ClientLocale);
+    CHECK(tbtext::LanguageLocale("unknown") == tbtext::ClientLocale);
+    for (uint8_t locale = 0; locale < 12; ++locale)
+        if (locale != 9)
+            CHECK(tbtext::LanguageLocale(tbtext::LanguageCode(locale)) == locale);
     CHECK(std::string_view(tbtext::LocaleTag(0)) == "enUS");
     CHECK(std::string_view(tbtext::LocaleTag(3)) == "deDE");
     CHECK(std::string_view(tbtext::LocaleTag(9)) == "none");
@@ -148,8 +157,52 @@ static void QuestLinesMatchThePureHeader()
         CHECK(tbtext::Pick(*release, 0) == tbhost::quest_offer::kReleaseLine);
 }
 
+static void ReceiverLanguage()
+{
+    CHECK(tbtext::LanguageLocale("deutsch") == 3);
+    CHECK(tbtext::LanguageLocale("dede") == 3);
+    CHECK(tbtext::LanguageLocale("esmx") == 7);
+    CHECK(tbtext::LanguageLocale("français") == 2);
+    CHECK(tbtext::LanguageLocale("русский") == 8);
+    CHECK(tbtext::LanguageLocale("繁體中文") == 5);
+    CHECK(tbtext::Automatic("automatisch"));
+    CHECK(!tbtext::Automatic("unknown"));
+    CHECK(tbtext::DetectLocale(3, 2) == 3);
+    CHECK(tbtext::DetectLocale(0, 7) == 7);
+    CHECK(tbtext::DetectLocale(9, 255) == 0);
+    CHECK(tbtext::GermanHelp("TortoiseBots: help: .bot help - this list") == "TortoiseBots: Hilfe: .bot help - Diese Übersicht anzeigen");
+    CHECK(tbtext::GermanHelp("example - this list") == "example - this list");
+
+    using namespace TortoiseBots::bottexts;
+    Table table;
+    Entry hello;
+    hello.text = "Hello!";
+    hello.loc[3] = "Hallo!";
+    hello.loc[6] = "¡Hola!";
+    table["hi"].push_back(hello);
+    Entry loot;
+    loot.text = "Looting %item";
+    loot.loc[3] = "Plündere %item";
+    loot.loc[2] = "missing slot";
+    table["loot"].push_back(loot);
+    ReplyCatalog replies;
+    replies.Build(table);
+    CHECK(replies.Translate("Hello!", 3) == "Hallo!");
+    CHECK(replies.Translate("Hello!", 7) == "¡Hola!");
+    CHECK(replies.Translate("Hello!", 1) == "Hello!");
+    CHECK(replies.Translate("Hello!", 0) == "Hello!");
+    CHECK(replies.Translate("Hello! there", 3) == "Hello! there");
+    std::string const link = "|cff0070dd|Hitem:42|h[100% Stoff]|h|r";
+    CHECK(replies.Translate("Looting " + link, 3) == "Plündere " + link);
+    CHECK(replies.Translate("Looting " + link, 2) == "Looting " + link);
+    CHECK(replies.Translate("Looting ", 3) == "Looting ");
+    replies.Build(Table{});
+    CHECK(replies.Translate("Hello!", 3) == "Hello!");
+}
+
 int main()
 {
+    ReceiverLanguage();
     DeDeGetsGerman();
     MissingCellFallsBackToEnglish();
     EsMxFallsBackToEsEs();

@@ -154,6 +154,7 @@
 #include "host/TbLosQuery.h"     // #308: `.tb los <a> <b> [map=<id>]`, the server line-of-sight query
 #include "host/TbChatLinkCmd.h"
 #include "host/TbText.h"
+#include "host/TbLanguageStore.h"
 #include "host/TbTextCatalog.h"
 #include "host/TbTextPure.h"
 #include "host/TbBotSay.h"
@@ -409,6 +410,7 @@ public:
 
     void OnWorldInitialized() override
     {
+        TortoiseBots::tbtext::LoadPreferences();
         BotMgr::Instance().LoadConfig();
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1 && defined(TBF_WITH_FOREVER_LUA) && TBF_WITH_FOREVER_LUA
         TortoiseBots::luabots::SetEnabled(BotMgr::Instance().Enabled());   // TBF-B1 finding 8 (see OnConfigLoad)

@@ -313,7 +313,16 @@ bool CheckMountStateAction::Decide(Player* requester)
     return false;
 }
 
-bool CheckMountStateAction::isUseful()
+bool CheckMountStateAction::ExecuteOrder(Player* requester, bool mount)
+{
+    if (!bot->IsInWorld() || !bot->IsAlive() || bot->IsInFlight() || bot->IsBeingTeleported())
+        return false;
+    if (!mount)
+        return UnMount();
+    return !bot->IsMounted() && !bot->IsInCombat() && !bot->GetTransport() && Eligible() && Mount(requester);
+}
+
+bool CheckMountStateAction::Eligible()
 {
     if (bot->isDead())
         return false;
@@ -361,6 +370,13 @@ bool CheckMountStateAction::isUseful()
         return false;
 
     if (AI_VALUE(std::vector<MountValue>, "mount list").empty())
+        return false;
+    return true;
+}
+
+bool CheckMountStateAction::isUseful()
+{
+    if (!Eligible())
         return false;
 
     // Useful only when the decision would change something. Execute returns

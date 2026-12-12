@@ -2,6 +2,8 @@
 #include "PlayerbotAI.h"
 #include "ChannelMgr.h"
 #include "ChatPackets.h"
+#include "host/TbText.h"
+#include "host/text/TbBotTexts.h"
 
 using namespace ai;
 
@@ -153,7 +155,8 @@ bool PlayerbotAI::SayToParty(std::string msg, bool likePlayer)
     for (Player* receiver : GetPlayersInGroup())
     {
         WorldPackets::Chat::Chat packet;
-        packet.Initialize(CHAT_MSG_PARTY, LANG_UNIVERSAL, bot, receiver, msg);
+        packet.Initialize(CHAT_MSG_PARTY, LANG_UNIVERSAL, bot, receiver,
+            TortoiseBots::bottexts::LocalizedReply(msg, TortoiseBots::tbtext::LocaleOf(receiver)));
         receiver->SendDirectMessage(packet.Write());
     }
 
@@ -170,7 +173,8 @@ bool PlayerbotAI::SayToRaid(std::string msg)
     for (Player* receiver : GetPlayersInGroup())
     {
         WorldPackets::Chat::Chat packet;
-        packet.Initialize(CHAT_MSG_RAID, LANG_UNIVERSAL, bot, receiver, msg);
+        packet.Initialize(CHAT_MSG_RAID, LANG_UNIVERSAL, bot, receiver,
+            TortoiseBots::bottexts::LocalizedReply(msg, TortoiseBots::tbtext::LocaleOf(receiver)));
         receiver->SendDirectMessage(packet.Write());
     }
 
@@ -244,7 +248,7 @@ bool PlayerbotAI::Whisper(std::string msg, std::string receiverName, bool likePl
         return false;
     }
 
-    bot->Whisper(msg, LANG_UNIVERSAL, rPlayer);
+    bot->Whisper(TortoiseBots::bottexts::LocalizedReply(msg, TortoiseBots::tbtext::LocaleOf(rPlayer)), LANG_UNIVERSAL, rPlayer);
     return true;
 }
 

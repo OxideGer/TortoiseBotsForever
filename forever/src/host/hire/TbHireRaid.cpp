@@ -16,6 +16,8 @@
 
 #include "Chat.h"
 #include "Group.h"
+#include "host/TbInstanceSeats.h"
+#include "host/TbAddonChannel.h"
 #include "Log.h"
 #include "Map.h"
 #include "ObjectAccessor.h"
@@ -67,6 +69,7 @@ struct RaidJob
     uint32_t healers = 0;
     uint32_t dps = 0;
     uint64_t fee = 0;
+    uint64_t budget = ~uint64_t(0);
 };
 
 std::vector<RaidJob> g_raidJobs;
@@ -85,20 +88,7 @@ Group* EffectiveGroup(Player* player)
     return group;
 }
 
-bool InFivePlayerInstance(Player* who)
-{
-    return who && who->GetMap() && who->GetMap()->IsDungeon() && !who->GetMap()->IsRaid();
-}
 
-bool PartyInFivePlayerInstance(Group* group)
-{
-    if (!group)
-        return false;
-    for (Group::MemberSlot const& slot : group->GetMemberSlots())
-        if (InFivePlayerInstance(ObjectAccessor::FindConnectedPlayer(slot.guid)))
-            return true;
-    return false;
-}
 
 uint32_t AvailableClassMask(Player* hirer)
 {
@@ -226,6 +216,7 @@ void StepRaidJob(RaidJob& job, bool& finished, std::string& stopped, uint32_t& b
         selection.gearTier = job.tier;
         selection.level = job.level;
         selection.raidSlot = true;
+        selection.remainingRaidBudget = job.budget - job.fee;
         // The same role-only rule `.bot hire <class> <role>` uses: a druid tank is the bear row, a druid DPS the cat row
         // (DefaultHireSpecIndex); any other slot spends its first talents on one of its role's trees, picked by its guid.
         selection.roleGiven = true;
@@ -271,7 +262,7 @@ void StepRaidJob(RaidJob& job, bool& finished, std::string& stopped, uint32_t& b
 
 } // namespace
 
-RaidOutcome Raid(Player* hirer, std::string_view args)
+static RaidOutcome PrepareRaid(Player* hirer, std::string_view args, bool quoteOnly)
 {
     RaidOutcome out;
     if (!hirer || !hirer->GetSession() || !hirer->IsInWorld())
@@ -288,6 +279,12 @@ RaidOutcome Raid(Player* hirer, std::string_view args)
     }
 
     std::vector<std::string> tokens = HireRaidWords(HireRaidLower(std::string(args)));
+    std::string confirmation;
+    if (!tokens.empty() && tokens.back().rfind("confirm=", 0) == 0)
+    {
+        confirmation = tokens.back();
+        tokens.pop_back();
+    }
     if (tokens.empty())
     {
         out.code = "usage";
@@ -335,7 +332,8 @@ RaidOutcome Raid(Player* hirer, std::string_view args)
         if (job.master == hirer->GetGUID())
             in.jobAlreadyRunning = true;
     in.raidsEnabled = BotMgr::Instance().RaidsEnabled();
-    in.hirerInFivePlayerInstance = InFivePlayerInstance(hirer) || PartyInFivePlayerInstance(group);
+    in.instanceSeats = PartyInstanceSeats(group, hirer);
+    in.hirerInFivePlayerInstance = in.instanceSeats <= 5;
     in.owned = HiredOrMustering(hirer);
     in.maxCompanions = sPlayerbotAIConfig.hireMaxBotsPerPlayer;
     in.groupMembers = group ? group->GetMembersCount() : 1;
@@ -374,6 +372,27 @@ RaidOutcome Raid(Player* hirer, std::string_view args)
         return out;
     }
 
+    // Review without conversion, reservation, money changes or queued jobs.
+    // Run the same planner again when committing and compare all displayed fields.
+    if (quoteOnly || !confirmation.empty())
+    {
+        std::string terms = std::to_string(plan.planned) + ":" + std::to_string(plan.tanks) + ":" +
+            std::to_string(plan.healers) + ":" + std::to_string(plan.dps) + ":" + std::to_string(plan.tier) +
+            ":" + std::to_string(level) + ":" + std::to_string(plan.quote);
+        if (quoteOnly)
+        {
+            out.accepted = true;
+            addon::Send(hirer, "TBM:RAID_QUOTE|" + terms);
+            return out;
+        }
+        if (confirmation != "confirm=" + terms)
+        {
+            out.code = "quote-changed";
+            out.message = "The roster or fee changed. Review the raid again.";
+            return out;
+        }
+    }
+
     if (plan.convertParty)
     {
         group->ConvertToRaid();
@@ -390,10 +409,24 @@ RaidOutcome Raid(Player* hirer, std::string_view args)
     job.capped = plan.capped;
     job.requested = plan.requested;
     job.planned = plan.planned;
+    if (!confirmation.empty())
+        job.budget = plan.quote;
     g_raidJobs.push_back(std::move(job));
 
     out.accepted = true;
     return out;
+}
+
+RaidOutcome Raid(Player* hirer, std::string_view args)
+{
+    return PrepareRaid(hirer, args, false);
+}
+
+void HandleRaidQuote(Player* hirer, std::string_view args)
+{
+    auto result = PrepareRaid(hirer, args, true);
+    if (!result.accepted)
+        addon::Err(hirer, "raidquote", result.code, result.message);
 }
 
 void UpdateRaid(uint32_t diff)

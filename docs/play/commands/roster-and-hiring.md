@@ -87,7 +87,14 @@ The character stays yours. It keeps your gear and bags, spends gold only on trai
 
 ```text
 .bot hire <class> [race] [male/female] [tank/healer/dps|<spec>] [tier] [level=<n>]
+.bot hire mage name=Merla surname=Vale professions=tailoring.enchanting
 ```
+
+With `TortoiseBots.Creator.Enable = 1` (default 0), individual hires accept optional `name=`, `surname=` and `professions=` choices. The usual hire restrictions, fee and dismissal rules still apply. Both names must pass the realm's character name checks, and surnames require realm and bot surname support. If a requested name is taken, the hire fails without substituting another name.
+
+With the creator enabled, specify a race and gender to use `look=optionID:choiceID,optionID:choiceID`. Use the customization IDs for that race, class and gender. Each option can appear once. The server fills in omitted choices and rejects incompatible selections before charging the fee.
+
+From hire level 5, choose one or two distinct primary professions by name or skill ID, separated by a dot. For example, `professions=186.164` starts Mining and Blacksmithing at apprentice rank. If a selected profession cannot be learned, the hire is cancelled and any fee is returned.
 
 - Normal hiring is at a `<Mercenary Hire>` recruiter in an inn. The chat command is the fast path and works anywhere only when the server sets `AiPlayerbot.HireAnywhere = 1` (default 0); otherwise it answers `recruiter-required`.
 - Words are in any order: the class; an optional race and `male`/`female` (the hirer's faction's valid races, random when omitted); `tank`/`healer`/`dps` or a spec word such as `frost`, `prot` or `resto` (with a role word and no spec, a class that fills several roles spends its talents on a tree of that role, picked per character among that role's trees: `paladin tank` is Protection, `warrior dps` Arms or Fury, `priest healer` Holy or Discipline. This holds from its first talent point at level 10, however it was hired or levelled; after that its points keep it in that tree. The role word only picks the starting tree: a later role change still changes how the companion fights. Three role words are kept as a spec instead, the same as naming that spec: `druid tank` (the bear), `druid dps` (the cat) and `shaman tank`; a later role change does not move those, `.bot spec` does. With no role word the tree is varied as before. A role word and a spec word that disagree, such as `paladin tank ret` or `druid tank cat`, are refused `bad-choice`); a tier (`t1`..`t7`, or a name such as `mc`); and `level=<n>` (or a bare number 12 or higher as the last word). The companion arrives at your level unless you ask otherwise, never more than `AiPlayerbot.HireMaxLevelAboveHirer` above you (default 0).

@@ -4,13 +4,20 @@
 // registration time. Built only with TORTOISEBOTS_SLICE1, like TbHire.cpp.
 #pragma once
 
+#include "TbCreatorAppearance.h"
+
 #include <string>
 #include <vector>
+
+class Player;
 
 namespace TortoiseBots
 {
 namespace hire
 {
+LookOptions CreatorOptions(Player* hirer, uint8_t race, uint8_t classId, uint8_t gender);
+std::string CreatorOptionLabel(uint32_t optionId, uint8_t locale);
+std::string CreatorChoiceLabel(uint32_t optionId, uint32_t choiceId, uint8_t locale);
 
 // Advertises `hiring` when hiring is enabled and `hire-anywhere` only when the fast path is allowed.
 void AdvertiseAddonCaps();

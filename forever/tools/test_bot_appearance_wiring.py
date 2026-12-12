@@ -11,7 +11,7 @@ race and gender can no longer be created with the same default look:
      appearance and puts it in the create info before `Player::Create`
   2 the roll reads ForeverCore's own customisation tables, checks the set with
      the core's appearance check and drops it on refusal (the default look)
-  3 nothing else writes customizations, so a relog or reseed keeps the look
+  3 only a validated explicit creator edit can change the look after creation
   4 the picker test exists and builds the header the module uses
 
 Run:
@@ -42,7 +42,8 @@ def body(text, start, end):
 class CreationPath(unittest.TestCase):
     def test_creation_rolls_the_appearance_before_the_core_makes_the_character(self):
         create = body(read(MGR), "std::string BotMgr::CreateCharacter(", "bool BotMgr::CreationInFlight(")
-        roll = create.index("RollAppearance(*pending->session, race, playerClass, gender, info);")
+        roll = create.index("if (!RollAppearance(*pending->session, race, playerClass, gender, info, look))")
+        self.assertIn('return "invalid appearance";', create[roll:create.index("player->Create(")])
         self.assertLess(roll, create.index("player->Create("))
         self.assertLess(create.index("info.UseNPE = false;"), roll)
 
@@ -54,13 +55,16 @@ class CreationPath(unittest.TestCase):
 
 class Roll(unittest.TestCase):
     def test_roll_reads_the_cores_customisation_data(self):
-        roll = body(read(MGR), "void RollAppearance(", "} // namespace")
-        self.assertIn("sDB2Manager.GetCustomiztionOptions(race, gender)", roll)
-        self.assertIn("sDB2Manager.GetCustomiztionChoices(option->ID)", roll)
+        options = body(read(MGR), "hire::LookOptions hire::AppearanceOptions(", "bool RollAppearance(")
+        self.assertIn("sDB2Manager.GetCustomiztionOptions(race, gender)", options)
+        self.assertIn("sDB2Manager.GetCustomiztionChoices(option->ID)", options)
+        roll = body(read(MGR), "bool RollAppearance(", "} // namespace")
+        self.assertIn("hire::AppearanceOptions(session, race, playerClass, gender)", roll)
+        self.assertIn("hire::ApplyLook(picked, look, groups)", roll)
         self.assertIn("appearance::PickOnePerGroup(", roll)
 
     def test_roll_checks_the_set_with_the_core_and_falls_back_to_the_default(self):
-        roll = body(read(MGR), "void RollAppearance(", "} // namespace")
+        roll = body(read(MGR), "bool RollAppearance(", "} // namespace")
         self.assertLess(roll.index("info.Customizations.emplace_back()"),
                         roll.index("session.NormalizeDependentChoices("))
         self.assertLess(roll.index("session.NormalizeDependentChoices("),
@@ -70,18 +74,30 @@ class Roll(unittest.TestCase):
 
 
 class StableLook(unittest.TestCase):
-    def test_the_look_is_written_only_at_creation(self):
+    def test_only_creation_and_authorized_creator_edit_write_the_look(self):
         hits = []
         for path in (ROOT / "forever/src").rglob("*.cpp"):
             text = read(path)
             if "Customizations" in text or "PickOnePerGroup" in text:
                 hits.append(path)
-        self.assertEqual(hits, [MGR])
+        provision = ROOT / "forever/src/host/hire/TbHireProvision.cpp"
+        self.assertCountEqual(hits, [MGR, provision])
+        source = read(provision)
+        edit = body(source, "static void HandleCreatorEdit(", 'addon::Ack(player, "creatoredit"')
+        self.assertEqual(source.count("->SetCustomizations("), 1)
+        write = edit.index("bot->SetCustomizations(")
+        self.assertLess(edit.index("!EditableHire(player, bot)"), write)
+        self.assertLess(edit.index("!bot->GetSession()->ValidateAppearance("), write)
+        self.assertLess(write, edit.index("bot->SaveToDB()"))
 
     def test_relog_and_reseed_do_not_reroll(self):
         mgr = read(MGR)
         self.assertEqual(mgr.count("appearance::PickOnePerGroup("), 1)
-        self.assertEqual(mgr.count("RollAppearance("), 2)  # the definition and its one call
+        self.assertEqual(mgr.count("RollAppearance("), 3)  # definition, preview and creation
+        preview = body(mgr, "hire::Look hire::ResolveCreatorLook(", "std::string BotMgr::CreateCharacter(")
+        self.assertIn("RollAppearance(session, race, classId, gender, info, look, existing)", preview)
+        self.assertNotIn("SetCustomizations(", preview)
+        self.assertNotIn("SaveToDB(", preview)
 
 
 class PickerTest(unittest.TestCase):

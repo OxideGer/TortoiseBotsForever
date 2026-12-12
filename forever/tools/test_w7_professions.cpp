@@ -27,6 +27,22 @@ static int g_failed = 0;
 
 int main()
 {
+    {
+        prof::CraftFacts bandage;
+        bandage.spellId = 3276;
+        bandage.known = true;
+        bandage.freeBagSlots = 1;
+        bandage.purpose = prof::CraftPurpose::Bandage;
+        bandage.isBandageOrConsumable = true;
+        bandage.reagents = { { 2589, 2, 2 } };
+        CHECK(prof::EvaluateCraftForSelf(bandage).allow, "Heavy Linen Bandage with exactly two cloth");
+        for (unsigned remaining : { 1u, 0u })
+        {
+            bandage.reagents.front().have = remaining;
+            auto decision = prof::EvaluateCraftForSelf(bandage);
+            CHECK(!decision.allow && std::strcmp(decision.code, "reagents") == 0, "stop batch when linen runs out");
+        }
+    }
     // 1. Failing case first: herb node needing skill 70 for a bot with skill 50 must skip with code=skill.
     {
         prof::GatherNodeFacts f;

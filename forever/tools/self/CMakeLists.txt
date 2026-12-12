@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.20)
+project(TortoiseBotsSelfTests LANGUAGES CXX)
+
+find_package(Catch2 3 REQUIRED)
+add_executable(self_tests ClassicLazyKey.cpp ClassicLazyLock.cpp ClassicLazyPress.cpp SelfControl.cpp)
+target_compile_features(self_tests PRIVATE cxx_std_20)
+if(MSVC)
+    target_compile_options(self_tests PRIVATE /utf-8)
+endif()
+target_link_libraries(self_tests PRIVATE Catch2::Catch2WithMain)
+enable_testing()
+add_test(NAME self_control_and_lazy COMMAND self_tests)

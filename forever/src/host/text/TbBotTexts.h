@@ -4,6 +4,7 @@
 // every lookup answers empty.
 #pragma once
 
+#include <cstdint>
 #include <map>
 #include <string>
 
@@ -12,6 +13,7 @@ namespace TortoiseBots
 namespace bottexts
 {
 
+std::string LocalizedReply(std::string const& msg, uint8_t locale);
 bool Enabled();
 void Load();
 

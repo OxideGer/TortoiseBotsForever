@@ -84,6 +84,13 @@ void LeaveGroupNow(Player* bot, bool backToFree)
 }
 } // namespace
 
+void RememberParty(Player* bot, ObjectGuid master)
+{
+    Group* group = bot ? bot->GetGroup() : nullptr;
+    if (group && group->IsMember(master))
+        Seen()[bot->GetGUID().GetCounter()] = {group->GetGUID(), master};
+}
+
 void Tick(Player* bot, bool ownedBot)
 {
     if (!bot || !bot->IsInWorld())

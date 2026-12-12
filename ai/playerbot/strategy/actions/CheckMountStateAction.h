@@ -31,8 +31,10 @@ namespace ai
         virtual bool Execute(Event& event) override;
         virtual bool isPossible() override { return true; }
         virtual bool isUseful() override;
+        bool ExecuteOrder(Player* requester, bool mount);
 
     private:
+        bool Eligible();
         bool CanMountInBg() const;
         float GetAttackDistance() const;
         // Break-even trip length (yards) for the best mount usable HERE:

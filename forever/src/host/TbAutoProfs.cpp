@@ -431,6 +431,12 @@ bool Enabled()
     return g_enabled;
 }
 
+bool TeachHireApprentice(Player* bot, std::uint32_t skillId)
+{
+    return bot && bot->GetLevel() >= PRIMARY_PROFESSION_MIN_LEVEL && prof::IsPrimaryProfession(skillId) &&
+        (bot->HasSkill(skillId) || LearnApprenticeSkill(bot, skillId, "hire"));
+}
+
 namespace
 {
 // The primary profession skill a first-rank row starts, read the way the core's own check reads it

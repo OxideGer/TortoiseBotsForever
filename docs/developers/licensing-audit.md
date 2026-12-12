@@ -67,3 +67,7 @@ Before publishing a binary or operating a combined network service:
 - [ ] Have the completed matrix reviewed by a qualified open-source licensing professional if the project will be publicly deployed or distributed.
 
 Until those checks are complete, the documentation must not state categorically that every standalone module source file is uniformly GPL-2.0 or that the combined binary is automatically AGPL-3.0 merely because the module's own grant is AGPL-3.0.
+
+## ForeverCore feature branch
+
+Behaviour references from OxideGer/ForeverCore-latest include creator (6ffdf9d318b), remote management (28f32298b2d), self control (f93319d5681), world bosses (0d5ad2a7e62), bandages (4bdf16e4273), instance seats (7e026954acf) and languages (fe1552ad4a2). The lazy rotation adapts the all-classes snapshot (93727f171c8), which incorporates the smart changes (ebbe5b12297). The source snapshot lists module-wide terms in src/modules/PlayerbotV2/NOTICE.md. LazyLock and LazyKey first appear in Karrz1 commits 7509ecbfcc1 and 909a69a07dc. LazyPress was added in OxideGer commit ebbe5b12297. The retained notice and licence are in forever/src/host/player/self. Each ClassicLazy test retains its original TrinityCore GPL-2.0-or-later header. This records the donor lineage without changing any licence. The separate core XP change derives from 61a0db61ac5 and is not part of this module.
