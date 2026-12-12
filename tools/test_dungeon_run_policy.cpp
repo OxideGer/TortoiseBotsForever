@@ -25010,8 +25010,8 @@ static void TestStrandedJoinRefusalIsPerSpot()
             CHECK(Tick(r, held).find("rescue ") == std::string::npos);
         CHECK(!r.strandOn && r.rescueJoinScanMs >= kRescueScanWaitMs);
         Facts moved = f;
-        moved.members[1].x = -330.0f;
-        moved.members[1].y = 190.0f;
+        moved.members[1].x = -385.0f;
+        moved.members[1].y = 135.0f;
         std::string order;
         bool asked = false;
         for (int i = 0; i < 4 && order.empty(); ++i)
@@ -25019,12 +25019,12 @@ static void TestStrandedJoinRefusalIsPerSpot()
             // Each tick: the new spot's read is asked for, and the glue answers it clear the tick after.
             Facts answer = moved;
             if (asked)
-                RescueReadAt(answer, -330.0f, 190.0f, -172.9f);
+                RescueReadAt(answer, -385.0f, 135.0f, -172.9f);
             order = Tick(r, answer);
-            asked = asked || (r.rescueScanWanted && r.rescueScanX == -330.0f && r.rescueScanY == 190.0f);
+            asked = asked || (r.rescueScanWanted && r.rescueScanX == -385.0f && r.rescueScanY == 135.0f);
         }
-        CHECK(order == "rescue from -960.0 620.0 -172.9 to -330.0 190.0 -172.9");
-        CHECK(r.strandOn && r.strandParty && r.strandPartyX == -330.0f && r.strandPartyY == 190.0f);
+        CHECK(order == "rescue from -960.0 620.0 -172.9 to -385.0 135.0 -172.9");
+        CHECK(r.strandOn && r.strandParty && r.strandPartyX == -385.0f && r.strandPartyY == 135.0f);
     }
     {
         // The group stays on the held spot: it is probed again after kRescueJoinReprobeMs, and a clear answer joins it.
