@@ -661,18 +661,16 @@ ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(PlayerbotAI* ai, Player
     f.dy = y;
     f.dz = z;
     // Codex r19: a ringed end point no longer frees the walk from the leash (that let a member walk INTO the ring past the edge). The
-    // policy clamps it to the ring's edge and still bounds it by the stand; the read's rings come along for that clamp.
+    // policy clamps it to the ring's edge and still bounds it by the stand; the read's rings come along for that clamp. r20: the rings
+    // are read for every destination (a clear end point can project the stand's edge point into a ring) and the judge takes the vector
+    // itself, so no pointer into it outlives the vector.
+    std::vector<StandLeashRingUnit> rings;
     if (source != StandLeashSource::Hazard && sPlayerbotAIConfig.avoidCreatureAuras)
     {
-        std::vector<StandLeashRingUnit> rings;
         if (ai::StandLeashEndRinged(ai, x, y, z, &rings))
-        {
             f.endPointRinged = true;
-            f.rings = rings.data();
-            f.ringCount = rings.size();
-        }
     }
-    return StandLeashJudgeMove(leash, f);
+    return StandLeashJudgeMove(leash, f, rings);
 }
 
 // A move that cannot state its route (a core chase, a lone point) with an idle unit in the read is no walk.

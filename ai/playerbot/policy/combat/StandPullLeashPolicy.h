@@ -420,7 +420,8 @@ namespace ai
         bool routeCrossesIdlePack = false;    // the guard (StandPullSupportWalkEntersIdlePack) over that route
         bool idlePackInRead = false;          // an idle pack is in the member's read at all (an unstated route is then no walk)
         bool endPointRinged = false;          // the end point lies in a creature keep-out ring (the glue's read)
-        StandLeashRingUnit const* rings = nullptr; // the member's ringed units (the glue's read), read only when endPointRinged
+        StandLeashRingUnit const* rings = nullptr; // the member's ringed units (the glue's read): the clamp reads them for a ringed end
+                                                   // point, and the stand's projected edge point is asked against them for any destination
         std::size_t ringCount = 0;
     };
 
@@ -514,12 +515,23 @@ namespace ai
         v.x = l.x + (tx - l.x) * k;
         v.y = l.y + (ty - l.y) * k;
         v.z = l.z + (f.dz - l.z) * k;
-        if (f.endPointRinged && StandLeashInRing(v.x, v.y, f.rings, f.ringCount))
-            return hold(); // the stand's edge point itself lies in the ring: no walk into it
+        if (StandLeashInRing(v.x, v.y, f.rings, f.ringCount))
+            return hold(); // the stand's edge point itself lies in a ring: no walk into it, ringed end point or not
         if (StandPullLeashDistance(f.bx, f.by, f.bz, v.x, v.y, v.z) <= kStandPullEdgeMarginYd)
             return hold(); // already on its edge point
         v.move = StandLeashMove::ToEdge;
         return v;
+    }
+
+    // The same judge for a caller that holds the rings in a vector: the list is bound for the whole call, so no pointer into it outlives
+    // the vector (the raw-list facts are for static tables). The vector is read here and nowhere after.
+    inline StandLeashMoveVerdict StandLeashJudgeMove(StandPullLeash const& l, StandLeashMoveFacts const& f,
+        std::vector<StandLeashRingUnit> const& rings)
+    {
+        StandLeashMoveFacts withRings = f;
+        withRings.rings = rings.data();
+        withRings.ringCount = rings.size();
+        return StandLeashJudgeMove(l, withRings);
     }
 
     // The one guarded route object (MovementActions.cpp: dispatched unchanged): the spline a guarded move launched is recorded with its

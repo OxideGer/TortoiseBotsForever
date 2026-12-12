@@ -761,11 +761,34 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         glue = body(REACH, "ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(", "\n}\n")
         self.assertIn("StandLeashEndRinged(ai, x, y, z, &rings)", glue)
         self.assertIn("f.endPointRinged = true;", glue)
-        self.assertIn("f.rings = rings.data();", glue)
-        self.assertIn("f.ringCount = rings.size();", glue)
         self.assertNotIn("verdict.move != StandLeashMove::Allow", glue)   # the ring read is no longer only for a held move
         ringed = body(REACH, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)")
         self.assertIn("*rings = units;", ringed)   # the clamp needs the rings the read can place
+
+    def test_the_ring_list_outlives_the_judge_call(self):
+        # Codex r20 high: the glue kept the ring vector inside the read's block and stored its data() in the facts, so the judge read
+        # freed storage for any ringed destination. The judge now takes the vector itself (bound for the whole call), and the glue's
+        # vector is declared before the read's block and never hands out a pointer.
+        glue = body(REACH, "ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(", "\n}\n")
+        self.assertLess(glue.index("std::vector<StandLeashRingUnit> rings;"), glue.index("if (source != StandLeashSource::Hazard"))
+        self.assertIn("return StandLeashJudgeMove(leash, f, rings);", glue)
+        self.assertNotIn("rings.data()", glue)
+        self.assertIn("inline StandLeashMoveVerdict StandLeashJudgeMove(StandPullLeash const& l, StandLeashMoveFacts const& f,\n        std::vector<StandLeashRingUnit> const& rings)", POLICY)
+        self.assertIn("withRings.rings = rings.data();", POLICY)
+        self.assertIn("return StandLeashJudgeMove(l, withRings);", POLICY)   # the overload is the call; no pointer escapes the call
+
+    def test_the_projected_edge_point_is_asked_against_the_rings(self):
+        # Codex r20 high: the stand's projected edge point was only asked against the rings when the requested end point was itself
+        # ringed. A clear destination 18 yd out projected to 5 yd, inside a ring 8 yd out that the destination was clear of. The
+        # projection is asked for every destination: no walk ends inside a ring, and no point that satisfies both is invented.
+        fn = body(POLICY, "inline StandLeashMoveVerdict StandLeashJudgeMove(")
+        self.assertNotIn("if (f.endPointRinged && StandLeashInRing", fn)
+        self.assertIn("if (StandLeashInRing(v.x, v.y, f.rings, f.ringCount))\n            return hold();", fn)
+        # the rings are read for every destination, not only a ringed one
+        glue = body(REACH, "ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(", "\n}\n")
+        self.assertNotIn("if (StandLeashEndRinged(ai, x, y, z, &rings))\n        {\n            f.rings", glue)
+        self.assertLess(glue.index("if (ai::StandLeashEndRinged(ai, x, y, z, &rings))"),
+                        glue.index("return StandLeashJudgeMove(leash, f, rings);"))
 
     def test_native_movement_is_gated_on_the_route_it_walks(self):
         # Codex r19 high: the gate and the supervision asked a path to the TARGET. A follow walks to its formation slot and a chase to
