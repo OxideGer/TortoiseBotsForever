@@ -125,6 +125,8 @@ void Queue::Push(ActionBasket *action)
                 continue;
             }
             iter = actions.erase(iter);
+            // A folded basket's loan ends with the fold: it ranks by its own relevance and event like any other request.
+            queued->restoreLent();
             uint32_t const queuedSeen = queued->getLastSeenTick();
             MergeIntoEntry(basket, queued);
             basket->setLastSeenTick(queuedSeen);
@@ -136,6 +138,22 @@ void Queue::Push(ActionBasket *action)
             return;
         }
 		actions.push_back(action);
+    }
+}
+
+void Queue::MarkLoan(std::string const& name, float ownRelevance, const Event& ownEvent, uint32_t tick)
+{
+    bool const switchOn = SchoolSwitchOn();
+    std::string_view const entry = QueueEntry(name, switchOn);
+    for (ActionBasket* basket : actions)
+    {
+        // Only the chain-owned requeue (an Again or other chain basket ranked above the chain's own) holds a loan.
+        if (entry == QueueEntry(basket->getAction()->getName(), switchOn) && IsChainOrigin(basket->getOrigin()) &&
+            basket->getRelevance() > ownRelevance)
+        {
+            basket->markLoan(ownRelevance, ownEvent, tick);
+            return;
+        }
     }
 }
 

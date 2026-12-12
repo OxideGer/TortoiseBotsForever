@@ -393,6 +393,11 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
             float relevance = basket->getRelevance(), oldRelevance = relevance; // just for reference
             bool skipPrerequisites = basket->isSkipPrerequisites();
             Event event = basket->getEvent();
+            // A lent entry ran at the lender's rank and event this tick. When it is requeued below (a prerequisite
+            // retry), the requeue carries the same one-tick loan, so next tick it ranks as the chain asked.
+            bool const wasLent = basket->isLent();
+            float const ownRelevance = basket->getOwnRelevance();
+            Event const ownEvent = basket->getOwnEvent();
             if (minimal && (relevance < 100))
             {
                 // Queue::Peek returns the highest relevance basket, so every
@@ -509,7 +514,10 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
                     if (relevance < oldRelevance && peekAction && peekAction->getRelevance() > relevance) //Relevance changed. Try again.
                     {
                         modifiedActions.push_back(action);
+                        std::string const againName = actionNode->getName();
                         PushAgain(actionNode, relevance, event);
+                        if (wasLent)
+                            queue.MarkLoan(againName, ownRelevance, ownEvent, tick);
                         continue;
                     }
 
@@ -526,7 +534,10 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
                         {
                             NoteOutcome(action, 'P');
                             actionExecutionListeners.Outcome(action, ActionOutcome::Prereq, event, oldRelevance, relevance);
+                            std::string const againName = actionNode->getName();
                             PushAgain(actionNode, relevance + 0.01, event);
+                            if (wasLent)
+                                queue.MarkLoan(againName, ownRelevance, ownEvent, tick);
                             continue;
                         }
                     }

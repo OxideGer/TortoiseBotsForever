@@ -25,6 +25,8 @@ public:
 	void Push(ActionBasket *action);
 	ActionNode* Pop(ActionBasket* action = nullptr);
     ActionBasket* Peek();
+    // A chain-owned entry requeued from a lent one (prerequisite retry) takes over the loan, see ActionBasket::markLoan.
+    void MarkLoan(std::string const& name, float ownRelevance, const Event& ownEvent, uint32_t tick);
 	int Size();
 	void RemoveExpired();
     // Removes and deletes every basket the predicate returns true for. The

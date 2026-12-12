@@ -266,6 +266,14 @@ namespace ai
             if (lent && ownRelevance < ownRel) { ownRelevance = ownRel; ownEvent = ownEv; }
         }
         bool isLent() const { return lent; }
+        float getOwnRelevance() const { return ownRelevance; }
+        Event getOwnEvent() const { return ownEvent; }
+        // The requeue of a lent entry (a prerequisite retry) carries the same loan: the chain's own state comes back
+        // with the lender's tick, so a retry never turns the loan into the entry's own rank and event.
+        void markLoan(float own, const Event& ownEv, uint32_t tick)
+        {
+            lent = true; ownRelevance = own; ownEvent = ownEv; lentTick = tick;
+        }
         uint32_t getLentTick() const { return lentTick; }
         void restoreLent() { if (lent) { relevance = ownRelevance; event = ownEvent; lent = false; } }
         // The entry's owner replaced the loan: keep the owner's relevance and event, drop the snapshot.

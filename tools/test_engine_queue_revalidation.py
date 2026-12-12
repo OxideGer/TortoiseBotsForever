@@ -157,6 +157,12 @@ class SourceWiringTest(unittest.TestCase):
         self.assertIn("basket->getLentTick() < action->getCreatedTick()", push)
         self.assertLess(push.index("basket->restoreLent();"), push.index("basket->getRelevance() < action->getRelevance()"))
         self.assertIn("basket->clearLent();", push)
+        # A prerequisite retry of a lent entry carries the loan (both PushAgain sites), and the reload fold ends a
+        # folded basket's loan before merging it.
+        engine = function_body(ENGINE_CPP.read_text(), "bool Engine::DoNextAction(")
+        self.assertEqual(engine.count("queue.MarkLoan(againName, ownRelevance, ownEvent, tick);"), 2)
+        fold_body = function_body(QUEUE_CPP.read_text(), "void Queue::Push(")
+        self.assertLess(fold_body.index("queued->restoreLent();"), fold_body.index("MergeIntoEntry(basket, queued);"))
         queue = QUEUE_CPP.read_text()
         fold = function_body(queue, "void Queue::Push(")
         self.assertIn("MergeIntoEntry(basket, queued);", fold)
@@ -267,6 +273,14 @@ class SimQueue:
             return
         self.baskets.append(Basket(name, relevance, origin, self.tick, source,
                                    self.now_ms, self.tick, skip, slot, event=event))
+
+    def requeue_again(self, name, relevance, event, own_relevance, own_event):
+        """Engine::DoNextAction after a prerequisite: PushAgain, then Queue::MarkLoan carries the loan over."""
+        self.push(name, relevance, AGAIN, event=event)
+        basket = [b for b in self.baskets if b.name == name][0]
+        if basket.origin in CHAINS and basket.relevance > own_relevance:
+            basket.own_relevance, basket.own_event = own_relevance, own_event
+            basket.lent, basket.lent_tick = True, self.tick
 
     def revalidate(self, source_active):
         kept = []
@@ -619,6 +633,29 @@ class CarriedBasketTest(unittest.TestCase):
         sim.begin()
         sim.revalidate(lambda src: False)
         self.assertEqual((sim.baskets[0].relevance, sim.baskets[0].event), (20, "order"))
+
+    def test_prerequisite_retry_keeps_the_one_tick_loan(self):
+        """Codex r6: a lent entry (30, trigger event) pops, queues its prerequisite and requeues itself; the
+        prerequisite uses the tick, the lender is absent next tick: the retry ranks at the chain's own 10 with the
+        chain's event, not at the borrowed 30 with the old trigger payload."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="first")
+        sim.push("pull action", 10, CONTINUER, event="chain")
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="lent")
+        lent = sim.baskets[0]
+        own_relevance, own_event = lent.own_relevance, lent.own_event
+        self.assertEqual((own_relevance, own_event), (10, "chain"))
+        sim.pop("pull action")                                       # popped at the lent rank
+        sim.push("reach pull", 30.02, PREREQUISITE, event="lent")
+        sim.requeue_again("pull action", 30.01, "lent", own_relevance, own_event)
+        self.assertEqual(sim.pop("reach pull").name, "reach pull")   # the prerequisite consumes the tick
+        sim.begin()                                                  # the lender is absent
+        sim.revalidate(lambda src: False)
+        retry = sim.baskets[0]
+        self.assertEqual((retry.name, retry.relevance, retry.event), ("pull action", 10, "chain"))
+        self.assertEqual(retry.origin, AGAIN)
 
     def test_stale_trigger_only_entry_is_still_dropped(self):
         """Only an entry nothing but a stale trigger wants is dropped (the w26 protection stays)."""
