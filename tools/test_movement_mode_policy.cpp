@@ -18,6 +18,7 @@
 using ai::DefaultFollowIsWander;
 using ai::IsMovementModeStrategy;
 using ai::NeedsDefaultMovementMode;
+using ai::SightHoldPersistable;
 using ai::StoredStrategyRows;
 
 // True when a stored "+a,+b,..." strategy row holds a movement mode.
