@@ -68648,6 +68648,329 @@ static void TestFleeTowardAnUnpulledPackIsNoChase()
     CHECK(Tick(p, h).compare(0, 7, "attack ") != 0); // and not ordered again
 }
 
+// Maraudon orange step 69 (live run maro-s1-0718): a full-rest row's party was jumped, the tank stood out of combat
+// (no stay, no order) for 110 s while a vine casting from its camp and two Sisters killed four members. On a rest row
+// the tank takes the mob that hits a party member within 25 yd (a caster standing at a plan pack none of whose units fights us is left to the
+// party, so the tank is not walked into it); a pack that does not hit the party is
+// no pick, and a runner at 3 % is never chased into its pack.
+static DungeonPlan RestFullPlan()
+{
+    DungeonPlan plan;
+    PlanStep rest;
+    rest.kind = PlanStepKind::Rest;
+    rest.flags = ai::kPlanFlagRestFull;
+    plan.steps = {rest, Step(PlanStepKind::Move, 20, 0, 0)};
+    return plan;
+}
+
+static Facts RestFightParty()
+{
+    Facts f = Party(0);
+    f.leadIsTank = true;
+    f.leadStaying = false; // the rest row: the tank holds no stay
+    f.leadX = -30.0f;      // the rest spot, well off the plan's later rows
+    f.minHealthPct = 60;
+    f.minHealerManaPct = 60;
+    f.minManaPct = 60;
+    return f;
+}
+
+static void TestRestRowFightTankTakesTheMobOnTheParty()
+{
+    DungeonPlan plan = RestFullPlan();
+    // A mob in melee reach of the priest (a Sister), 14 yd from the tank.
+    UnitFact vine = Hitter(6, 11794, 14.0f, true);
+    {
+        Run r = Start(&plan);
+        Facts f = RestFightParty();
+        CHECK(Tick(r, f) == "rest");
+        CHECK(r.step == 0 && RestWaitRow(r));
+        f.anyInCombat = true;
+        f.partyAttackers = {vine};
+        CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+        // A healer's mob goes at once (kGuardHealerWaitMs 0).
+        CHECK(Tick(r, f) == "attack 6 Tanky");
+        CHECK(r.guardOrders == 1);
+    }
+    // A mob on a DPS: the guard waits kGuardWaitMs, then sends the tank.
+    {
+        Run r = Start(&plan);
+        Facts f = RestFightParty();
+        CHECK(Tick(r, f) == "rest");
+        f.anyInCombat = true;
+        UnitFact sister = Hitter(7, 11794, 12.0f, false);
+        f.partyAttackers = {sister};
+        CHECK(Tick(r, f).find("attack 7") == std::string::npos);
+        CHECK(Tick(r, f, kGuardWaitMs) == "attack 7 Tanky");
+    }
+    // A caster farther than kRestGuardYd from the tank is left to the DPS: it cannot draw the tank into an un-pulled pack.
+    {
+        Run r = Start(&plan);
+        Facts f = RestFightParty();
+        CHECK(Tick(r, f) == "rest");
+        UnitFact farVine = vine;
+        farVine.distLead = kRestGuardYd + 5.0f; // a melee mob this far off hits a bot out of the tank's rest spot
+        f.anyInCombat = true;
+        f.partyAttackers = {farVine};
+        CHECK(GuardTarget(r, f) == nullptr);
+        f.partyAttackers[0].distLead = kRestGuardYd - 1.0f;
+        CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+    }
+    // A caster hitting the priest 16 yd from the tank at x=10. The plan's later pull row holds entries {9999} (an idle camp) at
+    // packX: a caster 20 yd from it is taken; one at the camp (2 yd or 15 yd off) is left alone, it belongs to no pack that fights us.
+    for (float packX : {30.0f, 12.0f, 25.0f})
+    {
+        DungeonPlan camp = RestFullPlan();
+        camp.steps.push_back(PullStep(packX, {9999}));
+        Run r = Start(&camp);
+        Facts f = RestFightParty();
+        CHECK(Tick(r, f) == "rest");
+        UnitFact caster = Hitter(8, 12220, 16.0f, true);
+        caster.castingAtRange = true;
+        caster.x = 10.0f;
+        f.anyInCombat = true;
+        f.partyAttackers = {caster};
+        if (packX == 30.0f)
+        {
+            CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+            CHECK(Tick(r, f) == "attack 8 Tanky");
+        }
+        else
+        {
+            CHECK(GuardTarget(r, f) == nullptr);
+            for (int i = 0; i < 5; ++i)
+                CHECK(Tick(r, f, kGuardWaitMs).find("attack 8") == std::string::npos);
+            // The same unit in melee reach of its victim is a melee mob: taken.
+            f.partyAttackers[0].castingAtRange = false;
+            CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+        }
+    }
+    // A rooted vine of a later row attacking the priest (Maraudon orange step 69): its own row's pack is engaged once it
+    // attacks, so it is taken at its camp; the leash still holds.
+    {
+        DungeonPlan camp = RestFullPlan();
+        camp.steps.push_back(PullStep(12, {12220}));
+        Run r = Start(&camp);
+        Facts f = RestFightParty();
+        CHECK(Tick(r, f) == "rest");
+        UnitFact vine = Hitter(8, 12220, 16.0f, true);
+        vine.castingAtRange = true;
+        vine.x = 10.0f;
+        f.anyInCombat = true;
+        f.partyAttackers = {vine};
+        CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+        CHECK(Tick(r, f) == "attack 8 Tanky");
+        f.partyAttackers[0].distLead = kRestGuardYd + 1.0f;
+        CHECK(GuardTarget(r, f) == nullptr);
+    }
+    // An earlier row left uncleared (skipped) is a pack like a later one; one the run cleared is dead and counts for nothing.
+    for (bool skipped : {true, false})
+    {
+        DungeonPlan done;
+        done.steps = {PullStep(12, {9999}), RestFullPlan().steps[0]};
+        Run r = Start(&done);
+        r.step = 1;
+        if (skipped)
+            r.notCleared.insert(0);
+        Facts f = RestFightParty();
+        UnitFact caster = Hitter(8, 12220, 16.0f, true);
+        caster.castingAtRange = true;
+        caster.x = 10.0f;
+        f.anyInCombat = true;
+        f.partyAttackers = {caster};
+        CHECK(RestWaitRow(r));
+        CHECK((GuardTarget(r, f) == nullptr) == skipped);
+        // A unit of that skipped pack attacking us engages it: the caster is taken.
+        if (skipped)
+        {
+            UnitFact own = Hitter(9, 9999, 13.0f, false);
+            own.x = 11.0f;
+            f.partyAttackers.push_back(own);
+            CHECK(GuardTarget(r, f) != nullptr);
+        }
+    }
+    // wait_clear and wait_object rows watch too.
+    for (PlanStepKind k : {PlanStepKind::WaitClear, PlanStepKind::WaitObject})
+    {
+        DungeonPlan wait;
+        wait.steps = {Step(k, 0, 0, 0), Step(PlanStepKind::Move, 20, 0, 0)};
+        Run r = Start(&wait);
+        Facts f = RestFightParty();
+        f.anyInCombat = true;
+        f.partyAttackers = {vine};
+        CHECK(RestWaitRow(r));
+        CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+    }
+}
+
+// The leash and the pack rule belong to the rest-row watch alone: with the tank on stay (the older guard) a mob on the healer 30 yd
+// off is still picked, and a caster beside an unrelated later row that overlaps the rest spot is taken.
+static void TestRestRowLeashIsOnlyTheRestWatch()
+{
+    DungeonPlan plan = RestFullPlan();
+    {
+        Run r = Start(&plan);
+        Facts f = RestFightParty();
+        CHECK(Tick(r, f) == "rest");
+        f.anyInCombat = true;
+        UnitFact farMob = Hitter(6, 11794, 30.0f, true);
+        f.partyAttackers = {farMob};
+        CHECK(GuardTarget(r, f) == nullptr); // the rest watch's leash
+        f.leadStaying = true;                // the same fight with the tank on stay: the old reach
+        CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+    }
+    {
+        DungeonPlan overlap = RestFullPlan();
+        overlap.steps.push_back(PullStep(5, {9999})); // an unrelated later row at the rest spot
+        Run r = Start(&overlap);
+        Facts f = RestFightParty();
+        f.leadX = 0.0f;
+        CHECK(Tick(r, f) == "rest");
+        UnitFact caster = Hitter(8, 12220, 16.0f, true);
+        caster.castingAtRange = true;
+        caster.x = 10.0f;
+        f.anyInCombat = true;
+        f.partyAttackers = {caster};
+        CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+    }
+}
+
+// A run started mid-plan never visited the rows before its start step: their packs may stand alive, so a roaming caster beside one
+// is left alone (a row the run walked and cleared is dead). The raid healer fallback keeps the rest watch's leash too.
+static void TestRestRowUnvisitedEarlierPackAndHealerFallbackLeash()
+{
+    for (bool placed : {true, false})
+    {
+        DungeonPlan done;
+        done.steps = {PullStep(12, {9999}), RestFullPlan().steps[0]};
+        Run r = Start(&done);
+        r.step = 1;
+        r.startStep = placed ? 1 : 0; // placed at the rest row: row 0 was never visited
+        Facts f = RestFightParty();
+        UnitFact caster = Hitter(8, 12220, 16.0f, true);
+        caster.castingAtRange = true;
+        caster.x = 10.0f;
+        f.anyInCombat = true;
+        f.partyAttackers = {caster};
+        CHECK((GuardTarget(r, f) == nullptr) == placed);
+    }
+    {
+        DungeonPlan plan = RestFullPlan();
+        Run r = Start(&plan);
+        Facts f = RestFightParty();
+        UnitFact add = Hitter(9, 11794, 30.0f, true);
+        f.partyAttackers = {add};
+        CHECK(GuardPickHealerAdd(r, f, true) == nullptr);   // the rest watch's leash holds for the fallback
+        CHECK(GuardPickHealerAdd(r, f, false) == &f.partyAttackers[0]); // outside the rest watch: the old 40 yd reach
+        f.partyAttackers[0].distLead = 20.0f;
+        CHECK(GuardPickHealerAdd(r, f, true) == &f.partyAttackers[0]);
+    }
+}
+
+// A raid's trash fight on a rest row with the lead bot dead: the off-tanks' pick keeps the rest watch's 25 yd leash too.
+static void TestRestRowDeadLeadRaidPickKeepsTheLeash()
+{
+    DungeonPlan plan = RestFullPlan();
+    Run r = Start(&plan);
+    Facts f = RestFightParty();
+    f.raid.on = true;
+    f.raid.offTanksAlive = {"Offtank"};
+    f.leadAlive = false;
+    f.anyInCombat = true;
+    UnitFact mob = Hitter(6, 11794, 30.0f, false);
+    f.partyAttackers = {mob};
+    CHECK(RaidTrashOffTanks(r, f));
+    CHECK(GuardTarget(r, f) == nullptr);
+    f.partyAttackers[0].distLead = 20.0f;
+    CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+}
+
+// Phase::Rest is also entered on pull and boss rows (a pre-pull rest, the healer-mana hold): only a rest/wait row's own kind
+// puts the tank on the guard, so those rows keep their guard (a tank not on stay is not drawn off by a mob on the party).
+static void TestRestPhaseOnAPullOrBossRowDoesNotDrawTheTank()
+{
+    UnitFact vine = Hitter(6, 12220, 14.0f, true);
+    DungeonPlan pull;
+    pull.steps = {Step(PlanStepKind::Move, 0), PullStep(40, {10471, 10470})};
+    DungeonPlan boss;
+    boss.steps = {Step(PlanStepKind::Move, 0), Step(PlanStepKind::Boss, 40, 0, 0)};
+    for (DungeonPlan* plan : {&pull, &boss})
+    {
+        Run r = Start(plan);
+        r.step = 1;
+        r.phase = Phase::Rest;
+        Facts f = RestFightParty();
+        f.anyInCombat = true;
+        f.partyAttackers = {vine};
+        CHECK(!RestWaitRow(r));
+        CHECK(GuardTarget(r, f) == nullptr);
+        r.phase = Phase::Wait;
+        CHECK(GuardTarget(r, f) == nullptr);
+    }
+}
+
+static void TestRestRowFightLeavesAnIdlePackAlone()
+{
+    DungeonPlan plan = RestFullPlan();
+    Run r = Start(&plan);
+    Facts f = RestFightParty();
+    CHECK(Tick(r, f) == "rest");
+    // A pack standing near that has not been aggroed: not hitting the party, no attacker of it.
+    UnitFact idle1 = Unit(40, 12220, 20.0f);
+    idle1.hostile = true;
+    idle1.attackable = true;
+    UnitFact idle2 = Unit(41, 11794, 22.0f);
+    idle2.hostile = true;
+    idle2.attackable = true;
+    f.units = {idle1, idle2};
+    f.anyInCombat = true;
+    f.partyAttackers.clear();
+    CHECK(GuardTarget(r, f) == nullptr);
+    for (int i = 0; i < 5; ++i)
+    {
+        std::string const o = Tick(r, f, kGuardWaitMs);
+        CHECK(o.find("attack 40") == std::string::npos && o.find("attack 41") == std::string::npos);
+    }
+    // One of them hits the priest: it is taken, the idle one is not named.
+    UnitFact hit = Hitter(40, 12220, 20.0f, true);
+    f.partyAttackers = {hit};
+    CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+    CHECK(Tick(r, f) == "attack 40 Tanky");
+}
+
+static void TestRestRowFightNoChaseOfARunnerIntoItsPack()
+{
+    DungeonPlan plan = RestFullPlan();
+    Run r = Start(&plan);
+    Facts f = RestFightParty();
+    CHECK(Tick(r, f) == "rest");
+    // The lasher fled at 3 %; a pack stands 25 yd past it (aggro reach 19 yd: reach + 8 holds the runner).
+    UnitFact runner = Unit(77, 4442, 10);
+    runner.hostile = true;
+    runner.attackable = true;
+    runner.engaged = true;
+    runner.hitsParty = true;
+    runner.fleeing = true;
+    runner.x = 20.0f;
+    runner.maxHealth = 100;
+    runner.health = 3;
+    f.units = {runner};
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    f.fleeReadGuid = 77;
+    StandPackReach pack;
+    pack.guid = 900;
+    pack.entry = 4519;
+    pack.x = 45.0f;
+    pack.reachYd = 19.0f;
+    f.fleeReach = {pack};
+    f.anyInCombat = true;
+    CHECK(Tick(r, f).compare(0, 7, "attack ") != 0);
+    CHECK(r.fleeChaseGuid == 0 && r.note.find("finish 4442") == std::string::npos);
+    // The runner is no guard pick either (it hits nobody now): the guard sends nothing at it.
+    CHECK(GuardTarget(r, f) == nullptr);
+}
+
 // A pack read that never answers (the lead dead, an unloaded grid, a cut list) does not hold the fight on an empty
 // order every tick: after 2 s the normal fight path goes on (here the kill_first focus), and out of combat the chase's
 // pending round settles at its ceiling instead of never.
@@ -75350,6 +75673,13 @@ int main()
     TestFleeingUnitPastTheLeashIsNoChase();
     TestFleeLeashStaysAtTheStepPoint();
     TestFleeTowardAnUnpulledPackIsNoChase();
+    TestRestRowFightTankTakesTheMobOnTheParty();
+    TestRestPhaseOnAPullOrBossRowDoesNotDrawTheTank();
+    TestRestRowLeashIsOnlyTheRestWatch();
+    TestRestRowDeadLeadRaidPickKeepsTheLeash();
+    TestRestRowUnvisitedEarlierPackAndHealerFallbackLeash();
+    TestRestRowFightLeavesAnIdlePackAlone();
+    TestRestRowFightNoChaseOfARunnerIntoItsPack();
     TestFleeReadThatNeverAnswersFallsThrough();
     TestAChasedRunnerDespawnedAliveCountsTheRound();
     TestGuardGoesBeforeAFleeingTarget();

@@ -30969,6 +30969,81 @@ inline bool GuardLeavesCampAlone(const UnitFact& u)
     return u.castingAtRange && u.campIdle > 0 && u.distLead > kGuardNoWalkYd;
 }
 
+// The current step is a rest or wait row (`rest`, `wait_clear`, `wait_object`): the party sits or stands about with no pull in
+// hand, and the tank holds no stay and has no order, so a fight that comes to it finds it idle. Maraudon orange step 69 (live run
+// maro-s1-0718): a rest row's party was jumped, the tank stood out of combat 110 s while four members died. Only the step's
+// kind counts: Phase::Rest and Phase::Wait are also entered on pull, boss and task rows (a pre-pull rest, a use-on's wait), which
+// keep the guard they had.
+inline bool RestWaitRow(const Run& r)
+{
+    const PlanStep* const s = Current(r);
+    return s && (s->kind == PlanStepKind::Rest || s->kind == PlanStepKind::WaitClear || s->kind == PlanStepKind::WaitObject);
+}
+// The guard watches ONLY because the run is on such a row: the tank holds no stay and none of the older reasons for the watch
+// stands (a focus, an engage on arrival). The leash and the pack rule below belong to this watch alone; with the tank on stay, or
+// a focus or an engage out, the guard keeps its old reach (kGuardYd, no plan read) on a rest row too.
+inline bool RestWatch(const Run& r, const Facts& f)
+{
+    return RestWaitRow(r) && !f.leadStaying && r.engageGuid == 0 && r.focusGuid == 0 && !r.focusUnstayed;
+}
+// On such a row the guard picks only a mob within this of the tank (idle at the party's rest spot) ...
+constexpr float kRestGuardYd = 25.0f;
+// ... and never a caster that hits from where it stands (castingAtRange) inside a pack of the plan that has not engaged us: the tank
+// would walk into it. The host reads no unit list on a rest row (campIdle is not read live), so the plan decides. The packs are
+// the pull and boss rows after the current step and the earlier ones left uncleared (notCleared: skipped, out of reach; the
+// deferred pulls and their give-ups); a row the run cleared is a dead pack and counts for nothing. A pack is unpulled only while
+// NONE of its units is in combat with the party (a unit of the row's entries within its reach, on the party's attackers, the
+// engaged list or the lead bot's own): once one attacks, the pack is engaged and its attackers are taken, at their camp too (the
+// leash above still holds). Maraudon orange step 69: the Constrictor Vines are rooted, they never walk to the party (their
+// roots reach 30 yd), so the vines that killed the priest stood at their own later row; they attacked, so the pack was engaged.
+// A caster near a pack none of whose units fights us (a wanderer beside an idle camp) is left to the party. A mob in melee
+// reach of its victim is taken as on any row.
+inline bool PackRowHasEntry(const PlanStep& s, std::uint32_t entry)
+{
+    return s.entry == entry || std::find(s.entries.begin(), s.entries.end(), entry) != s.entries.end() ||
+        std::find(s.tacticEntries.begin(), s.tacticEntries.end(), entry) != s.tacticEntries.end();
+}
+inline bool PackRowEngaged(const PlanStep& s, float reachYd, const Facts& f)
+{
+    auto const fights = [&s, reachYd](const UnitFact& a)
+    {
+        return a.hostile && PackRowHasEntry(s, a.entry) && ai::PlanDistance(a.x, a.y, a.z, s.x, s.y, s.z) <= reachYd;
+    };
+    for (const UnitFact& a : f.partyAttackers)
+        if (fights(a))
+            return true;
+    for (const UnitFact& a : f.engagedUnits)
+        if (fights(a))
+            return true;
+    return f.leadHasAttacker && fights(f.leadAttacker);
+}
+inline bool RestGuardLeavesAlone(const Run& r, const Facts& f, const UnitFact& u)
+{
+    if (u.distLead > kRestGuardYd)
+        return true;
+    if (!u.castingAtRange || !r.plan)
+        return false;
+    for (std::size_t i = 0; i < r.plan->steps.size(); ++i)
+    {
+        const PlanStep& s = r.plan->steps[i];
+        if (s.kind != PlanStepKind::Pull && s.kind != PlanStepKind::Boss)
+            continue;
+        if (i == r.step)
+            continue;
+        // A row before the run's start step was never visited (a run started mid-plan, a placed run): its pack may stand alive.
+        if (i < r.step && i >= r.startStep && !r.notCleared.count(i) && std::find(r.deferredPulls.begin(), r.deferredPulls.end(), i) == r.deferredPulls.end() &&
+            std::find(r.deferGivenUp.begin(), r.deferGivenUp.end(), i) == r.deferGivenUp.end())
+            continue; // an earlier row the run walked and cleared: a dead pack
+        float const reach = std::max(kGuardCampYd, s.radius);
+        // A row the tank itself stands in is no camp it would walk into (the rest spot overlaps an unrelated row's point).
+        if (f.leadAlive && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= reach)
+            continue;
+        if (ai::PlanDistance(u.x, u.y, u.z, s.x, s.y, s.z) <= reach && !PackRowEngaged(s, reach, f))
+            return true;
+    }
+    return false;
+}
+
 // A raid's trash fight: the guard hands a loose mob to an off-tank instead of
 // the lead bot, which holds its stand for the boss. Never on a boss step or a
 // boss of the plan's fight (EngagedPlanBoss), never in a hold or an event, and
@@ -31955,7 +32030,7 @@ inline bool RaidBossLeadJoin(Run& r, const Facts& f, std::uint32_t dt, std::stri
 // the lead bot, not running home or polymorphed; in a raid trash fight never one an off-tank holds; and none the run
 // already capped, holds, or a caster the tank would have to walk to its own camp for. `holdRadius` > 0 bounds the pick
 // to a hold's area.
-inline bool GuardEligible(const UnitFact& u, float holdRadius, const Run* capped, const Run* ccRun, bool raidTrash)
+inline bool GuardEligible(const UnitFact& u, float holdRadius, const Run* capped, const Run* ccRun, bool raidTrash, const Facts* facts = nullptr, bool restWatch = false)
 {
     if (!u.hostile || !u.attackable || u.evading || u.polymorphed || !u.hitting || u.distLead > kGuardYd)
         return false;
@@ -31968,13 +32043,15 @@ inline bool GuardEligible(const UnitFact& u, float holdRadius, const Run* capped
         return false;
     if (holdRadius <= 0.0f && GuardLeavesCampAlone(u))
         return false;
+    if (holdRadius <= 0.0f && capped && restWatch && facts && RestGuardLeavesAlone(*capped, *facts, u))
+        return false;
     if (holdRadius > 0.0f && (u.distSpot < 0.0f || u.distSpot > holdRadius))
         return false;
     return true;
 }
 
 inline const UnitFact* GuardPick(const Facts& f, float holdRadius, const Run* capped = nullptr, const Run* ccRun = nullptr,
-    bool raidTrash = false, bool skipHealer = false)
+    bool raidTrash = false, bool skipHealer = false, bool restWatch = false)
 {
     // The run whose plan the totem skip reads: every live call passes its own run here (the tests' bare picks have no
     // plan, and a totem is then no kill_first unit).
@@ -31987,7 +32064,7 @@ inline const UnitFact* GuardPick(const Facts& f, float holdRadius, const Run* ca
         // tank's, and it is skipped.
         if (raidTrash && !f.raid.offTanksAlive.empty() ? OffTankSkipsUnit(plan, f, u) : TankSkipsUnit(plan, f, u))
             continue;
-        if (!GuardEligible(u, holdRadius, capped, ccRun, raidTrash))
+        if (!GuardEligible(u, holdRadius, capped, ccRun, raidTrash, &f, restWatch))
             continue;
         if (skipHealer && u.victimHealer)
             continue;
@@ -32013,7 +32090,7 @@ inline const UnitFact* GuardPick(const Facts& f, float holdRadius, const Run* ca
 // the ones the healer guard already covers (a ranged dps on it, or a free one in reach) and the ones the run caps or
 // holds (its order budget, its cc, the kill_first focus), and never a mob on the main tank itself or one an off-tank
 // holds. Null when every add on a healer is covered.
-inline const UnitFact* GuardPickHealerAdd(const Run& r, const Facts& f)
+inline const UnitFact* GuardPickHealerAdd(const Run& r, const Facts& f, bool restWatch = false)
 {
     std::unordered_set<std::string> const taken = HealerGuardTaken(r);
     const UnitFact* best = nullptr;
@@ -32022,7 +32099,7 @@ inline const UnitFact* GuardPickHealerAdd(const Run& r, const Facts& f)
         // A tank_ignore unit is the off-tanks' fallback only: with none alive the pick would be the main tank's last
         // resort, so it is skipped and another healer add gets that resort.
         bool const skip = f.raid.offTanksAlive.empty() ? TankSkipsUnit(r.plan, f, u) : OffTankSkipsUnit(r.plan, f, u);
-        if (!u.victimHealer || u.victimLead || skip || !GuardEligible(u, 0.0f, &r, &r, true))
+        if (!u.victimHealer || u.victimLead || skip || !GuardEligible(u, 0.0f, &r, &r, true, &f, restWatch))
             continue;
         if (GuardHeldByRun(r, u.guid) || r.healerGuardDps.count(u.guid) || HealerGuardHasFreeDps(r, f, u, taken))
             continue;
@@ -32073,15 +32150,15 @@ inline const UnitFact* GuardTarget(const Run& r, const Facts& f)
     // held do not stay on the healers (ZG walk 22 test2 r4 step 99: the Mad Voidwalkers went to nobody once the
     // main tank died). Nobody's stand: no guard return; the engage on arrival is the acting off-tank's (EngageTarget).
     if (!f.leadAlive)
-        return RaidTrashOffTanks(r, f) ? GuardPick(f, 0.0f, &r, &r, true) : nullptr;
+        return RaidTrashOffTanks(r, f) ? GuardPick(f, 0.0f, &r, &r, true, false, RestWatch(r, f)) : nullptr;
     // Watching: fightOrders too, so a refill (guardOrders and engageOrders back
     // to 0) does not end the watch the earlier orders started.
     if (!f.leadIsTank ||
         !(f.leadStaying || r.guardOrders > 0 || r.guardPicks > 0 || r.fightOrders > 0 || r.engageGuid != 0 || r.focusGuid != 0 ||
-            r.focusUnstayed) ||
+            r.focusUnstayed || RestWatch(r, f)) ||
         f.carrier.empty() || InEvent(r))
         return nullptr;
-    return GuardPick(f, 0.0f, &r, &r, RaidTrashFight(r, f));
+    return GuardPick(f, 0.0f, &r, &r, RaidTrashFight(r, f), false, RestWatch(r, f));
 }
 
 // A raid trash fight (RaidTrashFight) in which the main tank, a living tank on stay, has no mob of its own: a mob an
@@ -33161,10 +33238,13 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
     // healer guard adds only healer adds on top: the pick is narrowed to healer adds only while the lead bot lives (ZG
     // walk 22: a mob on a dps went to nobody once the lead bot died).
     bool const trashGuardOn = !hold && RaidHealerGuardOn(r, f, true);
+    // On the rest row's own watch the replacements keep its leash and pack rule. The healer guard's veto stands as on any row:
+    // an add the ranged dps cover or the run holds yields no pick (never the original one back, which would double-assign it).
+    bool const restWatchOn = RestWatch(r, f);
     if (trashGuardOn && u && f.leadAlive)
-        u = GuardPickHealerAdd(r, f);
+        u = GuardPickHealerAdd(r, f, restWatchOn);
     else if (trashGuardOn && u && u->victimHealer)
-        if (const UnitFact* const loose = GuardPick(f, 0.0f, &r, &r, true, true))
+        if (const UnitFact* const loose = GuardPick(f, 0.0f, &r, &r, true, true, restWatchOn))
             u = loose;
     // A hold's pick-ups have their own budget (guardPicks): with it spent, a unit on a party member is no pick for the hold,
     // and the engage (its own budget, guardOrders) still goes on.
