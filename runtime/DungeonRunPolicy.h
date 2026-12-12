@@ -3898,6 +3898,10 @@ struct Run
     // and spends the landing's wait (rescueScanMs), so the landing is asked for again on a cadence while the rescue holds,
     // and a patrol that walked off it leaves it usable. The join only adds a candidate.
     std::uint32_t rescuePointRescans = 0;
+    // The members whose own spot read held (live hostiles on it): the next join candidate is another member, not the same one
+    // again; cleared with each landing re-read of the hold, so a spot a patrol left is tried again.
+    std::vector<std::string> rescueJoinHeldBy;
+    std::vector<float> rescueJoinHeldAt; // x, y, z of each such spot, three floats a member: a member that moved is a new spot
     std::uint32_t rescueBackReads = 0;
     std::size_t rescueBackIdx = static_cast<std::size_t>(-1);
     std::size_t rescueBackFrom = static_cast<std::size_t>(-1);
@@ -6022,6 +6026,8 @@ inline void ResetStep(Run& r)
     r.rescueJoinHeldMs = 0;
     r.rescueJoinReprobes = 0;
     r.rescuePointRescans = 0;
+    r.rescueJoinHeldBy.clear();
+    r.rescueJoinHeldAt.clear();
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
     r.strandSummoned.clear();
@@ -13200,6 +13206,8 @@ inline void RescueDue(Run& r, const Facts& f, std::size_t target)
     r.rescueJoinHeldMs = 0;
     r.rescueJoinReprobes = 0;
     r.rescuePointRescans = 0;
+    r.rescueJoinHeldBy.clear();
+    r.rescueJoinHeldAt.clear();
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
     r.strandParty = false;
@@ -20048,11 +20056,18 @@ struct MemberGroup
     std::uint32_t count = 0;
     std::string nearest;
 };
-inline bool MemberGroupPoint(const Facts& f, float px, float py, float pz, MemberGroup& out)
+inline bool MemberGroupPoint(const Facts& f, float px, float py, float pz, MemberGroup& out,
+    const std::vector<std::string>* heldBy = nullptr, const std::vector<float>* heldAt = nullptr)
 {
-    auto const free = [&f](const MemberFact& m)
+    auto const free = [&f, heldBy, heldAt](const MemberFact& m)
     {
-        // The lead bot itself is the one being teleported; another map (yd 1000) cannot be reached.
+        // The lead bot itself is the one being teleported; another map (yd 1000) cannot be reached. A member whose own spot
+        // read held is passed over for the next one (`heldBy`).
+        if (heldBy)
+            for (std::size_t i = 0; i < heldBy->size(); ++i)
+                if ((*heldBy)[i] == m.name && heldAt && heldAt->size() >= 3 * (i + 1) &&
+                    ai::PlanDistance(m.x, m.y, m.z, (*heldAt)[3 * i], (*heldAt)[3 * i + 1], (*heldAt)[3 * i + 2]) <= kArriveYd)
+                    return false;
         return !m.name.empty() && m.name != f.carrier && m.yd > kArriveYd && !m.inCombat && m.attackers == 0 &&
             m.yd < 1000.0f;
     };
@@ -20100,6 +20115,22 @@ enum class PartyJoinRead
     Waiting,
     Held
 };
+// A spot whose own live read held: its member is passed over for the next one until the hold's next landing re-read.
+inline void NoteJoinSpotHeld(Run& r, const MemberGroup& g)
+{
+    for (std::size_t i = 0; i < r.rescueJoinHeldBy.size(); ++i)
+        if (r.rescueJoinHeldBy[i] == g.nearest)
+        {
+            r.rescueJoinHeldAt[3 * i] = g.x;
+            r.rescueJoinHeldAt[3 * i + 1] = g.y;
+            r.rescueJoinHeldAt[3 * i + 2] = g.z;
+            return;
+        }
+    if (g.nearest.empty())
+        return;
+    r.rescueJoinHeldBy.push_back(g.nearest);
+    r.rescueJoinHeldAt.insert(r.rescueJoinHeldAt.end(), {g.x, g.y, g.z});
+}
 inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g, std::uint32_t dt)
 {
     if (PointInLiquid(&f, g.x, g.y, g.z))
@@ -20113,6 +20144,7 @@ inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g,
             r.rescueScanWanted = false; // the answer is spent (a re-probe asks again); an open ask would rescan every tick
             if (!LiveHostileNearPoint(*read, g.x, g.y, g.z))
                 return PartyJoinRead::Clear;
+            NoteJoinSpotHeld(r, g);
             r.rescueJoinHeldMs = 0;
             r.rescueJoinX = g.x;
             r.rescueJoinY = g.y;
@@ -20141,6 +20173,7 @@ inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g,
     {
         if (!LiveHostileNearPoint(*read, g.x, g.y, g.z))
             return PartyJoinRead::Clear;
+        NoteJoinSpotHeld(r, g);
         r.rescueScanWanted = false;
         r.rescueJoinScanMs = kRescueScanWaitMs; // held: latched for this spot (no re-read ping-pong with the earlier points' reads)
         r.rescueJoinHeldMs = 0;
@@ -22428,7 +22461,7 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // together after a wipe stands on the lead bot's spot: there is no group, and the held point used to pause the
     // run after kRescueHoldMs.
     MemberGroup group;
-    bool groupFound = !destChosen && held && !WipeSkip(r) && MemberGroupPoint(f, p.x, p.y, p.z, group);
+    bool groupFound = !destChosen && held && !WipeSkip(r) && MemberGroupPoint(f, p.x, p.y, p.z, group, &r.rescueJoinHeldBy, &r.rescueJoinHeldAt);
     // The join is bounded by the plan. A party that stands before the run's start step is never joined: the lead bot
     // would be put back behind the placed run (ZG walk 35: the rescue of step 204 joined a party clustered at step
     // 17, before the placed start step 37, and it walked back up for about 9 minutes). The group is classified
@@ -22440,6 +22473,8 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
     // option (the base's join, so a party there never turns into a pause).
     std::string partyOff;
     bool groupBehindPoint = false;
+    if (!groupFound && !r.rescueJoinHeldBy.empty())
+        partyOff = "the party's spot (" + r.rescueJoinHeldBy.back() + ") is held by live hostiles";
     if (groupFound)
     {
         std::size_t const groupRow = NearestMoveRow(r, group.x, group.y, group.z, r.step + 1, kSeeYd);
@@ -22565,6 +22600,9 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
             if (r.rescueHoldMs >= (r.rescuePointRescans + 1) * kRescueJoinReprobeMs)
             {
                 ++r.rescuePointRescans;
+                r.rescueJoinHeldBy.clear(); // a spot a patrol left is tried again, probed at once
+                r.rescueJoinHeldAt.clear();
+                r.rescueJoinHeldMs = kRescueJoinReprobeMs;
                 r.rescueScanMs = 0;
                 r.rescueBackFrom = static_cast<std::size_t>(-1); // the earlier points' reads are spent: the landing asks again first
             }

@@ -25060,7 +25060,7 @@ static void TestStrandedJoinRefusalIsPerSpot()
         CHECK(Tick(r, held).find("rescue ") == std::string::npos);
         std::string order;
         bool probed = false;
-        for (std::uint32_t t = 0; t < 3 * kRescueJoinReprobeMs / kTickMs && order.empty(); ++t)
+        for (std::uint32_t t = 0; t < 6 * kRescueJoinReprobeMs / kTickMs && order.empty(); ++t)
         {
             Facts answer = f;
             if (probed)
@@ -25139,6 +25139,70 @@ static void TestStrandedLandingIsReadAgainAfterAPartyScan()
     CHECK(order.find("rescue ") == 0 && !r.strandParty);
     CHECK(r.state == State::Running);
     }
+}
+
+// Codex r5 12-12: a stationary cluster whose preferred member's spot reads held is not given up on: the next member's spot is read
+// (its own fresh scan) and joined when clear.
+static void TestStrandedJoinTriesTheNextMember()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, -460.0f, 50.0f, -172.9f),
+        Step(PlanStepKind::Move, -422.4f, 82.4f, -172.9f), Step(PlanStepKind::Move, -422.9f, 104.3f, -172.9f),
+        Step(PlanStepKind::Rest)};
+    Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
+    MemberFact a = Mem("Aaa", 0);
+    a.x = -400.0f;
+    a.y = 120.0f;
+    a.z = -172.9f;
+    a.yd = 100.0f;
+    MemberFact b = Mem("Bbb", 0);
+    b.x = -385.0f;
+    b.y = 135.0f;
+    b.z = -172.9f;
+    b.yd = 110.0f;
+    f.members = {f.members[0], a, b};
+    Run r = Start(&plan, 2);
+    NoteCheckpoint(r, 0);
+    r.walkBack = true;
+    r.walkBackIdx = r.walkBackStart = 1;
+    r.strandDue = true;
+    r.strandIdx = 1;
+    r.rescueScanWanted = true;
+    r.rescueScanX = -422.4f;
+    r.rescueScanY = 82.4f;
+    r.rescueScanZ = -172.9f;
+    std::string order;
+    bool askedA = false, askedB = false;
+    for (std::uint32_t t = 0; t < 60 && order.empty() && r.state == State::Running; ++t)
+    {
+        Facts g = f;
+        if (r.rescueScanWanted)
+        {
+            float const x = r.rescueScanX, y = r.rescueScanY, z = r.rescueScanZ;
+            bool const spotB = x == -385.0f && y == 135.0f;
+            askedA = askedA || (x == -400.0f && y == 120.0f);
+            askedB = askedB || spotB;
+            if (spotB)
+                RescueReadAt(g, x, y, z); // Bbb's spot is clear
+            else
+            {
+                StandPackReach mob;
+                mob.x = x;
+                mob.y = y;
+                mob.z = z;
+                mob.reachYd = 20.0f;
+                g.rescueRead = true;
+                g.rescueReadX = x;
+                g.rescueReadY = y;
+                g.rescueReadZ = z;
+                g.rescueReach = {mob};
+            }
+        }
+        order = Tick(r, g);
+    }
+    CHECK(askedA && askedB);
+    CHECK(order == "rescue from -960.0 620.0 -172.9 to -385.0 135.0 -172.9");
+    CHECK(r.strandParty && r.strandPartyX == -385.0f && r.strandPartyY == 135.0f);
 }
 
 // The same party join when its spot's read is clear on the first answer: it goes out at once.
@@ -68144,6 +68208,7 @@ int main()
     TestTheRescueRetryAsksForItsRead();
     TestStrandedJoinReadsTheParty();
     TestStrandedJoinRefusalIsPerSpot();
+    TestStrandedJoinTriesTheNextMember();
     TestStrandedLandingIsReadAgainAfterAPartyScan();
     TestLeadGroundUnreadFlag();
     TestStrandedJoinWithAClearRead();
