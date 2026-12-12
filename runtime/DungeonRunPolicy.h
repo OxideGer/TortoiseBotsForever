@@ -14585,15 +14585,17 @@ inline bool UnitDeepUnderWater(const Facts& f, const UnitFact& u)
     return surface == surface && u.z < surface - kDeepUnitYd && u.z < f.leadZ - kDeepUnitYd;
 }
 
-// Where a unit in liquid is under the party: more than kDeepUnitYd below the lead bot, or, with the lead bot above the
-// liquid's surface there (on the edge or a ledge; a lead bot in the water reaches what is within kDeepUnitYd of it) and no
-// party member in the water, more than kShallowSwimmerYd under that surface: a swimmer that stays that far under the surface
-// is out of reach of a party standing on dry ground, whatever its height against the lead bot (Blackfathom Deeps step 335:
-// the Deep Pool Threshfin 4827 held three ceilings at the pool's edge with no loss and no hp lost on it). A member in the
-// water swims down to it, so then only the deep rule holds. A unit at the surface (M2) is still a fight.
+// Where a unit in liquid is under the party's reach: nothing of it while a party member is in the water there, which swims down
+// to it whatever the lead bot's height (a lead bot on a ledge must not make a fish beside a swimming bot deep); otherwise more
+// than kDeepUnitYd below the lead bot, or, with the lead bot above the liquid's surface there (on the edge or a ledge; a lead
+// bot in the water reaches what is within kDeepUnitYd of it), more than kShallowSwimmerYd under that surface: a swimmer that
+// stays that far under the surface is out of reach of a party standing on dry ground, whatever its height against the lead bot
+// (Blackfathom Deeps step 335: the Deep Pool Threshfin 4827 held three ceilings at the pool's edge with no loss and no hp lost
+// on it). A unit at the surface (M2) is still a fight.
 constexpr float kShallowSwimmerYd = 2.0f;
 
-// A party member in the water now (the lead bot's own read, every member's): the party the shallow margin above assumes.
+// A party member in the water now (the lead bot's own read, every member's): the party the depth rules above are about. One on
+// dry ground reaches nothing under the surface (the run never asks a bot to dive), so only a member already in the water counts.
 inline bool PartyInTheWater(const Facts& f)
 {
     if (f.leadInWater)
@@ -14612,14 +14614,14 @@ inline bool UnderTheShallowMargin(const Facts& f, const UnitFact& u, float surfa
 
 inline bool BelowPartyReach(const Facts& f, const UnitFact& u, float surface)
 {
-    if (u.z < f.leadZ - kDeepUnitYd)
-        return true;
-    return UnderTheShallowMargin(f, u, surface) && !PartyInTheWater(f);
+    if (PartyInTheWater(f))
+        return false;
+    return u.z < f.leadZ - kDeepUnitYd || UnderTheShallowMargin(f, u, surface);
 }
 
 // A unit out of the party's reach in the water: under the surface at its own spot (a surface read there, whatever its depth
 // under it), below the party's reach (BelowPartyReach: kDeepUnitYd under the lead bot, or the shallow margin under a lead bot
-// on dry ground with nobody in the water), and not hurting a party bot from where it stands. UnitDeepUnderWater
+// above the surface, and nobody of the party in the water), and not hurting a party bot from where it stands. UnitDeepUnderWater
 // asks a further kDeepUnitYd under the surface, which a unit that swims up to it keeps out of: Blackfathom Deeps step 333's
 // Deep Pool Threshfin 4827 stood 4.2 yd under a surface at -31.8 with the lead bot at -29.9 (6 yd above it), stayed
 // attackable at 95 % and held the fight ceiling. Only the ceiling reads this: the walk's pull and the let-go grace keep
@@ -34703,8 +34705,8 @@ inline const char* WaterReleaseWhyNot(const Run& r, const Facts& f, std::vector<
             if (!f.pointLiquidSurfaceZ)
                 return "no liquid surface read";
             float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
-            // The shallow margin alone would let it go, but a member is in the water to swim after it.
-            if (surface == surface && UnderTheShallowMargin(f, u, surface) && PartyInTheWater(f))
+            // In the liquid and no depth rule reached it: a member in the water takes both away, whatever the lead bot's height.
+            if (surface == surface && u.z < surface && PartyInTheWater(f))
                 return "a party member is in the water";
             return "a unit is not out of reach in the liquid (depth or surface)";
         }

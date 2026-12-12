@@ -4538,16 +4538,24 @@ static void TestWaterReleaseShallowSwimmerAtTheEdge()
     swimming.leadZ = -33.0f;
     CHECK(!UnitOutOfReachInLiquid(swimming, fish));
     // The shallow margin is a dry-ground party's. A member in the water swims down to the swimmer it would call out of reach,
-    // so with anyone in the water only the deep rule holds.
+    // so with anyone in the water neither depth rule puts the fish out of reach.
     Facts inWater = f;
     inWater.members[0].inWater = true; // the warrior swims in the fish's own pool, fighting another fish
     CHECK(!UnitOutOfReachInLiquid(inWater, fish));
     UnitFact deepFish = fish;
-    deepFish.z = -36.2f; // more than kDeepUnitYd under the lead bot: the old rule still lets it go
-    CHECK(UnitOutOfReachInLiquid(inWater, deepFish));
+    deepFish.z = -36.2f; // more than kDeepUnitYd under the lead bot
+    CHECK(!UnitOutOfReachInLiquid(inWater, deepFish));
+    CHECK(UnitOutOfReachInLiquid(f, deepFish)); // nobody in the water: the deep rule, as before
     Facts leadSwims = f;
     leadSwims.leadInWater = true;
     CHECK(!UnitOutOfReachInLiquid(leadSwims, fish));
+    // A lead bot on a ledge makes nothing deep: the fish stands 6 yd under it there, and a member swimming beside it still
+    // reaches it, whatever the lead's height.
+    Facts ledge = f;
+    ledge.leadZ = -24.0f;
+    CHECK(UnitOutOfReachInLiquid(ledge, fish));
+    ledge.members[0].inWater = true;
+    CHECK(!UnitOutOfReachInLiquid(ledge, fish));
     std::uint32_t const graceTicks = kUnattackableGraceMs / kTickMs;
     auto atCeiling = [&](const UnitFact& unit)
     {
@@ -4577,6 +4585,16 @@ static void TestWaterReleaseShallowSwimmerAtTheEdge()
         Tick(wet, wetFight);
     CHECK(wet.state == State::Paused && wet.waterReleased.empty());
     CHECK(wet.note.find("[water release refused: a party member is in the water") != std::string::npos);
+    // The ledge lead bot with the same swimming member: the deep rule alone would have released the fish 10 yd under it, and
+    // the member beside the fish keeps the fight on.
+    Facts ledgeFight = ledge;
+    ledgeFight.engagedUnits = {fish};
+    ledgeFight.members[0].engaged = {fish};
+    Run ledged = atCeiling(fish);
+    for (int i = 0; i < 20 && ledged.state != State::Paused; ++i)
+        Tick(ledged, ledgeFight);
+    CHECK(ledged.state == State::Paused && ledged.waterReleased.empty());
+    CHECK(ledged.note.find("[water release refused: a party member is in the water") != std::string::npos);
     // The unit at the surface is held as before, and the pause names why the release was refused.
     Facts surfaceFight = f; // the same party read, the unit at the surface
     surfaceFight.engagedUnits = {atSurface};
