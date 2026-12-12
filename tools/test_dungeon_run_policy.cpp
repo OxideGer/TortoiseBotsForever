@@ -4292,6 +4292,38 @@ static void TestWaterReleaseDecisionTable()
     once.fightHpMs = kFightProgressWindowMs + 1000;
     SeedSwimmerMark(once);
     CHECK(once.waterReleases == 0 && WaterReleaseBegin(once, f));
+    // Codex r7 high: the per-bot drops and the glue's re-check use the one guard of the release (WaterReleasedUnit): a living
+    // player in combat after the release, or an escort row reached with it, ends the drop, and the pending timer with it.
+    Facts botPlayer = withBot;
+    botPlayer.players = {fighter};
+    CHECK(HeldByNoKill(dropRun, bot, withBot) && !HeldByNoKill(dropRun, bot, botPlayer));
+    CHECK(HeldByUnattackable(bot, &withBot, &dropRun) && !HeldByUnattackable(bot, &botPlayer, &dropRun));
+    Run pending = dropRun;
+    pending.heldCombatMs = kHeldCombatDropMs;
+    CHECK(!HeldCombatDropTick(pending, botPlayer, kTickMs) && pending.heldCombatMs == 0);
+    Run escortDrop = WaterCeilingRun(&escortPlan);
+    escortDrop.step = 1;
+    escortDrop.waterReleased[fish.guid] = rec;
+    CHECK(!HeldByNoKill(escortDrop, bot, withBot) && !HeldByUnattackable(bot, &withBot, &escortDrop));
+    // Codex r7 medium: a swimmer that comes back (left the read, an incomplete read, not out of reach in the liquid for a tick)
+    // starts its own stall window over, whatever the fight's watch has run: the old mark proves nothing about the gap.
+    Run returning = WaterCeilingRun(&plan);
+    returning.fightHp[fish.guid].hittable = false; // its leaving is no kill in this row
+    Facts someoneElse = f;
+    someoneElse.engagedUnits = {DeepUnit(8, 4811, -33.0f)};
+    FightProgressTick(returning, someoneElse, kTickMs);
+    CHECK(!returning.fightHp.at(fish.guid).inRead);
+    FightProgressTick(returning, f, kTickMs);
+    CHECK(returning.fightHp.at(fish.guid).seenAt == returning.fightHpMs);
+    CHECK(!WaterReleaseBegin(returning, f));
+    returning.fightHp.erase(8);
+    returning.fightHp[fish.guid].seenAt = returning.fightHpMs - kFightProgressWindowMs;
+    CHECK(WaterReleaseBegin(returning, f));
+    Run surfacing = WaterCeilingRun(&plan);
+    Facts nearLead = DeepFightFacts(-34.0f); // the fish is no longer 5 yd under the lead bot
+    nearLead.engagedUnits = {fish};
+    FightProgressTick(surfacing, nearLead, kTickMs);
+    CHECK(surfacing.fightHp.at(fish.guid).seenAt == surfacing.fightHpMs && !WaterReleaseBegin(surfacing, f));
     // A boss step keeps its fight, and so does a step in an event.
     DungeonPlan bossPlan;
     PlanStep boss = Step(PlanStepKind::Boss, 40);

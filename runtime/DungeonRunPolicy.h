@@ -4745,7 +4745,10 @@ struct Run
     {
         std::uint32_t low = 0;
         std::uint32_t at = 0;
-        std::uint32_t seenAt = 0; // the watch's clock when the unit was first read in this fight (WaterReleaseBegin's own stall window)
+        // The watch's clock when this unit's current uninterrupted stretch of being read out of reach in the liquid began
+        // (WaterReleaseBegin's own stall window): first read, a return to the read after a gap (a left unit, an incomplete or
+        // hp-less read), or a read where it was not out of reach in the liquid, start it over.
+        std::uint32_t seenAt = 0;
         bool fell = false;     // it has set a new low in this fight while hittable (at is that time)
         bool hittable = false; // ... on its last read: attackable or a party member's victim
         bool inRead = false;   // ... and it was in the last tick's read
@@ -33249,8 +33252,13 @@ inline const char* WaterReleaseRevoked(const Run::WaterRelease& rec, const Water
 }
 
 // A unit whose release holds on this read.
+inline bool WaterReleaseAllowed(const Run& r, const Facts& f);
 inline bool WaterReleasedUnit(const Run& r, const Facts& f, const UnitFact& u)
 {
+    // The one guard of every use of a release (the party's quiet view, the whole-party drop, a per-bot drop and the glue's
+    // re-check): a step that lets the fight go, no escort row, no living player in combat, no boss or hold unit engaged.
+    if (!WaterReleaseAllowed(r, f) || EngagedPlanBossOrHold(r, f))
+        return false;
     auto const it = r.waterReleased.find(u.guid);
     return it != r.waterReleased.end() && !WaterReleaseRevoked(it->second, WaterUnitNowOf(f, u));
 }
@@ -35270,6 +35278,8 @@ inline FightProgress FightProgressTick(Run& r, const Facts& f, std::uint32_t dt)
                 continue;
             }
             Run::HpLow& mark = had->second;
+            if (!mark.inRead || !UnitOutOfReachInLiquid(f, u))
+                mark.seenAt = now; // a gap in the read, or not out of reach in the liquid: the stall window starts over
             if (pm + kFightProgressPermille <= mark.low || (!u.health && mark.low))
             {
                 mark.low = pm;
