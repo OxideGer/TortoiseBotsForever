@@ -183,16 +183,18 @@ std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> const& FormationMe
     return index;
 }
 
-// Whether the formation led by `leaderSpawnId` is stealthed as a whole: EVERY configured member is accounted for, a loaded one
-// alive with a stealth or invisibility aura and out of combat, or one with its respawn pending (dead). A member with no body and
-// no pending respawn (its grid is not loaded, another difficulty) is unknown, and unknown is not stealthed; so is a formation
-// with no alive member, or one the formation data does not list. Reads the formation's own member spawns only, never the map.
-bool FormationAllStealthed(Map const* map, std::uint32_t leaderSpawnId)
+// What the formation led by `leaderSpawnId` is, read over its configured members (FormationMemberIndex), never over the bodies
+// that happen to be on the map: every member accounted for (a loaded body alive and stealthed out of combat, or a dead one: its
+// respawn pending) with one alive is AllStealthed; every member dead is NoneAlive; one visible or in combat, one with no body and
+// no pending respawn (not loaded: unknown), or a formation the data does not list, is VisibleOrUnknown.
+enum class FormationStealth { NoneAlive, AllStealthed, VisibleOrUnknown };
+
+FormationStealth ReadFormationStealth(Map const* map, std::uint32_t leaderSpawnId)
 {
     auto const& index = FormationMemberIndex();
     auto const it = index.find(leaderSpawnId);
     if (it == index.end())
-        return false;
+        return FormationStealth::VisibleOrUnknown;
     bool any = false;
     for (std::uint32_t spawnId : it->second)
     {
@@ -201,13 +203,18 @@ bool FormationAllStealthed(Map const* map, std::uint32_t leaderSpawnId)
             if (!member->IsAlive())
                 continue;
             if (!IsStealthed(member) || member->IsInCombat())
-                return false;
+                return FormationStealth::VisibleOrUnknown;
             any = true;
         }
         else if (map->GetCreatureRespawnTime(spawnId) <= GameTime::GetGameTime())
-            return false;
+            return FormationStealth::VisibleOrUnknown;
     }
-    return any;
+    return any ? FormationStealth::AllStealthed : FormationStealth::NoneAlive;
+}
+
+bool FormationAllStealthed(Map const* map, std::uint32_t leaderSpawnId)
+{
+    return ReadFormationStealth(map, leaderSpawnId) == FormationStealth::AllStealthed;
 }
 
 bool MemberInCombat(Player* bot)
@@ -2093,7 +2100,21 @@ public:
                     noteFormation(std::uint32_t(group->GetLeaderSpawnId()));
                 out.push_back(o);
             }
-            else if (_c.map->GetCreatureRespawnTime(spawnId) <= GameTime::GetGameTime())
+            else if (_c.map->GetCreatureRespawnTime(spawnId) > GameTime::GetGameTime())
+            {
+                // Dead, its body despawned (respawn pending): its configured formation still counts. A living member of it that
+                // is visible or not loaded (an escort outside the row's spawns) must keep the row, though no body of the row's
+                // own stands for the formation any more: no formation is listed stealthed while one is unread.
+                FormationInfo const* const formation = sFormationMgr->GetFormationInfo(spawnId);
+                if (standPullRow && formation &&
+                    ReadFormationStealth(_c.map, std::uint32_t(formation->LeaderSpawnId)) == FormationStealth::VisibleOrUnknown)
+                {
+                    fx::StandPullOwnObs o;
+                    o.unread = true;
+                    out.push_back(o);
+                }
+            }
+            else
             {
                 // An own spawn with no body on the map and no pending respawn: not read (its grid is not loaded), so not known
                 // stealthed (fx::FillStandPullOwn lists no formation stealthed while one is unread).

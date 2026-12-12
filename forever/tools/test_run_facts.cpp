@@ -380,6 +380,24 @@ public:
                 out.push_back(unread);
                 continue;
             }
+            if (m.packSpawn && !m.spawnLoaded && m.respawnPending)
+            {
+                // Dead, body despawned (respawn pending): the host reads its configured formation (ReadFormationStealth); a
+                // living member of it that is visible or not loaded blocks the pass, the way an unread spawn does.
+                spawnIds.push_back(std::uint32_t(m.handle));
+                bool visibleOrUnknown = false;
+                for (Mob const& other : mobs)
+                    if (&other != &m && (other.formation ? other.formation : other.handle) == (m.formation ? m.formation : m.handle))
+                        visibleOrUnknown = visibleOrUnknown || (!other.spawnLoaded ? !other.respawnPending
+                                                                                    : other.alive && (!other.stealthed || other.inCombat));
+                if (visibleOrUnknown)
+                {
+                    fx::StandPullOwnObs unread;
+                    unread.unread = true;
+                    out.push_back(unread);
+                }
+                continue;
+            }
             if (!m.packSpawn || !m.spawnLoaded)
                 continue;
             spawnIds.push_back(std::uint32_t(m.handle));
@@ -2062,6 +2080,25 @@ void StandPullFillChecks(std::vector<std::string>& failures)
                 w5.x = stand.x; w5.y = stand.y; w5.z = stand.z;
                 fx::ReadStepFacts(pending ? deadEscortFacts : unloadedFacts, run, lead, probe, w5);
             }
+            // A despawned corpse (an own spawn, respawn pending) of formation 0x77 whose escort stands visible outside the read, and a
+            // second formation (0x3e) fully stealthed: the escort's formation is not accounted for, so the row is not passed. With the
+            // escort stealthed too, the pass stands.
+            Facts corpseFacts[2];
+            for (int stealthEscort = 0; stealthEscort < 2; ++stealthEscort)
+            {
+                Run run = Start(&pullPlan, 1);
+                ScriptWorld w6;
+                w6.Prepare(run);
+                Mob r6 = rider, b6 = bat, corpse = rider, escort = rider;
+                r6.stealthed = b6.stealthed = true;
+                corpse.handle = 97; corpse.formation = 0x77; corpse.formationSpawn = 7004; corpse.packSpawn = true;
+                corpse.spawnLoaded = false; corpse.respawnPending = true; corpse.alive = false;
+                escort.handle = 98; escort.formation = 0x77; escort.packSpawn = false; escort.stealthed = stealthEscort == 1;
+                escort.x = pull.x + 4.0f;
+                w6.mobs = {r6, b6, corpse, escort};
+                w6.x = stand.x; w6.y = stand.y; w6.z = stand.z;
+                fx::ReadStepFacts(corpseFacts[stealthEscort], run, lead, probe, w6);
+            }
             Run allR, someR, combatR;
             Facts const all = readStealth(true, true, false, allR);
             Facts const some = readStealth(true, false, false, someR);
@@ -2069,7 +2106,8 @@ void StandPullFillChecks(std::vector<std::string>& failures)
             bool const listed = all.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e} && some.standPullOwnStealthed.empty() &&
                 combat.standPullOwnStealthed.empty() && f.standPullOwnStealthed.empty() && escortFacts.standPullOwnStealthed.empty() &&
                 escortFacts.standPullOwnAlive == std::vector<std::uint64_t>{0x3e} &&
-                unloadedFacts.standPullOwnStealthed.empty() && deadEscortFacts.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e} &&
+                unloadedFacts.standPullOwnStealthed.empty() && corpseFacts[0].standPullOwnStealthed.empty() &&
+                corpseFacts[1].standPullOwnStealthed == std::vector<std::uint64_t>{0x3e} && deadEscortFacts.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e} &&
                 unreadFacts.standPullOwnStealthed.empty() && deadFacts.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e};
             auto carry = [&](Facts const& read, bool seen)
             {
