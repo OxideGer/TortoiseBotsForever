@@ -237,6 +237,7 @@ namespace ai
         ActionExecutionListeners actionExecutionListeners;
         BotState state;
         uint32_t tick = 0; // one per DoNextAction/FindReaction pass; basket provenance
+        std::vector<QueuePushInfo>* pushedEntries = nullptr; // set while a lent entry's requeue pushes (loan hand-over)
         Action* lastExecutedAction;
         std::string lastExecutedTrigger; // event source of lastExecutedAction
         bool inDoNextAction = false;

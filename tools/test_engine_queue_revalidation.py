@@ -160,8 +160,14 @@ class SourceWiringTest(unittest.TestCase):
         # A prerequisite retry of a lent entry carries the loan (both PushAgain sites), and the reload fold ends a
         # folded basket's loan before merging it.
         engine = function_body(ENGINE_CPP.read_text(), "bool Engine::DoNextAction(")
-        self.assertEqual(engine.count("queue.MarkLoan(againName, ownRelevance, ownEvent, tick);"), 2)
-        self.assertIn("queue.MarkLoan(prerequisiteName, ownRelevance + 0.02f, ownEvent, tick);", engine)
+        self.assertEqual(engine.count("queue.MarkLoan(pushInfo, relevance, ownRelevance, ownEvent, tick);"), 1)
+        self.assertEqual(engine.count("queue.MarkLoan(pushInfo, relevance + 0.01, ownRelevance, ownEvent, tick);"), 1)
+        self.assertIn("queue.MarkLoan(pushInfo, relevance + 0.02, ownRelevance + 0.02f, ownEvent, tick);", engine)
+        self.assertIn("pushedEntries = wasLent ? &pushedPrerequisites : nullptr;", engine)
+        # Only the entry this push created or raised, not already on loan, takes the loan.
+        mark = function_body(QUEUE_CPP.read_text(), "void Queue::MarkLoan(")
+        self.assertIn("info.onLoan", mark)
+        self.assertIn("entry->getRelevance() != pushedRelevance", mark)
         queue_push = function_body(QUEUE_CPP.read_text(), "static void MergeIntoEntry(")
         self.assertIn("(action->getOrigin() == Origin::Command || action->getOrigin() == Origin::Explicit))\n        basket->restoreLent();",
                       queue_push)
@@ -279,12 +285,26 @@ class SimQueue:
         self.baskets.append(Basket(name, relevance, origin, self.tick, source,
                                    self.now_ms, self.tick, skip, slot, event=event))
 
-    def requeue_again(self, name, relevance, event, own_relevance, own_event):
-        """Engine::DoNextAction after a prerequisite: PushAgain, then Queue::MarkLoan carries the loan over."""
-        self.push(name, relevance, AGAIN, event=event)
+    def push_from_loan(self, name, relevance, origin, event, own_relevance, own_event):
+        """A push made from a lent entry (Engine::DoNextAction) and Queue::MarkLoan's rule: only the entry this push
+        created or raised, not already on loan, takes the loan; a raised entry falls back to its own prior state."""
+        before = [b for b in self.baskets if b.name == name]
+        info = None
+        if before:
+            b = before[0]
+            info = dict(on_loan=b.lent and b.lent_tick >= self.tick, chain=b.origin in CHAINS,
+                        relevance=b.own_relevance if b.lent else b.relevance,
+                        event=b.own_event if b.lent else b.event)
+        self.push(name, relevance, origin, event=event)
         basket = [b for b in self.baskets if b.name == name][0]
-        if basket.origin in CHAINS and basket.relevance > own_relevance:
-            basket.own_relevance, basket.own_event = own_relevance, own_event
+        if (info and info["on_loan"]) or basket.lent or basket.origin not in CHAINS or basket.relevance != relevance:
+            return
+        if info is None or not info["chain"]:
+            if relevance > own_relevance:
+                basket.own_relevance, basket.own_event = own_relevance, own_event
+                basket.lent, basket.lent_tick = True, self.tick
+        elif relevance > info["relevance"]:
+            basket.own_relevance, basket.own_event = info["relevance"], info["event"]
             basket.lent, basket.lent_tick = True, self.tick
 
     def revalidate(self, source_active):
@@ -653,8 +673,8 @@ class CarriedBasketTest(unittest.TestCase):
         own_relevance, own_event = lent.own_relevance, lent.own_event
         self.assertEqual((own_relevance, own_event), (10, "chain"))
         sim.pop("pull action")                                       # popped at the lent rank
-        sim.push("reach pull", 30.02, PREREQUISITE, event="lent")
-        sim.requeue_again("pull action", 30.01, "lent", own_relevance, own_event)
+        sim.push_from_loan("reach pull", 30.02, PREREQUISITE, "lent", own_relevance + 0.02, own_event)
+        sim.push_from_loan("pull action", 30.01, AGAIN, "lent", own_relevance, own_event)
         self.assertEqual(sim.pop("reach pull").name, "reach pull")   # the prerequisite consumes the tick
         sim.begin()                                                  # the lender is absent
         sim.revalidate(lambda src: False)
@@ -673,14 +693,46 @@ class CarriedBasketTest(unittest.TestCase):
         sim.push("pull action", 30, TRIGGER, source="pull start", event="lent")
         own_relevance, own_event = sim.baskets[0].own_relevance, sim.baskets[0].own_event
         sim.pop("pull action")
-        sim.push("reach pull", 30.02, PREREQUISITE, event="lent")
-        reach = [b for b in sim.baskets if b.name == "reach pull"][0]
-        reach.own_relevance, reach.own_event, reach.lent, reach.lent_tick = own_relevance + 0.02, own_event, True, sim.tick
+        sim.push_from_loan("reach pull", 30.02, PREREQUISITE, "lent", own_relevance + 0.02, own_event)
         sim.begin()                                                  # nothing ran it; the lender is quiet
         sim.revalidate(lambda src: False)
         reach = [b for b in sim.baskets if b.name == "reach pull"][0]
         self.assertEqual((reach.relevance, reach.event), (10.02, "chain"))
         self.assertEqual(reach.origin, PREREQUISITE)
+
+    def test_prerequisite_does_not_overwrite_another_chains_entry(self):
+        """Opus M1: two chains queue the same walk-up action. Chain B's entry holds it at a higher rank; the lent
+        entry's prerequisite push must not put B's entry on loan (B's rank and event survive the next tick)."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("reach pull", 40, PREREQUISITE, event="chain-b")     # another chain's, higher than the lent rank
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="first")
+        sim.push("pull action", 10, CONTINUER, event="chain-a")
+        sim.begin()
+        sim.push("reach pull", 40, PREREQUISITE, event="chain-b")
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="lent")
+        own_relevance, own_event = sim.baskets[1].own_relevance, sim.baskets[1].own_event
+        sim.push_from_loan("reach pull", 30.02, PREREQUISITE, "lent", own_relevance + 0.02, own_event)
+        reach = [b for b in sim.baskets if b.name == "reach pull"][0]
+        self.assertFalse(reach.lent, "the entry that kept its higher rank is not ours to put on loan")
+        sim.begin()
+        sim.revalidate(lambda src: False)
+        reach = [b for b in sim.baskets if b.name == "reach pull"][0]
+        self.assertEqual((reach.relevance, reach.event), (40, "chain-b"))
+
+    def test_prerequisite_raising_a_quiet_chains_entry_falls_back_to_its_prior_state(self):
+        sim = SimQueue()
+        sim.begin()
+        sim.push("reach pull", 12, PREREQUISITE, event="chain-b")     # another chain's entry, below the lent rank
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="first")
+        sim.push("pull action", 10, CONTINUER, event="chain-a")
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="lent")
+        sim.push_from_loan("reach pull", 30.02, PREREQUISITE, "lent", 10.02, "chain-a")
+        sim.begin()
+        sim.revalidate(lambda src: False)
+        reach = [b for b in sim.baskets if b.name == "reach pull"][0]
+        self.assertEqual((reach.relevance, reach.event), (12, "chain-b"))
 
     def test_order_below_the_loan_takes_ownership(self):
         """Codex r7: an explicit order (20) between the chain (10) and the loan (30) takes the entry while the

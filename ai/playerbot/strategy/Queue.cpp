@@ -97,7 +97,7 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
     delete action;
 }
 
-void Queue::Push(ActionBasket *action)
+ActionBasket* Queue::Push(ActionBasket *action, QueuePushInfo* info)
 {
 	if (action)
     {
@@ -137,27 +137,48 @@ void Queue::Push(ActionBasket *action)
 
         if (basket)
         {
+            if (info)
+            {
+                // The entry's own state before this request: the chain's own when it is on loan.
+                bool const loanNow = basket->isLent() && basket->getLentTick() >= action->getCreatedTick();
+                info->entry = basket;
+                info->onLoan = loanNow;
+                info->priorChain = IsChainOrigin(basket->getOrigin());
+                info->priorRelevance = basket->isLent() ? basket->getOwnRelevance() : basket->getRelevance();
+                info->priorEvent = basket->isLent() ? basket->getOwnEvent() : basket->getEvent();
+            }
             MergeIntoEntry(basket, action);
-            return;
+            if (info)
+                info->raised = basket->getRelevance() > info->priorRelevance;
+            return basket;
         }
 		actions.push_back(action);
+        if (info)
+        {
+            info->entry = action;
+            info->created = true;
+        }
+        return action;
     }
+    return nullptr;
 }
 
-void Queue::MarkLoan(std::string const& name, float ownRelevance, const Event& ownEvent, uint32_t tick)
+void Queue::MarkLoan(QueuePushInfo const& info, float pushedRelevance, float ownRelevance, const Event& ownEvent, uint32_t tick)
 {
-    bool const switchOn = SchoolSwitchOn();
-    std::string_view const entry = QueueEntry(name, switchOn);
-    for (ActionBasket* basket : actions)
+    ActionBasket* const entry = info.entry;
+    if (!entry || info.onLoan || std::find(actions.begin(), actions.end(), entry) == actions.end())
+        return;
+    // Only the chain-owned entry the push set to the pushed rank holds a loan; one that kept a higher rank is another
+    // chain's or trigger's and is not ours to put on loan.
+    if (entry->isLent() || !IsChainOrigin(entry->getOrigin()) || entry->getRelevance() != pushedRelevance)
+        return;
+    if (info.created || !info.priorChain)
     {
-        // Only the chain-owned requeue (an Again or other chain basket ranked above the chain's own) holds a loan.
-        if (entry == QueueEntry(basket->getAction()->getName(), switchOn) && IsChainOrigin(basket->getOrigin()) &&
-            basket->getRelevance() > ownRelevance)
-        {
-            basket->markLoan(ownRelevance, ownEvent, tick);
-            return;
-        }
+        if (pushedRelevance > ownRelevance)
+            entry->markLoan(ownRelevance, ownEvent, tick);
     }
+    else if (info.raised)
+        entry->markLoan(info.priorRelevance, info.priorEvent, tick);
 }
 
 ActionNode* Queue::Pop(ActionBasket* action)

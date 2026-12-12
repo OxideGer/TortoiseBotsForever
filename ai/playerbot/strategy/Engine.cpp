@@ -396,8 +396,10 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
             // A lent entry ran at the lender's rank and event this tick. When it is requeued below (a prerequisite
             // retry), the requeue carries the same one-tick loan, so next tick it ranks as the chain asked.
             bool const wasLent = basket->isLent();
-            float const ownRelevance = basket->getOwnRelevance();
-            Event const ownEvent = basket->getOwnEvent();
+            float const ownRelevance = wasLent ? basket->getOwnRelevance() : 0.0f;
+            Event ownEvent;
+            if (wasLent)
+                ownEvent = basket->getOwnEvent();
             if (minimal && (relevance < 100))
             {
                 // Queue::Peek returns the highest relevance basket, so every
@@ -514,10 +516,12 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
                     if (relevance < oldRelevance && peekAction && peekAction->getRelevance() > relevance) //Relevance changed. Try again.
                     {
                         modifiedActions.push_back(action);
-                        std::string const againName = actionNode->getName();
+                        std::vector<QueuePushInfo> pushedAgain;
+                        pushedEntries = wasLent ? &pushedAgain : nullptr;
                         PushAgain(actionNode, relevance, event);
-                        if (wasLent)
-                            queue.MarkLoan(againName, ownRelevance, ownEvent, tick);
+                        pushedEntries = nullptr;
+                        for (QueuePushInfo const& pushInfo : pushedAgain)
+                            queue.MarkLoan(pushInfo, relevance, ownRelevance, ownEvent, tick);
                         continue;
                     }
 
@@ -531,23 +535,25 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
                     {
                         LogAction("A:%s - PREREQ src=%s base=%.3f eff=%.3f", action->getName().c_str(), event.getSource().c_str(), oldRelevance, relevance);
                         NextAction** prerequisites = actionNode->getPrerequisites();
-                        std::vector<std::string> prerequisiteNames;
-                        if (wasLent && prerequisites)
-                            for (int pr = 0; prerequisites[pr]; ++pr)
-                                prerequisiteNames.push_back(prerequisites[pr]->getName());
-                        if (MultiplyAndPush(prerequisites, relevance + 0.02, false, event, "prereq"))
+                        std::vector<QueuePushInfo> pushedPrerequisites;
+                        pushedEntries = wasLent ? &pushedPrerequisites : nullptr;
+                        bool const prerequisitesPushed = MultiplyAndPush(prerequisites, relevance + 0.02, false, event, "prereq");
+                        pushedEntries = nullptr;
+                        if (prerequisitesPushed)
                         {
                             // A prerequisite queued from a lent entry is queued at the lent rank for this tick only: it
                             // carries the loan too, with the chain's own rank and event as its fallback, so one left
                             // queued past the tick never keeps the lender's priority or payload.
-                            for (std::string const& prerequisiteName : prerequisiteNames)
-                                queue.MarkLoan(prerequisiteName, ownRelevance + 0.02f, ownEvent, tick);
+                            for (QueuePushInfo const& pushInfo : pushedPrerequisites)
+                                queue.MarkLoan(pushInfo, relevance + 0.02, ownRelevance + 0.02f, ownEvent, tick);
                             NoteOutcome(action, 'P');
                             actionExecutionListeners.Outcome(action, ActionOutcome::Prereq, event, oldRelevance, relevance);
-                            std::string const againName = actionNode->getName();
+                            std::vector<QueuePushInfo> pushedAgain;
+                            pushedEntries = wasLent ? &pushedAgain : nullptr;
                             PushAgain(actionNode, relevance + 0.01, event);
-                            if (wasLent)
-                                queue.MarkLoan(againName, ownRelevance, ownEvent, tick);
+                            pushedEntries = nullptr;
+                            for (QueuePushInfo const& pushInfo : pushedAgain)
+                                queue.MarkLoan(pushInfo, relevance + 0.01, ownRelevance, ownEvent, tick);
                             continue;
                         }
                     }
@@ -821,7 +827,11 @@ bool Engine::MultiplyAndPush(NextAction** actions, float forceRelevance, bool sk
                 if (shouldPush)
                 {
                     LogAction("PUSH:%s - %f (%s) src=%s", actionNode->getName().c_str(), k, pushType, event.getSource().c_str());
-                    queue.Push(new ActionBasket(actionNode, k, skipPrerequisites, event, origin, nowMs, tick, source));
+                    QueuePushInfo pushInfo;
+                    queue.Push(new ActionBasket(actionNode, k, skipPrerequisites, event, origin, nowMs, tick, source),
+                               pushedEntries ? &pushInfo : nullptr);
+                    if (pushedEntries)
+                        pushedEntries->push_back(pushInfo);
                     pushed = true;
                 }
                 else
