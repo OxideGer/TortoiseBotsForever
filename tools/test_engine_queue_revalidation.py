@@ -191,13 +191,20 @@ class SourceWiringTest(unittest.TestCase):
         # A borrowed push whose own request ranks no higher than an order leaves the order's entry, event and origin.
         self.assertIn("bool const orderKeepsEntry = action->isBorrowed() && IsOrderOrigin(basket->getOrigin()) &&",
                       queue_push)
-        # An order ranks against the entry's own request, never the loan standing in for it.
-        self.assertIn("float const entryRelevance = (order && basket->isLent()) ? basket->getOwnRelevance() : basket->getRelevance();",
+        # An owner (chain, command, order) ranks against the entry's own request, never the loan standing in for it.
+        self.assertIn("bool const owner = !lender && !action->isBorrowed();", queue_push)
+        self.assertIn("float const entryRelevance = (owner && basket->isLent()) ? basket->getOwnRelevance() : basket->getRelevance();",
                       queue_push)
         self.assertIn("if (!orderKeepsEntry && entryRelevance < action->getRelevance())", queue_push)
-        # A borrowed push whose chain's own request outranks the entry's keeps it as the entry's own and its event.
+        # A borrowed push whose chain's own request outranks the entry's keeps it: as the chain's own fallback, or, on an
+        # order's entry, as an explicit takeover that moves rank, event and origin together.
+        self.assertIn("bool const entryWasOrder = IsOrderOrigin(basket->getOrigin());", queue_push)
         self.assertIn("basket->markLoan(action->getFallbackRelevance(), action->getFallbackEvent(), action->getCreatedTick());",
                       queue_push)
+        takeover = queue_push[queue_push.index("action->getFallbackRelevance() > (basket->isLent()"):]
+        self.assertIn("if (entryWasOrder)", takeover)
+        self.assertIn("basket->setRelevance(action->getFallbackRelevance());", takeover)
+        self.assertIn("basket->setOrigin(action->getOrigin(), action->getSource());", takeover)
         # A raised entry falls back to the stronger of its prior own request and the borrowed push's.
         self.assertIn("if (info.priorRelevance < ownRelevance)\n            entry->markLoan(ownRelevance, ownEvent, tick);",
                       mark)
@@ -223,8 +230,9 @@ class SourceWiringTest(unittest.TestCase):
         self.assertIn("basket->setOrigin(action->getOrigin(), action->getSource());", push)
         self.assertNotIn("setCreatedTick", push)
         self.assertNotIn("createdMs =", push)
-        # The expiry clock restarts only on a chain takeover, never on a trigger/default observation.
-        self.assertEqual(push.count("setCreatedMs("), 2)
+        # The expiry clock restarts only on a chain takeover (the outranking one, the one below a trigger entry, and the
+        # one that takes an order's entry), never on a trigger/default observation.
+        self.assertEqual(push.count("setCreatedMs("), 3)
         self.assertIn("basket->setCreatedMs(action->getCreatedMs());", push)
 
     def test_expiry_is_milliseconds(self):
@@ -285,6 +293,7 @@ class SimQueue:
         for basket in self.baskets:
             if basket.name != name:
                 continue
+            was_order = basket.origin in (COMMAND, EXPLICIT)
             if basket.lent and (basket.lent_tick < self.tick or (order and basket.own_relevance < relevance)):
                 # a loan lasts the tick that lent it; an order ranks against the chain's own relevance, not the loan's,
                 # so only an order that outranks it ends the loan
@@ -292,8 +301,10 @@ class SimQueue:
             note_rel, note_event = borrowed if borrowed else (relevance, event)  # a borrowed push notes its fallback
             if not lender and basket.lent and basket.own_relevance < note_rel:
                 basket.own_relevance, basket.own_event = note_rel, note_event
-            # An order ranks against the entry's own request, never a loan standing below it (a downranked requeue).
-            rank_against = basket.own_relevance if (order and basket.lent) else basket.relevance
+            # An owner (chain, command, order) ranks against the entry's own request, never a loan standing in for it;
+            # a borrowed push only lends its rank for the tick.
+            owner = not lender and borrowed is None
+            rank_against = basket.own_relevance if (owner and basket.lent) else basket.relevance
             if borrowed and basket.origin in (COMMAND, EXPLICIT) and borrowed[0] <= basket.relevance:
                 # a borrowed push ranks no claim on an order: it keeps the entry, its event and its origin
                 if not skip:
@@ -326,11 +337,19 @@ class SimQueue:
                 basket.source = source
                 basket.last_seen = max(basket.last_seen, self.tick)
             # A borrowed push is its chain's own request behind this tick's rank: when it outranks the entry's own, the
-            # entry keeps it as its own with the chain's event, so a downranked push that lost this tick is not dropped
-            # when its loan ends (Queue's markLoan for a merge this tick did not reach).
+            # entry keeps it, so a downranked push that lost this tick is not dropped when its loan ends. A chain entry
+            # resumes it once the loan ends; an order's entry is handed to the chain now, rank, event and origin
+            # together, so the expiry never leaves the order running the chain's payload.
             if borrowed and borrowed[0] > (basket.own_relevance if basket.lent else basket.relevance):
-                basket.own_relevance, basket.own_event = borrowed
-                basket.lent, basket.lent_tick = True, self.tick
+                if was_order:
+                    basket.relevance, basket.event = borrowed
+                    basket.created_ms = self.now_ms
+                    basket.origin, basket.source = origin, source
+                    basket.lent = False
+                else:
+                    basket.origin, basket.source = origin, source
+                    basket.own_relevance, basket.own_event = borrowed
+                    basket.lent, basket.lent_tick = True, self.tick
             if not skip:
                 basket.skip = False
             if origin in OBSERVES:
@@ -805,6 +824,48 @@ class CarriedBasketTest(unittest.TestCase):
         sim.revalidate(lambda src: False)
         self.assertEqual((reach.relevance, reach.event), (10, "chain-a"))
         self.assertFalse(reach.lent)
+
+    def test_weaker_chain_request_does_not_erase_a_stronger_chain_on_a_downranked_loan(self):
+        """The entry's chain asked for it at 10 but holds a multiplier's tenth (1) for this tick; a second chain asks
+        again at 5. The loan is not the claim the weaker chain ranks against: it loses, and the entry keeps the loan,
+        the saved rank 10 and the original event until the loan ends."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="target-a")
+        sim.push("pull action", 10, CONTINUER, event="chain")
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="target-b")
+        sim.pop("pull action")                                       # runs at the lent 30 / target-b
+        sim.push_from_loan("pull action", 1, AGAIN, "target-b", 10, "chain")   # the multiplier's tenth
+        retry = sim.baskets[0]
+        sim.push("pull action", 5, CONTINUER, event="weaker")        # between the loan and the saved 10
+        self.assertEqual((retry.relevance, retry.event), (1, "target-b"))
+        self.assertEqual((retry.own_relevance, retry.own_event), (10, "chain"))
+        self.assertTrue(retry.lent, "a chain request under the saved rank leaves the loan standing")
+        sim.begin()
+        sim.revalidate(lambda src: False)
+        self.assertEqual((retry.relevance, retry.event), (10, "chain"))
+
+    def test_loan_expiry_never_hands_a_player_order_to_a_chain(self):
+        """An explicit order holds the entry at 5; a lent entry's downranked push (1) carries its chain's own 10. The
+        chain's request outranks the order, so it takes the entry now: rank, event and origin move together, and the
+        expiry never leaves an order's entry running the chain's payload."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("reach pull", 5, EXPLICIT, event="order")
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="first")
+        sim.push("pull action", 10, CONTINUER, event="chain")
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start", event="lent")
+        sim.push_from_loan("reach pull", 1, PREREQUISITE, "lent", 10, "chain")
+        reach = [b for b in sim.baskets if b.name == "reach pull"][0]
+        self.assertEqual((reach.relevance, reach.event), (10, "chain"), "the stronger chain takes it now")
+        self.assertEqual(reach.origin, PREREQUISITE)
+        self.assertFalse(reach.lent)
+        sim.begin()
+        sim.revalidate(lambda src: False)
+        self.assertEqual((reach.relevance, reach.event), (10, "chain"))
+        self.assertEqual(reach.origin, PREREQUISITE)
 
     def test_prerequisite_left_queued_does_not_keep_the_lender_rank(self):
         """Codex r7: a prerequisite queued from a lent entry and left queued across the tick boundary ranks at the

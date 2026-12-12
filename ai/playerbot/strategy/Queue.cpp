@@ -23,14 +23,17 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
     // not against a stale trigger's (the trigger that is still active lends again below, with its fresh event).
     if (basket->isLent() && basket->getLentTick() < action->getCreatedTick())
         basket->restoreLent();
-    // A command or explicit order takes the entry against the chain's own relevance, not the transient loan's, and
-    // only when it outranks it: an order that loses leaves this tick's loan standing. A loan set below the order (the
-    // requeue a relevance multiplier downranked) must not let an order ranking under the chain take the entry on the
-    // loan's low rank, so the merge below ranks against the entry's own request, never the loan standing in for it.
+    // A command, explicit order or chain request takes the entry against the chain's own relevance, not the transient
+    // loan's, and only when it outranks it: a request that loses leaves this tick's loan standing. A loan set below the
+    // owner (the requeue a relevance multiplier downranked) must not let a weaker request take the entry on the loan's
+    // low rank, nor a stronger one wait behind it, so owners rank against the entry's own request below. A borrowed push
+    // only lends its rank for the tick, so it keeps ranking against the visible one.
     bool const order = IsOrderOrigin(action->getOrigin());
     if (basket->isLent() && order && basket->getOwnRelevance() < action->getRelevance())
         basket->restoreLent();
-    float const entryRelevance = (order && basket->isLent()) ? basket->getOwnRelevance() : basket->getRelevance();
+    bool const owner = !lender && !action->isBorrowed();
+    float const entryRelevance = (owner && basket->isLent()) ? basket->getOwnRelevance() : basket->getRelevance();
+    bool const entryWasOrder = IsOrderOrigin(basket->getOrigin());
     // A chain, command or explicit request carries its own relevance and event: record them as the entry's own.
     // A borrowed request (pushed from a lent entry) records its own chain's fallback, never the borrowed rank and event.
     if (!lender)
@@ -99,11 +102,32 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
         basket->setLastSeenTick(action->getCreatedTick());
     }
     // A borrowed push is its chain's own request behind this tick's rank. When that request outranks the entry's own,
-    // the entry keeps it as its own and takes the chain's event, however low the borrowed rank was, so the loan ending
-    // never drops the stronger request (a downranked push loses this tick's merge and keeps its rank and event here).
+    // the entry keeps it, however low the borrowed rank was, so the loan ending never drops the stronger request. A
+    // chain entry takes it as its own fallback and resumes it once the loan ends; an order's entry is handed to the
+    // chain now, rank, event and origin together, so the expiry never leaves the order running the chain's payload.
     if (action->isBorrowed() &&
         action->getFallbackRelevance() > (basket->isLent() ? basket->getOwnRelevance() : basket->getRelevance()))
-        basket->markLoan(action->getFallbackRelevance(), action->getFallbackEvent(), action->getCreatedTick());
+    {
+        if (entryWasOrder)
+        {
+            basket->setRelevance(action->getFallbackRelevance());
+            basket->setEvent(action->getFallbackEvent());
+            basket->setCreatedMs(action->getCreatedMs());
+            basket->setOrigin(action->getOrigin(), action->getSource());
+            basket->clearLent();
+            if (name != basket->getAction()->getName())
+            {
+                delete basket->getAction();
+                basket->setAction(action->getAction());
+                basket->setSkipPrerequisites(action->isSkipPrerequisites());
+            }
+        }
+        else
+        {
+            basket->setOrigin(action->getOrigin(), action->getSource());
+            basket->markLoan(action->getFallbackRelevance(), action->getFallbackEvent(), action->getCreatedTick());
+        }
+    }
     // A fresh request (trigger, default, alternative, continuer)
     // re-arms the prerequisites. The skip mark only belongs to the
     // PushAgain after a prerequisite: kept across ticks, every other
