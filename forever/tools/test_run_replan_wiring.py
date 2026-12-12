@@ -1,8 +1,8 @@
 """Wiring pins for `.tb run replan`: stop the run, swap the plan rows (the same all-or-nothing reload as `.tb plan reload`), start again at step N.
 
 The pure verdict (which states refuse) is proven by `forever/tools/test_run_replan_check.cpp`; this file pins the command's one path: the same
-reload the plan verb runs (no second copy of it), the stop before the reload and the start AFTER it, the reply's fields, the `replan` event on the
-new record, and that nothing on the path teleports the party.
+reload the plan verb runs (no second copy of it), the stop before the reload and the start AFTER it, the unit rows another live run reads kept as
+they are, the reply's fields, the `replan` event on the new record, and that nothing on the path teleports the party.
 
 Run: python3 -m unittest forever/tools/test_run_replan_wiring.py
 """
