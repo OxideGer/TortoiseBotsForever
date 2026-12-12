@@ -139,8 +139,8 @@ class SourceWiringTest(unittest.TestCase):
         # chain's relevance, event, origin and seen tick.
         m = re.search(r"\}\s*(?://[^\n]*\s*)*else if \(ChainTakesEntry\(basket->getOrigin\(\), action->getOrigin\(\)\)\)"
                       r"\s*\{(.*?)\n    \}", push, re.S)
-        self.assertIsNotNone(m, "the takeover must be the else of `basket->getRelevance() < action->getRelevance()`")
-        self.assertIn("if (!orderKeepsEntry && basket->getRelevance() < action->getRelevance())", push[:m.start()])
+        self.assertIsNotNone(m, "the takeover must be the else of `entryRelevance < action->getRelevance()`")
+        self.assertIn("if (!orderKeepsEntry && entryRelevance < action->getRelevance())", push[:m.start()])
         for call in ("basket->setCreatedMs(action->getCreatedMs());", "basket->setRelevance(action->getRelevance());", "basket->setEvent(action->getEvent());",
                      "basket->setOrigin(action->getOrigin(), action->getSource());",
                      "basket->setLastSeenTick(action->getCreatedTick());"):
