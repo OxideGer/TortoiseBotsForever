@@ -36458,6 +36458,124 @@ static void TestWaitClearCountsOnlyThePullsItSent()
     CHECK(Has(r.note, "pulled from here (3 of 3)"));
 }
 
+// #1043 f3 review: a walker pull's preparation is ONE attempt (Run::waitWalkerPullGuid), so the gather it enters is not
+// started over every tick. A bot that stays out of the gather: the gather order goes out once, its phase and clock run on
+// (its straggler ladder and cap see them), and a party that then gathers gets the pull on that same attempt. The wait's
+// own timeout ends the attempt (a party that cannot gather never holds the wait past it), kWaitWalkerAttempts
+// preparations are all a row gets, and a walker that leaves the shot with nothing being gathered ends its attempt.
+// BEFORE: every tick re-entered the gather and re-sent its order, so no rung, cap or wait timeout ever came.
+static void TestWaitClearWalkerPullKeepsItsGather()
+{
+    auto Plan = [](std::uint32_t timeoutS) {
+        DungeonPlan plan;
+        PlanStep pull = Step(PlanStepKind::Pull, 0.0f, 0.0f, 0.0f);
+        pull.entries = {13533};
+        PlanStep clear = Step(PlanStepKind::WaitClear, 0.0f, 0.0f, 0.0f);
+        clear.radius = 8.0f;
+        clear.timeoutS = timeoutS;
+        plan.steps = {pull, clear, Step(PlanStepKind::Move, 90.0f)};
+        return plan;
+    };
+    auto Walker = [](float x) {
+        PackSpawnFact w = Spawn(0x77, 13533, true, "pack");
+        w.spawnId = 20054127;
+        w.walksPath = true;
+        w.posRead = true;
+        w.x = x;
+        w.y = 0.0f;
+        w.z = 0.0f;
+        w.inSight = true;
+        w.othersNear = 0;
+        return w;
+    };
+    // (a) A bot stays 30 yd out: the gather goes out once, its clock runs on, the attempt stays out, and the gathered
+    // party gets the pull on it.
+    {
+        DungeonPlan plan = Plan(600);
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.leadShotYd = 30.0f;
+        f.waitClearSpawns = {Walker(20.0f)};
+        f.maxMemberYd = 30.0f;
+        CHECK(IsGatherOrder(r, Tick(r, f)));
+        CHECK(r.phase == Phase::Gather);
+        CHECK(r.waitWalkerPullGuid == 0x77);
+        CHECK(r.waitWalkerTries == 0);
+        for (int i = 0; i < 5; ++i)
+        {
+            CHECK(Tick(r, f).empty());               // not one gather order every tick
+            CHECK(r.phase == Phase::Gather);
+        }
+        CHECK(r.phaseMs >= 5 * kTickMs);             // the gather's own clock ran on (a restart would keep it at 0)
+        CHECK(r.waitWalkerPullGuid == 0x77);         // and it is the same attempt
+        f.maxMemberYd = 0.0f;                        // the party gathers: that attempt pulls
+        CHECK(Tick(r, f) == "pullback 119");
+        CHECK(r.waitWalkerPulls == 1);
+        CHECK(r.phase == Phase::AwaitPull);
+        CHECK(r.waitWalkerPullGuid == 0);
+    }
+    // (b) The party never gathers and the wait's own timeout comes first: the attempt ends there and the row pauses
+    // naming the walker, as a wait past its timeout does.
+    {
+        DungeonPlan plan = Plan(20);
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.leadShotYd = 30.0f;
+        f.waitClearSpawns = {Walker(20.0f)};
+        f.maxMemberYd = 30.0f;
+        CHECK(IsGatherOrder(r, Tick(r, f)));
+        CHECK(r.waitWalkerPullGuid == 0x77);
+        CHECK(Tick(r, f, 19 * kTickMs).empty());      // 20 s of gather: under the gather's own cap, over the wait's
+        CHECK(r.state == State::Running && r.phase == Phase::Gather);
+        Tick(r, f);
+        CHECK(r.state == State::Paused);
+        CHECK(Has(r.note, "waited 20 s"));
+        CHECK(Has(r.note, "still alive"));
+        CHECK(r.waitWalkerPullGuid == 0);
+        CHECK(r.waitWalkerTries == 0);                // the wait's own timeout ended it, not an attempt that gave up
+    }
+    // (c) The row's kWaitWalkerAttempts is spent: no pull attempt is prepared at all, the wait runs to its timeout.
+    {
+        DungeonPlan plan = Plan(600);
+        Run r = Start(&plan);
+        r.step = 1;
+        r.waitWalkerTries = kWaitWalkerAttempts;
+        Facts f = Party(0);
+        f.leadShotYd = 30.0f;
+        f.waitClearSpawns = {Walker(20.0f)};
+        for (int i = 0; i < 3; ++i)
+        {
+            CHECK(Tick(r, f).empty());
+            CHECK(r.waitWalkerPullGuid == 0);
+            CHECK(r.step == 1 && r.state == State::Running);
+        }
+        CHECK(r.waitWalkerPulls == 0);
+        CHECK(Has(r.note, "waiting for the spot to clear"));
+    }
+    // (d) The walker leaves the shot while nothing is being gathered (the way back is still being read): the attempt
+    // ends without a pull and counts one of the row's attempts.
+    {
+        DungeonPlan plan = Plan(600);
+        Run r = Start(&plan);
+        r.step = 1;
+        r.anchorKnown = true;                        // a way back to read: the pull waits for it
+        r.anchorX = 50.0f;
+        Facts f = Party(0);
+        f.leadShotYd = 30.0f;
+        f.anchorPathRead = false;
+        f.waitClearSpawns = {Walker(20.0f)};
+        CHECK(Tick(r, f).empty());
+        CHECK(r.waitWalkerPullGuid == 0x77);
+        f.waitClearSpawns = {Walker(35.0f)};          // back out of its reach
+        CHECK(Tick(r, f).empty());
+        CHECK(r.waitWalkerPullGuid == 0);
+        CHECK(r.waitWalkerTries == 1);
+        CHECK(r.waitWalkerPulls == 0);
+    }
+}
+
 // #946 (Maraudon run 11): a wait_clear's own guard that runs at low health is finished past kFleeFinishLeashYd, within
 // kGuardChaseMaxYd of the wait's spot. The Spewed Larva 13533 walks its own waypoint path, so as the pull row's own pack
 // unit it holds the wait (walksPath: TestWaitClearHoldsItsPullRowWalker); it fled at 0-13 % sixteen times in one 465 s wait
@@ -67275,6 +67393,7 @@ int main()
     TestWaitClearLeavesTheWalkerAlone();
     TestWaitClearKeepsItsClockAcrossTheWalkerPull();
     TestWaitClearCountsOnlyThePullsItSent();
+    TestWaitClearWalkerPullKeepsItsGather();
     TestWaitClearGuardRunnerIsFinishedPastTheLeash();
     TestGuardChaseKeepsTheWaitClock();
     TestGuardChaseWithdrawnWhenTheReadStopsInCombat();

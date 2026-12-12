@@ -1124,11 +1124,15 @@ constexpr float kGuardChaseMaxYd = 60.0f;
 // #1043 f3 (Maraudon orange): a wait_clear that holds ONLY on such a walker (nothing else near the spot: WaitClearCount 0)
 // pulls it instead of sitting to its timeout. A walker that comes back within kWaitWalkerPullYd of the lead bot, in its
 // sight and within its shot, with no other living hostile within kWaitWalkerPackYd of it and no live plan pack over its
-// spot, is pulled with the hop pull from where the party waits (WaitWalkerToPull). At most kWaitWalkerPulls pulls a wait
-// row; then it only waits.
+// spot, is pulled with the hop pull from where the party waits (WaitWalkerToPull). The pull is prepared by one attempt at
+// a time (Run::waitWalkerPullGuid): the gather it needs starts once and its own straggler ladder and cap run, so a retry
+// only re-issues the pull. At most kWaitWalkerPulls pulls and kWaitWalkerAttempts attempts that send no pull a row, and an
+// attempt that has run kWaitWalkerTryMs gives up; then it only waits.
 constexpr float kWaitWalkerPullYd = 30.0f;
 constexpr float kWaitWalkerPackYd = 15.0f;
 constexpr std::uint32_t kWaitWalkerPulls = 3;
+constexpr std::uint32_t kWaitWalkerAttempts = 3;
+constexpr std::uint32_t kWaitWalkerTryMs = 120000;
 // #946 (Maraudon run 13): a pull row finishes only its own pack's runners, but the Spewed Larva 13533 joined five pull fights
 // of the first leg as a runner at 2-14 % and was never killed. A joiner (an engaged unit of no row of this step) running at this
 // health or under is finished as well, on the same terms as the row's own (the leash, the pack read, the liquid veto).
@@ -3391,6 +3395,12 @@ struct Run
     // #1043 f3: the hop pulls this wait row sent at its returning walker (WaitWalkerToPull): at most kWaitWalkerPulls,
     // then the wait only waits (its timeout pause stays).
     std::uint32_t waitWalkerPulls = 0;
+    // The walker whose hop pull is being prepared right now (0 none), the ticks that preparation has run (kWaitWalkerTryMs
+    // ends it) and the preparations that sent no pull (kWaitWalkerAttempts are all a row gets). One attempt at a time: the
+    // gather it enters is kept across the retries, so the gather's straggler ladder and cap run instead of starting over.
+    std::uint64_t waitWalkerPullGuid = 0;
+    std::uint32_t waitWalkerTryMs = 0;
+    std::uint32_t waitWalkerTries = 0;
     // Whether that order is still out (an order sent once is never re-sent; a chase stopped by a pack withdraws it
     // with `follow`, which clears the bots' explicit attack target and brings them back to the lead).
     bool fleeOrderOut = false;
@@ -5811,6 +5821,9 @@ inline void ResetStep(Run& r)
     r.guardWaitAtMs = 0;
     r.waitUnreadMs = 0;
     r.waitWalkerPulls = 0;
+    r.waitWalkerPullGuid = 0;
+    r.waitWalkerTryMs = 0;
+    r.waitWalkerTries = 0;
     r.fleeRoundPending = false;
     r.fleeRoundStep = static_cast<std::size_t>(-1);
     r.fleeRoundGuid = 0;
@@ -39520,13 +39533,20 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.guardChaseBack = false;
                 r.guardChaseFromKnown = false;
             }
-            if (r.phase != Phase::Wait)
+            // A walker pull's preparation (below) is the one thing a wait keeps its phase for: EnterPhase here starts the
+            // wait over, and a gather it started over every tick never walks its straggler, summons it or reaches its own
+            // cap. Without a preparation the wait takes the phase back, restoring the clock it kept (guardWaitSaved).
+            bool const preparing = r.waitWalkerPullGuid != 0;
+            if (!preparing)
             {
-                EnterPhase(r, Phase::Wait);
-                if (r.guardWaitSaved)
-                    r.phaseMs = r.guardWaitMs + static_cast<std::uint32_t>(r.runMs - r.guardWaitAtMs);
+                if (r.phase != Phase::Wait)
+                {
+                    EnterPhase(r, Phase::Wait);
+                    if (r.guardWaitSaved)
+                        r.phaseMs = r.guardWaitMs + static_cast<std::uint32_t>(r.runMs - r.guardWaitAtMs);
+                }
+                r.guardWaitSaved = false;
             }
-            r.guardWaitSaved = false;
             std::uint32_t const nearCount = WaitClearCount(*s, f);
             std::uint32_t const spawnLeft = WaitClearSpawnLeft(r, *s, f);
             // The guards a read leaves: with nothing near the spot and no spawn-bound hostile read, only an unread
@@ -39546,32 +39566,98 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             else
                 r.waitUnreadMs = 0;
             // #1043 f3: a wait that holds only on a returning walker (nothing else near the spot) pulls it from here with
-            // the hop pull once it is in sight, within the tank's shot and reach with no pack beside it, at most
-            // kWaitWalkerPulls a row. The wait's clock is kept across the pull and its fight (guardWaitSaved, as the guard
-            // chase's walk back), so the timeout still comes.
-            if (nearCount == 0 && spawnLeft > 0 && r.waitWalkerPulls < kWaitWalkerPulls && !f.anyInCombat)
+            // the hop pull once it is in sight, within the tank's shot and reach with no pack beside it. One preparation at
+            // a time (Run::waitWalkerPullGuid): the gather it needs is entered on that attempt's first tick and its phase
+            // and clock are kept while the attempt lasts, so the gather's own straggler ladder and cap run and a retry only
+            // re-issues the pull; the attempt's clocks give up on it, kWaitWalkerAttempts attempts that send no pull are all
+            // a row gets, and the wait's own timeout ends it so a party that cannot gather never holds the wait past it.
+            // kWaitWalkerPulls pulls a row at most, and only a pull that went out counts.
+            std::uint32_t const waitedMs = r.guardWaitSaved
+                ? r.guardWaitMs + static_cast<std::uint32_t>(r.runMs - r.guardWaitAtMs)
+                : r.phaseMs;
+            bool const waitDue = waitedMs >= s->timeoutS * 1000;
+            if (r.waitWalkerPullGuid)
+            {
+                bool const refused = r.neverCame.count(r.waitWalkerPullGuid) || r.unreachable.count(r.waitWalkerPullGuid) ||
+                    r.passed.count(r.waitWalkerPullGuid);
+                if (refused || waitDue || r.waitWalkerTryMs >= kWaitWalkerTryMs || r.state != State::Running)
+                {
+                    if (waitDue)
+                    {
+                        // Back to the wait itself: its timeout decides, and a walker read alive still pauses there.
+                        EnterPhase(r, Phase::Wait);
+                        r.phaseMs = waitedMs;
+                        r.guardWaitSaved = false;
+                    }
+                    else if (refused || r.state == State::Running)
+                        ++r.waitWalkerTries; // an attempt that sent no pull: kWaitWalkerAttempts counts it
+                    r.waitWalkerPullGuid = 0;
+                    r.waitWalkerTryMs = 0;
+                }
+            }
+            if (!r.waitWalkerPullGuid && !waitDue && r.state == State::Running && nearCount == 0 && spawnLeft > 0 &&
+                r.waitWalkerPulls < kWaitWalkerPulls && r.waitWalkerTries < kWaitWalkerAttempts && !f.anyInCombat)
                 if (const PackSpawnFact* const w = WaitWalkerToPull(r, f, *s))
                 {
+                    r.waitWalkerPullGuid = w->guid;
+                    r.waitWalkerTryMs = 0;
                     if (!r.guardWaitSaved)
                     {
                         r.guardWaitSaved = true;
                         r.guardWaitMs = r.phase == Phase::Wait ? r.phaseMs : 0;
                         r.guardWaitAtMs = r.runMs;
                     }
-                    UnitFact const u = WaitWalkerUnit(f, *w);
-                    PullUnit(r, f, u, order, nullptr, false, dt, true);
-                    // Only a pull that went out counts (AwaitPull): a hold of PullUnit's (the gather, a sap wait, a healer
-                    // gate) sent nothing and spends none of the row's kWaitWalkerPulls, so a long gather does not use the
-                    // wait's pulls up. A pull that went out reads its own "pulling <entry>" first; its hold keeps its note.
-                    if (r.state == State::Running && r.phase == Phase::AwaitPull)
+                }
+            if (r.waitWalkerPullGuid && r.state == State::Running)
+            {
+                PackSpawnFact const* walker = nullptr;
+                for (const PackSpawnFact& w : f.waitClearSpawns)
+                    if (w.guid == r.waitWalkerPullGuid)
                     {
-                        ++r.waitWalkerPulls;
-                        r.note = "wait: its walker " + std::to_string(w->entry) + " spawn " + std::to_string(w->spawnId) +
-                            " came back within " + Num(u.distLead) + " yd in sight with no pack beside it: pulled from here (" +
-                            std::to_string(r.waitWalkerPulls) + " of " + std::to_string(kWaitWalkerPulls) + ")";
+                        walker = &w;
+                        break;
+                    }
+                if (!walker)
+                {
+                    r.waitWalkerPullGuid = 0;
+                    r.waitWalkerTryMs = 0;
+                }
+                else
+                {
+                    r.waitWalkerTryMs += dt;
+                    bool const holding = walker->alive && WaitClearSpawnHolds(r, *walker);
+                    const PackSpawnFact* const eligible = WaitWalkerToPull(r, f, *s);
+                    bool const inShot = eligible && eligible->guid == r.waitWalkerPullGuid;
+                    // The walker stopped holding the row (it died), or it left the shot again while nothing is being
+                    // gathered for it: the attempt sent no pull. Mid-gather a walker out of shot is only read again next
+                    // tick, so the gather keeps the ladder and clock it has.
+                    if (!holding || (!inShot && PartyGathered(f)))
+                    {
+                        ++r.waitWalkerTries;
+                        r.waitWalkerPullGuid = 0;
+                        r.waitWalkerTryMs = 0;
+                    }
+                    else if (inShot)
+                    {
+                        UnitFact const u = WaitWalkerUnit(f, *walker);
+                        PullUnit(r, f, u, order, nullptr, false, dt, true);
+                        // A hold of PullUnit's (the gather, a sap wait, a healer gate) sent nothing and spends none of the
+                        // row's kWaitWalkerPulls, nor of its attempts: the same preparation reads it again next tick. A pull
+                        // that went out reads its own "pulling <entry>" first; its hold keeps its note.
+                        if (r.state == State::Running && r.phase == Phase::AwaitPull)
+                        {
+                            ++r.waitWalkerPulls;
+                            r.waitWalkerPullGuid = 0;
+                            r.waitWalkerTryMs = 0;
+                            r.note = "wait: its walker " + std::to_string(walker->entry) + " spawn " +
+                                std::to_string(walker->spawnId) + " came back within " + Num(u.distLead) +
+                                " yd in sight with no pack beside it: pulled from here (" +
+                                std::to_string(r.waitWalkerPulls) + " of " + std::to_string(kWaitWalkerPulls) + ")";
+                        }
                     }
                     break;
                 }
+            }
             if (nearCount == 0 && spawnLeft == 0)
                 NextStep(r, "no hostile left near the spot" + WaitSpawnDropNotes(r, f.waitClearSpawns));
             else if (r.phaseMs >= s->timeoutS * 1000)
