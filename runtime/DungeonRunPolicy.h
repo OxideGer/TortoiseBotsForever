@@ -21462,10 +21462,6 @@ inline PartyJoinRead ReadPartyJoin(Run& r, const Facts& f, const MemberGroup& g,
         }
         r.rescueJoinScanMs = 0;
         r.rescueJoinHeldMs = 0;
-        // The hold's landing re-read starts here: a spot a patrol left is tried again, its member no longer passed over.
-        r.rescueJoinHeldBy.clear();
-        r.rescueJoinHeldAt.clear();
-        r.rescueJoinHeldWet = false;
     }
     if (const std::vector<StandPackReach>* const read = RescueLiveReach(f, landing.x, landing.y, landing.landingZ))
     {
