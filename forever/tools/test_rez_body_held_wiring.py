@@ -39,7 +39,7 @@ class RezBodyHeldWiring(unittest.TestCase):
         body = facts[facts.index("void ReadRezBodyFacts("):facts.index("fx::Config ReadConfig()")]
         self.assertIn("DungeonRun::kRezBodyScanMax", body)
         self.assertIn("!m.dead || !m.placed || m.corpseYd >= DungeonRun::kFarGhostSentinelYd", body)
-        self.assertIn("if (p.inert)\n                continue;", body)
+        self.assertIn("if (p.inert || p.evading)\n                continue;", body)
         self.assertIn("DungeonRun::kCorpseScanYd", body)
         self.assertIn("    f.rezBodiesRead = true;", body)
 

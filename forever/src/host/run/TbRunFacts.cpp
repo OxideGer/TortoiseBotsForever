@@ -360,6 +360,7 @@ struct RunnerPackObs
     float x = 0.0f, y = 0.0f, z = 0.0f;
     float reachYd = 0.0f;
     bool inert = false;
+    bool evading = false; // running home: no aggro on the way, and none to hold a body with
 };
 
 bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float z, float range,
@@ -397,6 +398,7 @@ bool ReadRunnerPacksImpl(Player* lead, ObjectGuid skip, float x, float y, float 
         pack.inert = creature->IsInCombat() || creature->GetVictim() || creature->GetReactState() == REACT_PASSIVE ||
             creature->HasUnitFlag(UNIT_FLAG_NON_ATTACKABLE_2 | UNIT_FLAG_IMMUNE_TO_PC) ||
             creature->HasUnitFlag(UNIT_FLAG_NOT_ATTACKABLE_1);
+        pack.evading = creature->IsInEvadeMode();
         out.push_back(pack);
     }
     return true;
@@ -496,8 +498,8 @@ void ReadRezBodyFacts(Ctx& c, DungeonRun::Facts& f)
             continue; // no read for this body: the policy keeps the old way for it
         for (RunnerPackObs const& p : packs)
         {
-            if (p.inert)
-                continue; // a passive or unattackable unit never aggroes: no pack that holds a body
+            if (p.inert || p.evading)
+                continue; // a passive, unattackable or evading unit aggros nothing: no pack that holds a body
             DungeonRun::StandPackReach reach;
             reach.guid = c.H(p.guid);
             reach.entry = p.entry;

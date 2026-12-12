@@ -19928,7 +19928,8 @@ inline bool LiveHostileNearPoint(const std::vector<StandPackReach>& reach, float
 // The units this fight pulled are its own, not another pack's (defined with the corpse walk's read below).
 inline bool FightPackPulled(const Run& r, const Facts& f, std::uint64_t guid);
 
-// The nearest live, unpulled unit of the read around a body that holds it: the unit's own aggro reach plus
+// The nearest live, unpulled unit of the read around a body that holds it: on the body's own storey (ai::kAggroFloorDz,
+// as the rescue read judges a landing: a floor between the two stops the aggro), within the unit's own aggro reach plus
 // kLiveHostileMarginYd, kRezBodyClearYd at least (the clearance the run's walks and stands keep). Its distance to the
 // body in `yd`; 0: no unit of the read holds the body.
 inline const StandPackReach* RezBodyPack(const Run& r, const Facts& f, const RezBodyRead& body, float& yd)
@@ -19938,6 +19939,8 @@ inline const StandPackReach* RezBodyPack(const Run& r, const Facts& f, const Rez
     for (const StandPackReach& unit : body.packs)
     {
         if (FightPackPulled(r, f, unit.guid))
+            continue;
+        if (std::fabs(unit.z - body.z) > ai::kAggroFloorDz)
             continue;
         float const dist = ai::PlanDistance(body.x, body.y, body.z, unit.x, unit.y, unit.z);
         if (dist > std::max(kRezBodyClearYd, unit.reachYd + kLiveHostileMarginYd))

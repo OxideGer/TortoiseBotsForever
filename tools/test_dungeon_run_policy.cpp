@@ -8276,6 +8276,17 @@ static void TestReviveNeverOnABodyNextToALivePack()
         CHECK(r.rezBodyHeld.empty());
         CHECK(Tick(r, f) == "revive party");
     }
+    // A unit on another storey holds nothing either: 9.9 yd away in 2D but 15 yd up (past ai::kAggroFloorDz), a floor
+    // between the two stops its aggro.
+    {
+        Run r = Start(&plan);
+        Facts f = DeadPartyWithBody("Mage", 200.0f, 9.9f);
+        f.rezBodies[0].packs[0].z = 15.0f;
+        f.units = {Unit(21, 7011, 30)};
+        CHECK(Tick(r, f).empty());
+        CHECK(r.rezBodyHeld.empty());
+        CHECK(Tick(r, f) == "revive party");
+    }
     // A held body near the lead bot (inside kReviveBringOutYd) is the far-body rescue's too: it is raised by the
     // teleport to the lead bot, the run's safe spot, never released onto its body.
     {
