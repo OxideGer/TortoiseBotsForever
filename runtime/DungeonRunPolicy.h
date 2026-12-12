@@ -24058,7 +24058,8 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
 //   Facts::standPullOwnStealthed), the row is no boss row (no plan boss among its entries: a stealthed boss is the boss
 //   rules'), and nothing pullable is listed (a unit of the pack in the read that the gate can still pull goes first);
 // - at least one own formation is alive out of the read (the away formations, as StandPullAwayWait picks them), and EVERY
-//   one of them is in Facts::standPullOwnStealthed. One visible (or not read as stealthed) away formation keeps the wait on
+//   one of them is in Facts::standPullOwnStealthed, and so is every listed alive own formation (a visible evading one keeps
+//   the row). One visible (or not read as stealthed) away formation keeps the wait on
 //   it: the stealth of another is no sign it will come. A formation whose stealth dropped is no longer in the list, so the
 //   wait (and its clock, Run::standPullMs, which is never reset here) goes on as before.
 // A formation that later joins a fight is fought as a joiner as before (no pass is recorded against it: nothing is put in
@@ -24093,11 +24094,13 @@ inline bool StandPullStealthedDecision(const Run& r, const Facts& f, std::string
         for (const std::vector<UnitFact>* list : {&f.units, &f.packResidue, &f.patrollers})
             for (const UnitFact& u : *list)
                 listed = listed || (u.formation == formation && !r.passed.count(u.guid));
-        if (listed)
-            continue;
+        // Positive stealth evidence for EVERY living own formation, listed or away: a visible one in the read (even one not
+        // pullable right now, evading and due back) keeps the row, whatever else is stealthed.
         if (std::find(f.standPullOwnStealthed.begin(), f.standPullOwnStealthed.end(), formation) ==
             f.standPullOwnStealthed.end())
             return false;
+        if (listed)
+            continue;
         ++away;
         named += (named.empty() ? "" : ", ") + GuidArg(formation);
     }

@@ -45021,6 +45021,23 @@ static void TestStandPullPassesAStealthedOwnFormation()
         CHECK(Tick(r, g) == "pullback 9");
         CHECK(r.step == 1);
     }
+    // A visible formation in the read that is not pullable right now (evading, due back) with a second formation invisible and
+    // away: the row stays (positive stealth evidence for every living own formation), from both call sites.
+    for (bool seen : {true, false})
+    {
+        Run r = Start(&plan, 1);
+        Facts g = f;
+        g.seen = seen;
+        g.standPullOwnRead = {100, 101};
+        g.standPullOwnAlive = {100, 101};
+        g.standPullOwnStealthed = {101};
+        g.units = {PatrolUnit(9, 14750, 22.0f, 100)};
+        g.units.front().evading = true;
+        ScopeStandPullFacts(r, g);
+        CHECK(!StandPullStealthedDecision(r, g));
+        Tick(r, g);
+        CHECK(r.step == 1 && r.note.find("walked through a stealthed pack") == std::string::npos);
+    }
     // A known survivor of this row's fight (alive, out of every scan, leashed home) is no idle stealthed unit: the pass never
     // takes the row while the fight record holds it (StepFightHoldTick re-pulls or pauses), from either call site; once the
     // survivor is dead the pass goes ahead.
