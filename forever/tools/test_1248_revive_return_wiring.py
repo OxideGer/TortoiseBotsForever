@@ -71,7 +71,8 @@ class ReviveReturnWiring(unittest.TestCase):
     def test_the_refusal_latches_use_the_selected_stand_not_only_a_stand_pull(self):
         policy = text("runtime/DungeonRunPolicy.h")
         self.assertIn("r.strandIdx == WipeReturnStandRowIdx(r) &&", policy)
-        self.assertIn("r.walkBackIdx == ReturnStandWalkPoint(r))", policy)
+        self.assertIn("(r.walkBackIdx == standWalkPoint ||", policy)
+        self.assertIn("standWalkPoint == static_cast<std::size_t>(-1) && r.walkBackIdx >= r.step", policy)
         # the refusal is read at the selected stand's own point, never at the move waypoint the walk ends on
         self.assertIn("const PlanStep& stand = r.plan->steps[refusedStandIdx];", policy)
 
