@@ -25047,6 +25047,69 @@ static void TestStrandedJoinRefusalIsPerSpot()
     }
 }
 
+// Codex r3 12-12: the party's spot taking the glue's read slot spends the original landing's wait; the landing is asked for
+// again during the hold, so a patrol that walks off it after the party scan started frees it.
+static void TestStrandedLandingIsReadAgainAfterAPartyScan()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, -460.0f, 50.0f, -172.9f),
+        Step(PlanStepKind::Move, -422.4f, 82.4f, -172.9f), Step(PlanStepKind::Move, -422.9f, 104.3f, -172.9f),
+        Step(PlanStepKind::Rest)};
+    Facts f = StrandFacts(-960.0f, 620.0f, -172.9f);
+    MemberFact a = Mem("Aaa", 0);
+    a.x = -400.0f;
+    a.y = 120.0f;
+    a.z = -172.9f;
+    a.yd = 100.0f;
+    f.members = {f.members[0], a};
+    Run r = Start(&plan, 2);
+    NoteCheckpoint(r, 0);
+    r.walkBack = true;
+    r.walkBackIdx = r.walkBackStart = 1;
+    r.strandDue = true;
+    r.strandIdx = 1;
+    r.rescueScanWanted = true;
+    r.rescueScanX = -422.4f;
+    r.rescueScanY = 82.4f;
+    r.rescueScanZ = -172.9f;
+    auto hostile = [](Facts& g, float x, float y, float z)
+    {
+        StandPackReach mob;
+        mob.x = x;
+        mob.y = y;
+        mob.z = z;
+        mob.reachYd = 20.0f;
+        g.rescueRead = true;
+        g.rescueReadX = x;
+        g.rescueReadY = y;
+        g.rescueReadZ = z;
+        g.rescueReach = {mob};
+    };
+    // The glue answers whatever the run asked for the tick before: the landing held at first (a patrol), the party's spot held
+    // too; once the patrol has walked off, the landing reads clear.
+    bool patrolGone = false;
+    std::string order;
+    bool landingAskedAgain = false;
+    for (std::uint32_t t = 0; t < 28 && order.empty(); ++t)
+    {
+        Facts g = f;
+        if (r.rescueScanWanted)
+        {
+            bool const landing = r.rescueScanX == -422.4f && r.rescueScanY == 82.4f;
+            if (landing && patrolGone)
+                RescueReadAt(g, -422.4f, 82.4f, -172.9f);
+            else
+                hostile(g, r.rescueScanX, r.rescueScanY, r.rescueScanZ);
+            landingAskedAgain = landingAskedAgain || (landing && patrolGone);
+        }
+        patrolGone = patrolGone || t == 6; // after the party's spot was scanned and read held
+        order = Tick(r, g);
+    }
+    CHECK(landingAskedAgain);
+    CHECK(order.find("rescue ") == 0 && !r.strandParty);
+    CHECK(r.state == State::Running);
+}
+
 // The same party join when its spot's read is clear on the first answer: it goes out at once.
 static void TestStrandedJoinWithAClearRead()
 {
@@ -68049,6 +68112,7 @@ int main()
     TestTheRescueRetryAsksForItsRead();
     TestStrandedJoinReadsTheParty();
     TestStrandedJoinRefusalIsPerSpot();
+    TestStrandedLandingIsReadAgainAfterAPartyScan();
     TestLeadGroundUnreadFlag();
     TestStrandedJoinWithAClearRead();
     TestAFullWipeRescueStepsBackToAnEarlierClearPoint();

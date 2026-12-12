@@ -3894,6 +3894,10 @@ struct Run
     std::uint32_t rescueJoinRereads = 0;
     std::uint32_t rescueJoinHeldMs = 0;
     std::uint32_t rescueJoinReprobes = 0;
+    // The original landing's own re-reads during a hold (kRescuePointRescans): a party-join scan takes the glue's one read slot
+    // and spends the landing's wait (rescueScanMs), so the landing is asked for again on a cadence while the rescue holds,
+    // and a patrol that walked off it leaves it usable. The join only adds a candidate.
+    std::uint32_t rescuePointRescans = 0;
     std::uint32_t rescueBackReads = 0;
     std::size_t rescueBackIdx = static_cast<std::size_t>(-1);
     std::size_t rescueBackFrom = static_cast<std::size_t>(-1);
@@ -6017,6 +6021,7 @@ inline void ResetStep(Run& r)
     r.rescueJoinRereads = 0;
     r.rescueJoinHeldMs = 0;
     r.rescueJoinReprobes = 0;
+    r.rescuePointRescans = 0;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
     r.strandSummoned.clear();
@@ -7509,6 +7514,9 @@ constexpr std::uint32_t kRescueJoinRereads = 3;
 // that walked off the spot leaves it joinable, so one hostile scan never blocks a safe join until the pause.
 constexpr std::uint32_t kRescueJoinReprobeMs = 5000;
 constexpr std::uint32_t kRescueJoinReprobes = 4;
+// While a held rescue regroups, its original landing is read again every kRescueJoinReprobeMs of the hold, this many times
+// (the hold's own clock, kRescueHoldMs, still ends it): a patrol that walked off the landing frees it.
+constexpr std::uint32_t kRescuePointRescans = 4;
 constexpr std::uint32_t kStrandSummonTries = 3;  // the stranded lead bot's summons per bot left behind
 
 // Bot-only parties only: a real player would see his party mates teleport.
@@ -13191,6 +13199,7 @@ inline void RescueDue(Run& r, const Facts& f, std::size_t target)
     r.rescueJoinRereads = 0;
     r.rescueJoinHeldMs = 0;
     r.rescueJoinReprobes = 0;
+    r.rescuePointRescans = 0;
     r.rescueBackReads = 0;
     r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
     r.strandParty = false;
@@ -22551,6 +22560,14 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         else
         {
             r.rescueHoldMs += dt;
+            // The landing's own read was spent when the party's spot took the glue's read slot (ReadPartyJoin): ask for it again, so
+            // a landing the patrol left is used instead of held until the pause.
+            if (r.rescuePointRescans < kRescuePointRescans &&
+                r.rescueHoldMs >= (r.rescuePointRescans + 1) * kRescueJoinReprobeMs)
+            {
+                ++r.rescuePointRescans;
+                r.rescueScanMs = 0;
+            }
             if (r.rescueHoldMs >= kRescueHoldMs)
             {
                 Pause(r, "the stranded lead bot has nowhere safe to go: the point of step " +
