@@ -36963,6 +36963,26 @@ constexpr float kLosPullReachSlackYd = 0.5f;    // the point acceptance's own to
 // The one idle read's radius (ReadLosIdleHostiles): a follower stands at most kLosPullMaxPathYd from the lead, its own way is at most
 // kLosPullMaxPathYd long, and a pack up to kLosPullPathIdleYd beside that way counts: 2 * kLosPullMaxPathYd + kLosPullPathIdleYd.
 constexpr float kLosPullIdleReadYd = 2.0f * kLosPullMaxPathYd + kLosPullPathIdleYd;
+
+// #1233: a sight pull's move read only the followers near the lead: one past that read holds its own ground if it was following, else is left alone.
+enum class LosMoveFollower : std::uint8_t { Follow, Stay, Leave };
+inline LosMoveFollower LosMoveFollowerOrder(std::uint32_t losSerial, float yardsToLead, bool following)
+{
+    if (losSerial == 0 || yardsToLead <= kLosPullMaxPathYd)
+        return LosMoveFollower::Follow;
+    return following ? LosMoveFollower::Stay : LosMoveFollower::Leave;
+}
+
+// #1248: a sight pull's stay on a straggler stops only the follow walk it replaces: a chase (the fight's own) and a spell's own step keep their
+// motion generator. The stay itself never enters the combat engine, whose copy stops whatever the bot is doing when its state runs (StayStrategy's
+// OnStrategyAdded -> StopMoving): that is why the hold is written engine by engine, never through PlayerbotAI::SetMovementStrategy.
+// A formation slot walk is the follow strategy's own point move (FormationStationAction): removing `follow` leaves its spline running, so the hold
+// stops it too; any other point move is not the hold's to stop.
+enum class LosHoldMotion : std::uint8_t { Idle, Follow, FormationWalk, Chase, Other };
+inline bool LosStragglerHoldStopsMotion(LosHoldMotion motion)
+{
+    return motion == LosHoldMotion::Follow || motion == LosHoldMotion::FormationWalk;
+}
 constexpr std::uint32_t kLosPullTankLowPct = 50; // a tank under this health ends it: the fight is the guard's and the healer's
 
 // A point the glue read for the search: the lead bot's navmesh path to it, whether it is wet, and how many of the shooters
@@ -37124,6 +37144,105 @@ inline bool LosPullKeepsHold(const Run& r)
 inline bool LosPullHoldIs(const Run& r, std::size_t step, std::uint32_t serial)
 {
     return r.losMoveSet && r.losMoveStep == step && serial != 0 && serial == r.losMoveSerial;
+}
+
+// #1248: whether a run hold is the one a sight pull placed and the pull no longer keeps (its move and hold phases over). The run record must be the
+// one that placed it: a restarted run starts its move numbers again and could name the same step and number.
+inline bool LosHoldReleasedWithPull(std::uint32_t holdRunId, std::uint32_t runId, bool pullKeeps, bool holdIs)
+{
+    return !pullKeeps && holdRunId == runId && holdIs;
+}
+
+// #1248: whether a straggler's hold is the live sight pull's own and the pull still keeps it: such a hold stays on its ground through the fight the pull
+// exists for (the fight's lift is for movement orders that have to move, and this one's chase lives in the combat engine, untouched). Same run, that
+// step, that move number as the release's.
+inline bool LosHoldKeptWithPull(std::uint32_t holdRunId, std::uint32_t runId, bool pullKeeps, bool holdIs)
+{
+    return pullKeeps && holdRunId == runId && holdIs;
+}
+
+// #1248: why a straggler cannot take the sight pull's hold at the moment the move goes out, None when it can. The hold is applied there and then, not
+// queued: every bot drains its own order queue, and a bot surfacing for breath holds every order back (TbOrders.cpp), so a queued hold could still be
+// waiting while the tank walked toward the cover. A bot blocked here refuses the whole move instead.
+enum class LosHoldBlocked : std::uint8_t { None, Dead, Teleporting, Flying, NoEngine, Surfacing, PullOver };
+inline LosHoldBlocked LosStragglerHoldBlocked(bool alive, bool teleporting, bool flying, bool hasEngine, bool surfacing, bool pullLive)
+{
+    if (!alive) return LosHoldBlocked::Dead;
+    if (teleporting) return LosHoldBlocked::Teleporting;
+    if (flying) return LosHoldBlocked::Flying;
+    if (!hasEngine) return LosHoldBlocked::NoEngine;
+    if (surfacing) return LosHoldBlocked::Surfacing;
+    if (!pullLive) return LosHoldBlocked::PullOver;
+    return LosHoldBlocked::None;
+}
+
+// #1248: the movement a released sight hold hands back: the mode the hold replaced (a straggler that was following its lead follows it again), else the
+// bot's own configured default. A mode the bot gained meanwhile is someone else's order and is never replaced (the caller asks that first).
+inline std::string LosHoldRestoredMovement(std::string const& replaced, std::string const& botDefault)
+{
+    return replaced.empty() ? botDefault : replaced;
+}
+
+// #1248: whether a member's hold is the one this run's sight pull placed, so it goes with the binding when the member leaves the party. The run record
+// must be the one that placed it: a restarted run starts its move numbers again.
+inline bool LosHoldReleasesWithBinding(bool sightHold, std::uint32_t holdRunId, std::uint32_t runId)
+{
+    return sightHold && holdRunId == runId;
+}
+
+// #1248: the sight pull's straggler hold has ONE owner (TbOrders.cpp: install, refresh, release), and every way out of it names itself here. An order
+// that leaves the movement it took alone (a repair, a sell, a tactic) is no exit: dropping the record would orphan the stay it installed, and the
+// pull's end could never give the follow back. An order that takes the movement ends it, and the order's own mode owns the bot from then on.
+enum class SightHoldExit : std::uint8_t
+{
+    UnrelatedOrder,     // no exit: the hold stays (its stay, record and run claim are the pull's)
+    NewerMovementOrder, // an order set the bot's movement itself: the record goes, the hold's replaced mode is not put back over it
+    PullEnd,            // the sight pull ended: the movement comes back at once out of a fight, and when the fight ends in one
+    RefusedMove,        // the sight move was refused after its holds: the movement comes back at once, in a fight too
+    MemberLeaves,       // the member left the run's party
+    Death,              // the bot died
+    CombatEnd,          // the deferred pull end: the fight is over, so the movement comes back now
+    RunEnded,           // the run ended, stopped, restarted or paused, or nothing names the hold any more: the tick's check releases it (a missed path never parks the bot)
+    Count
+};
+
+// Whether this exit keeps the hold (only an unrelated order does). Every other exit drops the stay the hold installed.
+inline bool SightHoldExitKeepsHold(SightHoldExit exit)
+{
+    return exit == SightHoldExit::UnrelatedOrder;
+}
+
+// Whether the exit gives the movement the hold replaced back at once. A newer order's own movement owns the bot (never put the hold's mode back over
+// it), and a pull that ends in a fight leaves the restore to CombatEnd, as the run's holds have always done. A refused move, a departing member and a
+// death restore at once, a fight or not: the move never went out, so leaving the bot without a movement mode for the rest of the fight is never right.
+inline bool SightHoldExitRestoresMovement(SightHoldExit exit, bool inCombat)
+{
+    switch (exit)
+    {
+        case SightHoldExit::UnrelatedOrder: return false;
+        case SightHoldExit::NewerMovementOrder: return false;
+        case SightHoldExit::PullEnd: return !inCombat;
+        case SightHoldExit::RunEnded: return !inCombat;     // in a fight it is owed to the fight's end, as a pull end's is
+        default: return true;
+    }
+}
+
+// The exit, for the release's log line.
+inline char const* SightHoldExitName(SightHoldExit exit)
+{
+    switch (exit)
+    {
+        case SightHoldExit::UnrelatedOrder: return "an unrelated order";
+        case SightHoldExit::NewerMovementOrder: return "a newer movement order";
+        case SightHoldExit::PullEnd: return "the line-of-sight pull ended";
+        case SightHoldExit::RefusedMove: return "the sight move was refused";
+        case SightHoldExit::MemberLeaves: return "it left the run's party";
+        case SightHoldExit::Death: return "it died";
+        case SightHoldExit::CombatEnd: return "the fight ended";
+        case SightHoldExit::RunEnded: return "the run no longer owns it";
+        case SightHoldExit::Count: break;
+    }
+    return "unknown exit";
 }
 
 // How the pull ended, for the glue's event ring (the run line is rewritten by the fight's own note on the tick it ends).

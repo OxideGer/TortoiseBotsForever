@@ -53462,6 +53462,122 @@ static void TestLosIdleReadCoversEveryFollowerWay()
     CHECK(kLosPullIdleReadYd == 75.0f);
 }
 
+// #1233: a sight pull's move is read for the followers near the lead only: a straggler past that read is told to hold its ground when it was
+// following (else it would be dragged to the cover along a way the search never read), and left alone when it was not.
+static void TestLosMoveStragglerStaysOnlyWhenFollowing()
+{
+    CHECK(LosMoveFollowerOrder(0, 200.0f, true) == LosMoveFollower::Follow);                 // no sight pull: an ordinary move fills in everyone
+    CHECK(LosMoveFollowerOrder(5, kLosPullMaxPathYd, true) == LosMoveFollower::Follow);      // inside the read: the follow is queued as before
+    CHECK(LosMoveFollowerOrder(5, kLosPullMaxPathYd + 0.5f, true) == LosMoveFollower::Stay); // past it and following: it holds its own ground
+    CHECK(LosMoveFollowerOrder(5, kLosPullMaxPathYd + 0.5f, false) == LosMoveFollower::Leave);   // not following: no order of ours to take
+}
+
+// #1248: a sight pull's stay on a straggler stops only the follow walk it replaces: a bot already chasing its target keeps its chase (the combat
+// engine's stay copy stops whatever the bot is doing when its state runs: StayStrategy's OnStrategyAdded -> StopMoving clears the motion generator).
+static void TestLosStragglerHoldKeepsTheCombatChase()
+{
+    CHECK(LosStragglerHoldStopsMotion(LosHoldMotion::Follow));  // the follow walk the hold replaces is stopped
+    CHECK(LosStragglerHoldStopsMotion(LosHoldMotion::FormationWalk));   // the follow strategy's slot walk is its own point move: removing follow leaves it running
+    CHECK(!LosStragglerHoldStopsMotion(LosHoldMotion::Chase));  // a bot closing on its target keeps its chase
+    CHECK(!LosStragglerHoldStopsMotion(LosHoldMotion::Idle));   // nothing is moving: nothing to stop
+    CHECK(!LosStragglerHoldStopsMotion(LosHoldMotion::Other));  // a spell's own step, a walk-back: not this hold's to stop
+}
+
+// #1248: a straggler's hold stays through the live pull's fight: same run, that step, that move number, and the pull still in its move or hold phase.
+static void TestLosStragglerHoldIsKeptWithThePull()
+{
+    CHECK(LosHoldKeptWithPull(7, 7, true, true));     // the pull's own hold, still moving or holding: kept in the fight
+    CHECK(!LosHoldKeptWithPull(7, 7, false, true));   // the pull is over: the ordinary fight lift applies
+    CHECK(!LosHoldKeptWithPull(7, 8, true, true));    // a restarted run: its record owns its own holds
+    CHECK(!LosHoldKeptWithPull(7, 7, true, false));   // another order's hold on that step, or another step
+}
+
+// #1248: a straggler that cannot take the hold at the moment the move goes out blocks it, so the tank never walks to the cover while the hold waits:
+// a surfacing bot defers every queued order, and a bot with no engine or out of the pull has no hold to give.
+static void TestLosStragglerHoldBlocksUntilItCanBeGiven()
+{
+    CHECK(LosStragglerHoldBlocked(true, false, false, true, false, true) == LosHoldBlocked::None);
+    CHECK(LosStragglerHoldBlocked(false, false, false, true, false, true) == LosHoldBlocked::Dead);
+    CHECK(LosStragglerHoldBlocked(true, true, false, true, false, true) == LosHoldBlocked::Teleporting);
+    CHECK(LosStragglerHoldBlocked(true, false, true, true, false, true) == LosHoldBlocked::Flying);
+    CHECK(LosStragglerHoldBlocked(true, false, false, false, false, true) == LosHoldBlocked::NoEngine);
+    CHECK(LosStragglerHoldBlocked(true, false, false, true, true, true) == LosHoldBlocked::Surfacing);   // the deferred queue's own case
+    CHECK(LosStragglerHoldBlocked(true, false, false, true, false, false) == LosHoldBlocked::PullOver);
+}
+
+// #1248: a hold a sight pull placed goes with the pull when it is still the pull's own: the same run record, on that move, pull past its phases.
+static void TestLosHoldReleasedWithPull()
+{
+    CHECK(LosHoldReleasedWithPull(7, 7, false, true));      // the pull's own hold, its move and hold over
+    CHECK(!LosHoldReleasedWithPull(7, 7, true, true));      // the pull still moves or holds: nothing to release yet
+    CHECK(!LosHoldReleasedWithPull(7, 8, false, true));     // a restarted run: its record owns its own holds
+    CHECK(!LosHoldReleasedWithPull(7, 7, false, false));    // another order's hold on that step, or another step
+}
+
+// #1248: a released sight hold hands back the movement it replaced (a straggler that was following its lead follows it again), never the bot's
+// configured wander default: the party would stay split although the tank never moved.
+static void TestLosHoldGivesBackTheMovementItReplaced()
+{
+    CHECK(LosHoldRestoredMovement("follow", "wander") == "follow");      // the follow the hold stopped comes back
+    CHECK(LosHoldRestoredMovement("guard", "wander") == "guard");        // whatever mode the hold replaced
+    CHECK(LosHoldRestoredMovement("", "wander") == "wander");            // the hold replaced nothing: the bot's own default
+    CHECK(LosHoldRestoredMovement("", "follow") == "follow");
+}
+
+// #1248: a member leaving the party takes the sight hold that run placed with it (the run's own end cannot find it through the roster afterwards);
+// another run's hold, or an ordinary one, is not this run's to release.
+static void TestLosHoldReleasesWithTheBinding()
+{
+    CHECK(LosHoldReleasesWithBinding(true, 7, 7));      // this run's sight hold
+    CHECK(!LosHoldReleasesWithBinding(true, 8, 7));     // a restarted run starts its move numbers again
+    CHECK(!LosHoldReleasesWithBinding(false, 7, 7));    // an ordinary hold at the same run number
+}
+
+// #1248: the sight pull's straggler hold has one lifecycle table. An unrelated order keeps it (no release at all); every other exit drops the stay it
+// installed. The movement the hold replaced comes back at the exit unless a newer order owns the movement (NewerMovementOrder) or a fight still has
+// the bot (a pull end defers it to CombatEnd). A refused move, a leaving member and a death restore at once, a fight or not.
+static void TestSightHoldLifecycleTable()
+{
+    int keeps = 0;
+    for (int i = 0; i < int(SightHoldExit::Count); ++i)
+    {
+        SightHoldExit const exit = SightHoldExit(i);
+        CHECK(std::string(SightHoldExitName(exit)).size() > 3u);          // every exit names itself in the release log
+        keeps += SightHoldExitKeepsHold(exit) ? 1 : 0;
+    }
+    CHECK(keeps == 1);                                                   // only the unrelated order leaves the hold where it is
+    CHECK(SightHoldExitKeepsHold(SightHoldExit::UnrelatedOrder));
+    CHECK(!SightHoldExitRestoresMovement(SightHoldExit::UnrelatedOrder, false));
+    CHECK(!SightHoldExitRestoresMovement(SightHoldExit::UnrelatedOrder, true));
+    CHECK(!SightHoldExitRestoresMovement(SightHoldExit::NewerMovementOrder, false));   // the order's own mode owns the bot
+    CHECK(!SightHoldExitRestoresMovement(SightHoldExit::NewerMovementOrder, true));
+    CHECK(SightHoldExitRestoresMovement(SightHoldExit::PullEnd, false));   // out of the fight the movement comes back with the pull's end
+    CHECK(!SightHoldExitRestoresMovement(SightHoldExit::PullEnd, true));   // in one, at the fight's end (CombatEnd)
+    CHECK(SightHoldExitRestoresMovement(SightHoldExit::CombatEnd, false));
+    CHECK(SightHoldExitRestoresMovement(SightHoldExit::CombatEnd, true));
+    for (SightHoldExit exit : { SightHoldExit::RefusedMove, SightHoldExit::MemberLeaves, SightHoldExit::Death })
+    {
+        CHECK(SightHoldExitRestoresMovement(exit, false));                 // never left without one for the rest of the fight
+        CHECK(SightHoldExitRestoresMovement(exit, true));
+    }
+    CHECK(std::string(SightHoldExitName(SightHoldExit::PullEnd)) != std::string(SightHoldExitName(SightHoldExit::CombatEnd)));
+    CHECK(!SightHoldExitKeepsHold(SightHoldExit::RunEnded));                // the tick's check never keeps a hold nothing names
+    CHECK(SightHoldExitRestoresMovement(SightHoldExit::RunEnded, false));   // out of a fight the movement comes back at once
+    CHECK(!SightHoldExitRestoresMovement(SightHoldExit::RunEnded, true));   // in one it is owed to the fight's end, as a pull end's is
+    // Every exit that names itself in the table: its name is its own (no two exits log the same line), and each one that ends the hold either restores
+    // the movement at once or owes it (only a newer movement order owns the bot's movement itself).
+    for (int a = 0; a < int(SightHoldExit::Count); ++a)
+        for (int b = a + 1; b < int(SightHoldExit::Count); ++b)
+            CHECK(std::string(SightHoldExitName(SightHoldExit(a))) != std::string(SightHoldExitName(SightHoldExit(b))));
+    for (int i = 0; i < int(SightHoldExit::Count); ++i)
+    {
+        SightHoldExit const exit = SightHoldExit(i);
+        if (SightHoldExitKeepsHold(exit) || exit == SightHoldExit::NewerMovementOrder)
+            continue;
+        CHECK(SightHoldExitRestoresMovement(exit, false));                 // out of a fight no exit leaves the bot parked
+    }
+}
+
 // #1063: a shooter that regains sight of a bot in the hold ends it, instead of holding out the 15 s.
 static void TestLosPullHoldEndsWhenAShooterSeesABotAgain()
 {
@@ -69543,6 +69659,14 @@ int main()
     TestLosPullRouteIsClearForTheFollowersToo();
     TestLosIdleCountsAPackBesideAFollowerFarFromTheLead();
     TestLosIdleReadCoversEveryFollowerWay();
+    TestLosMoveStragglerStaysOnlyWhenFollowing();
+    TestLosStragglerHoldKeepsTheCombatChase();
+    TestLosStragglerHoldIsKeptWithThePull();
+    TestLosStragglerHoldBlocksUntilItCanBeGiven();
+    TestLosHoldReleasedWithPull();
+    TestLosHoldGivesBackTheMovementItReplaced();
+    TestLosHoldReleasesWithTheBinding();
+    TestSightHoldLifecycleTable();
     TestLosPullHoldEndsWhenAShooterSeesABotAgain();
     TestLosPullHoldCleanupLeavesAnOrdinaryHoldAtThePoint();
     TestLosPullMoveRefusedAfterThePullEndsIsNoPause();
