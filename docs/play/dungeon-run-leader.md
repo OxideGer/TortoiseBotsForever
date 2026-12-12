@@ -316,6 +316,7 @@ The run protects itself with these rules:
 
 - It gathers the party before a pull and pulls only what is near.
 - It guards from the stand, attacking mobs that hit the party.
+- On a `rest`, `wait_clear` or `wait_object` row (or while it rests or waits) a fight that comes to the party sends the tank at the nearest mob that hits a party member, a caster hitting from its own camp included; a unit that does not hit the party is left alone.
 - Respawn-nest handling is **Not on ForeverCore yet** (`AiPlayerbot.DungeonRunRespawnNest` is not read): a unit that comes back in its nest is an ordinary unit for the run.
 - The nest-aware gather spot is off with the respawn-nest handling.
 - It never pulls what a later step owns.

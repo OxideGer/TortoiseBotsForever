@@ -62898,6 +62898,144 @@ static void TestFleeTowardAnUnpulledPackIsNoChase()
     CHECK(Tick(p, h).compare(0, 7, "attack ") != 0); // and not ordered again
 }
 
+// Maraudon orange step 69 (live run maro-s1-0718): a full-rest row's party was jumped, the tank stood out of combat
+// (no stay, no order) for 110 s while a vine casting from its camp and two Sisters killed four members. On a rest row
+// the tank takes the mob that hits a party member, a caster at range included; a pack that does not hit the party is
+// no pick, and a runner at 3 % is never chased into its pack.
+static DungeonPlan RestFullPlan()
+{
+    DungeonPlan plan;
+    PlanStep rest;
+    rest.kind = PlanStepKind::Rest;
+    rest.flags = ai::kPlanFlagRestFull;
+    plan.steps = {rest, Step(PlanStepKind::Move, 20, 0, 0)};
+    return plan;
+}
+
+static Facts RestFightParty()
+{
+    Facts f = Party(0);
+    f.leadIsTank = true;
+    f.leadStaying = false; // the rest row: the tank holds no stay
+    f.minHealthPct = 60;
+    f.minHealerManaPct = 60;
+    f.minManaPct = 60;
+    return f;
+}
+
+static void TestRestRowFightTankTakesTheMobOnTheParty()
+{
+    DungeonPlan plan = RestFullPlan();
+    // A vine casting at the priest from its camp (another unit of its pack idle within 15 yd), 14 yd from the tank.
+    UnitFact vine = Hitter(6, 12220, 14.0f, true);
+    vine.castingAtRange = true;
+    vine.campIdle = 2;
+    {
+        Run r = Start(&plan);
+        Facts f = RestFightParty();
+        CHECK(Tick(r, f) == "rest");
+        CHECK(r.step == 0 && RestWaitRow(r));
+        f.anyInCombat = true;
+        f.partyAttackers = {vine};
+        CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+        // A healer's mob goes at once (kGuardHealerWaitMs 0).
+        CHECK(Tick(r, f) == "attack 6 Tanky");
+        CHECK(r.guardOrders == 1);
+    }
+    // A mob on a DPS: the guard waits kGuardWaitMs, then sends the tank.
+    {
+        Run r = Start(&plan);
+        Facts f = RestFightParty();
+        CHECK(Tick(r, f) == "rest");
+        f.anyInCombat = true;
+        UnitFact sister = Hitter(7, 11794, 12.0f, false);
+        f.partyAttackers = {sister};
+        CHECK(Tick(r, f).find("attack 7") == std::string::npos);
+        CHECK(Tick(r, f, kGuardWaitMs) == "attack 7 Tanky");
+    }
+    // The same vine on a pull row stays with the camp rule (TestGuardLeavesACasterAtItsCamp): the rest-row exception
+    // does not widen it.
+    {
+        DungeonPlan pull;
+        pull.steps = {Step(PlanStepKind::Move, 0), PullStep(40, {10471, 10470})};
+        Run r = Start(&pull);
+        Facts f = Party(0);
+        f.leadIsTank = true;
+        f.leadStaying = true;
+        Tick(r, f);
+        f.units = {Unit(31, 10471, 40)};
+        CHECK(Tick(r, f) == "pullback 31");
+        CHECK(!RestWaitRow(r));
+        f.anyInCombat = true;
+        f.partyAttackers = {vine};
+        CHECK(GuardTarget(r, f) == nullptr);
+    }
+}
+
+static void TestRestRowFightLeavesAnIdlePackAlone()
+{
+    DungeonPlan plan = RestFullPlan();
+    Run r = Start(&plan);
+    Facts f = RestFightParty();
+    CHECK(Tick(r, f) == "rest");
+    // A pack standing near that has not been aggroed: not hitting the party, no attacker of it.
+    UnitFact idle1 = Unit(40, 12220, 20.0f);
+    idle1.hostile = true;
+    idle1.attackable = true;
+    UnitFact idle2 = Unit(41, 11794, 22.0f);
+    idle2.hostile = true;
+    idle2.attackable = true;
+    f.units = {idle1, idle2};
+    f.anyInCombat = true;
+    f.partyAttackers.clear();
+    CHECK(GuardTarget(r, f) == nullptr);
+    for (int i = 0; i < 5; ++i)
+    {
+        std::string const o = Tick(r, f, kGuardWaitMs);
+        CHECK(o.find("attack 40") == std::string::npos && o.find("attack 41") == std::string::npos);
+    }
+    // One of them hits the priest: it is taken, the idle one is not named.
+    UnitFact hit = Hitter(40, 12220, 20.0f, true);
+    hit.castingAtRange = true;
+    hit.campIdle = 1;
+    f.partyAttackers = {hit};
+    CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+    CHECK(Tick(r, f) == "attack 40 Tanky");
+}
+
+static void TestRestRowFightNoChaseOfARunnerIntoItsPack()
+{
+    DungeonPlan plan = RestFullPlan();
+    Run r = Start(&plan);
+    Facts f = RestFightParty();
+    CHECK(Tick(r, f) == "rest");
+    // The lasher fled at 3 %; a pack stands 25 yd past it (aggro reach 19 yd: reach + 8 holds the runner).
+    UnitFact runner = Unit(77, 4442, 10);
+    runner.hostile = true;
+    runner.attackable = true;
+    runner.engaged = true;
+    runner.hitsParty = true;
+    runner.fleeing = true;
+    runner.x = 20.0f;
+    runner.maxHealth = 100;
+    runner.health = 3;
+    f.units = {runner};
+    f.engagedRead = true;
+    f.engagedUnits = {runner};
+    f.fleeReadGuid = 77;
+    StandPackReach pack;
+    pack.guid = 900;
+    pack.entry = 4519;
+    pack.x = 45.0f;
+    pack.reachYd = 19.0f;
+    f.fleeReach = {pack};
+    f.anyInCombat = true;
+    CHECK(Tick(r, f).compare(0, 7, "attack ") != 0);
+    CHECK(r.fleeChaseGuid == 0 && r.note.find("finish 4442") == std::string::npos);
+    // The runner is no guard pick either (it hits nobody now): the guard sends nothing at it.
+    CHECK(GuardTarget(r, f) == nullptr);
+}
+
 // A pack read that never answers (the lead dead, an unloaded grid, a cut list) does not hold the fight on an empty
 // order every tick: after 2 s the normal fight path goes on (here the kill_first focus), and out of combat the chase's
 // pending round settles at its ceiling instead of never.
@@ -68055,6 +68193,9 @@ int main()
     TestFleeingUnitPastTheLeashIsNoChase();
     TestFleeLeashStaysAtTheStepPoint();
     TestFleeTowardAnUnpulledPackIsNoChase();
+    TestRestRowFightTankTakesTheMobOnTheParty();
+    TestRestRowFightLeavesAnIdlePackAlone();
+    TestRestRowFightNoChaseOfARunnerIntoItsPack();
     TestFleeReadThatNeverAnswersFallsThrough();
     TestAChasedRunnerDespawnedAliveCountsTheRound();
     TestGuardGoesBeforeAFleeingTarget();

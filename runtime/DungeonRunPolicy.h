@@ -28714,6 +28714,19 @@ inline bool GuardLeavesCampAlone(const UnitFact& u)
     return u.castingAtRange && u.campIdle > 0 && u.distLead > kGuardNoWalkYd;
 }
 
+// The run is on a rest or wait row (a rest row, a wait_clear or wait_object row, or its rest/wait phase): the party sits or
+// stands about with no pull in hand, and the tank holds no stay and has no order, so a fight that comes to it finds it idle.
+// Maraudon orange step 69 (live run maro-s1-0718): a rest row's party was jumped, the tank stood out of combat 110 s while
+// four members died to vines casting from their camp. Here the tank takes a mob that hits the party (GuardTarget) whatever
+// its camp, a caster at range included (GuardEligible): only a unit that does not hit the party is left alone.
+inline bool RestWaitRow(const Run& r)
+{
+    if (r.phase == Phase::Rest || r.phase == Phase::Wait)
+        return true;
+    const PlanStep* const s = Current(r);
+    return s && (s->kind == PlanStepKind::Rest || s->kind == PlanStepKind::WaitClear || s->kind == PlanStepKind::WaitObject);
+}
+
 // A raid's trash fight: the guard hands a loose mob to an off-tank instead of
 // the lead bot, which holds its stand for the boss. Never on a boss step or a
 // boss of the plan's fight (EngagedPlanBoss), never in a hold or an event, and
@@ -29711,7 +29724,7 @@ inline bool GuardEligible(const UnitFact& u, float holdRadius, const Run* capped
         return false;
     if (ccRun && CcOrderOut(*ccRun, u.guid))
         return false;
-    if (holdRadius <= 0.0f && GuardLeavesCampAlone(u))
+    if (holdRadius <= 0.0f && GuardLeavesCampAlone(u) && !(capped && RestWaitRow(*capped)))
         return false;
     if (holdRadius > 0.0f && (u.distSpot < 0.0f || u.distSpot > holdRadius))
         return false;
@@ -29823,7 +29836,7 @@ inline const UnitFact* GuardTarget(const Run& r, const Facts& f)
     // to 0) does not end the watch the earlier orders started.
     if (!f.leadIsTank ||
         !(f.leadStaying || r.guardOrders > 0 || r.guardPicks > 0 || r.fightOrders > 0 || r.engageGuid != 0 || r.focusGuid != 0 ||
-            r.focusUnstayed) ||
+            r.focusUnstayed || RestWaitRow(r)) ||
         f.carrier.empty() || InEvent(r))
         return nullptr;
     return GuardPick(f, 0.0f, &r, &r, RaidTrashFight(r, f));
