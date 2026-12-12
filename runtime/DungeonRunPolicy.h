@@ -20680,8 +20680,6 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
     // A placed run's lead bot up behind its start step: teleported to the run's first safe point (PlacedRunRescue).
     if (PlacedRunRescue(r, f))
         return;
-    if (last == r.step)
-        return;
     // #1104 round 4, #1248: a stand-row walk back whose stand the return refused as a landing (live hostiles hold it, or
     // it is in liquid) must not walk into it, and never ends in a pull from where the party stands. The newest point
     // before it that the return's own search accepts is the target (the one return decision: DecideReturnTarget), even
@@ -20690,12 +20688,14 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
     // stand (WipeReturnStandRowIdx), a stand-pull row's included. A stand the return refused earlier (standRefused) still
     // owes its fresh read: no shortcut below takes the place of that walk, and the party standing on it does not stay.
     std::size_t const standRow = WipeReturnStandRowIdx(r);
-    bool const standLatched = r.wipeReturnStandRow && standRow != static_cast<std::size_t>(-1) &&
-        last == ReturnStandWalkPoint(r);
+    bool const standLatched = r.wipeReturnStandRow && standRow != static_cast<std::size_t>(-1);
     bool const standPending = standLatched || (r.standRefused && standRow != static_cast<std::size_t>(-1));
+    // A stand row with no walk point of the run's own (a rest or hold row right before a pull the run was placed on) can
+    // not be walked to: a refusal of it is resolved here, before the no-waypoint exit below hands the pull back.
+    bool const noWalkPoint = ReturnStandWalkPoint(r) == static_cast<std::size_t>(-1);
     // The index is checked before the lookup: `last` comes from the walk-back point search, and only an index inside the
     // plan's rows is read (a safe lookup, never a read past the end).
-    if (standLatched && last < r.plan->steps.size())
+    if ((standLatched || (r.standRefused && noWalkPoint && standPending)) && standRow < r.plan->steps.size())
     {
         bool const refused = r.standRefused || StandPointRefused(f, r.plan->steps[standRow]);
         ReturnTargetDecision const rt = DecideReturnFor(r, f, false, false, refused);
@@ -20712,6 +20712,8 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
             last = rt.idx;
         }
     }
+    if (last == r.step)
+        return;
     // A player pause drops routeKnown if the lead bot moves more than kRouteSpotYd while paused;
     // if it did not return to the run's first move point, keep the last reached checkpoint (or
     // the nearest point on the same stretch) so resume does not send the party back to the entrance.
@@ -21366,12 +21368,10 @@ inline ReturnTargetDecision DecideReturnFor(const Run& r, const Facts& f, bool f
         return DecideReturnTarget(in);
     in.stand = refused ? ReturnStand::Refused : ReturnStand::Selected;
     in.partyAtStand = !PullWipeOffStand(r, f, deathSpotKnown);
+    // The newest point strictly before the selected stand ROW: for a rest or hold stand the clear move right before it is
+    // the best fallback (a search from the move waypoint would skip it).
     if (refused)
-    {
-        std::size_t const walk = ReturnStandWalkPoint(r);
-        if (walk != static_cast<std::size_t>(-1))
-            in.fallbackIdx = StandWalkBackEarlierPoint(r, f, walk);
-    }
+        in.fallbackIdx = StandWalkBackEarlierPoint(r, f, in.standIdx);
     return DecideReturnTarget(in);
 }
 

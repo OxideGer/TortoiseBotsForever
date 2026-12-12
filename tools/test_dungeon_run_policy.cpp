@@ -15331,8 +15331,7 @@ static void TestFullWipeKeepsTheSelectedStand_1248()
     for (bool placed : {false, true}) // a run placed on the pull row returns to the stand before it too
     {
         Run r = Start(&plan, 3);
-        if (!placed)
-            r.startStep = 0; // the run walked the plan from its start: the rest row was reached
+        r.startStep = placed ? 3 : 0; // placed: the host's start (startStep == step); else the run walked the plan from its start
         r.checkpoint = 1;
         r.routeKnown = true;
         Facts dead = Party(100.0f);
@@ -15393,6 +15392,64 @@ static void TestRefusedRestStandIsReadAtItsOwnPoint_1248()
     CHECK(Tick(r, ReadHeldAt(waypointClear, 50.0f)).empty());
     CHECK(r.state == State::Paused);
     CHECK(r.note.find("wipe return refused: the stand of step 3 is still held") == 0);
+}
+
+// #1248 (Codex r3, named row): a host-style placed run (startStep == step) on a pull right after a rest row: the rest stand has
+// no walk point of the run's own. A refused stand is resolved before the no-waypoint exit: the walk goes to the
+// newest earlier point (the move before the rest row, before the run's start step), never back to the pull.
+static void TestPlacedRunRefusedRestStandNeverRepulls_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f), Step(PlanStepKind::Rest, 50.0f),
+        PullStep(80.0f, {1})};
+    Run r = Start(&plan, 3);
+    r.startStep = 3;
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    r.standRefused = true;
+    Pause(r, "wipe return refused: the stand of step 3 is still held (the party does not walk back into it)");
+    CHECK(Resume(r));
+    CHECK(r.standRefused);
+    Facts at = StandRow1104Up(80.0f);
+    at.rescueRead = false;
+    CHECK(Tick(r, at).empty());
+    CHECK(r.walkBack && r.walkBackIdx == 1); // the move before the refused rest row
+    CHECK(r.state == State::Running);
+    // With no earlier point at all the run pauses instead.
+    DungeonPlan bare;
+    bare.steps = {Step(PlanStepKind::Rest, 50.0f), PullStep(80.0f, {1})};
+    Run b = Start(&bare, 1);
+    b.startStep = 1;
+    b.routeKnown = true;
+    b.standRefused = true;
+    Pause(b, "wipe return refused: the stand of step 1 is still held (the party does not walk back into it)");
+    CHECK(Resume(b));
+    Facts bf = StandRow1104Up(80.0f);
+    bf.rescueRead = false;
+    Tick(b, bf);
+    CHECK(b.state == State::Paused && !b.walkBack);
+}
+
+// #1248 (Codex r3, named row): the fallback of a refused rest stand starts strictly before the stand ROW, so the clear move
+// right before it is eligible, and is the only safe fallback when it is the first row.
+static void TestRefusedRestStandFallbackIncludesTheMoveBefore_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 30.0f), Step(PlanStepKind::Rest, 50.0f), PullStep(80.0f, {1})};
+    Run r = Start(&plan, 2);
+    r.startStep = 0;
+    r.routeKnown = true;
+    Facts f = StandRow1104Up(80.0f);
+    ReturnTargetDecision const d = DecideReturnFor(r, f, false, false, true);
+    CHECK(d.to == ReturnTo::Fallback && d.idx == 0 && !d.rePullAllowed);
+    // A move row stand keeps its earlier-point search (the move before it).
+    DungeonPlan moves;
+    moves.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1})};
+    Run m = Start(&moves, 2);
+    m.startStep = 0;
+    m.routeKnown = true;
+    ReturnTargetDecision const e = DecideReturnFor(m, f, false, false, true);
+    CHECK(e.to == ReturnTo::Fallback && e.idx == 0);
 }
 
 // #1248: the one return decision (DecideReturnTarget): every input combination. Named rows: a full wipe keeps the
@@ -67556,6 +67613,8 @@ int main()
     TestPlainPullRefusedStandSurvivesResume_1248();
     TestRefusedStandUnderThePartyNeverStays_1248();
     TestRefusedRestStandIsReadAtItsOwnPoint_1248();
+    TestPlacedRunRefusedRestStandNeverRepulls_1248();
+    TestRefusedRestStandFallbackIncludesTheMoveBefore_1248();
     TestOrdinaryPullRefusedStandFallsBackToAnEarlierPoint_1248();
     TestBossRefusedStandFallsBackToAnEarlierPoint_1248();
     TestRefusedStandWithNoFallbackPauses_1248();
