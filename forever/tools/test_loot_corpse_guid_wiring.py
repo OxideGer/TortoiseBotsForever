@@ -118,6 +118,16 @@ class LootCorpseGuidWiring(unittest.TestCase):
         decide = function_body(POLICY, r"inline LootTargetDecision DecideLootTarget\(const std::vector<LootCandidate>& cands, bool itemRow, bool itemInParty\)")
         self.assertIn("cands[i].deferred == (late == 1)", decide)
 
+    def test_an_exhausted_corpse_hands_the_row_back_to_a_deferred_one(self):
+        body = function_body(POLICY, r"inline bool LootCorpseExhausted\(Run& r, const Facts& f, const PlanStep& s, const std::string& bot\)")
+        self.assertIn("r.lootExhausted.push_back(guid)", body)
+        self.assertIn("c.guid != guid", body, "only when another corpse can still be tried")
+        self.assertIn("r.lootTried.clear()", body, "the other corpse gets the whole roster")
+        cands = function_body(POLICY, r"inline std::vector<LootCandidate> LootCandidatesOf\(const Run& r, const Facts& f, const std::string& bot\)")
+        self.assertIn("r.lootExhausted.begin()", cands, "an exhausted corpse reads rejected for the decision")
+        task = function_body(POLICY, r"inline void TaskStep\(Run& r, const Facts& f, const PlanStep& s, std::string& order\)")
+        self.assertLess(task.index("LootCorpseExhausted(r, f, s,"), task.index("LootGivenUp(r, f, s);"))
+
     def test_a_spent_corpse_is_rejected_after_a_refusal(self):
         spent = function_body(POLICY, r"inline bool LootCandidateSpent\(const Facts& f, std::uint64_t guid\)")
         self.assertIn("!c.lootable || !c.hasItem", spent)

@@ -903,6 +903,7 @@ struct Run
   lootRejected: std::vector<std::uint64_t>
   lootBotRejected: std::vector<std::pair<std::string, std::uint64_t>>
   lootDeferred: std::vector<std::uint64_t>
+  lootExhausted: std::vector<std::uint64_t>
   lootRights: bool
   lootQuestOnly: bool
   lootQuestRefused: std::vector<std::string>

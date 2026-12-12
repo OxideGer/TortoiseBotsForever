@@ -66816,6 +66816,38 @@ static void TestLootRowDecisionThroughTheRun()
         CHECK(nextOrder(r, f) == orderOn(A, "Healy"));
         answer(r, f, rights);
         CHECK(nextOrder(r, f).empty() && r.state == State::Paused && r.lootDeferred.size() == 1);
+        // r7: the second corpse stays visible and refuses every bot: the deferred first corpse comes back with a fresh roster (it is
+        // not given up on while a bot has not been asked about it since), and only when that is spent too does the row pause
+        Run u = Start(&plan);
+        Facts h = facts();
+        h.lootCands = {LootCandFactAt(A, loot.x + 1.0f, loot.y, loot.z, true), LootCandFactAt(B, loot.x + 40.0f, loot.y, loot.z, false)};
+        CHECK(Tick(u, h) == orderOn(A));
+        answer(u, h, rights);
+        CHECK(nextOrder(u, h) == orderOn(A, "Healy"));
+        answer(u, h, rights);
+        CHECK(nextOrder(u, h) == orderOn(B));
+        answer(u, h, rights);
+        CHECK(nextOrder(u, h) == orderOn(B, "Healy"));
+        answer(u, h, rights);
+        CHECK(nextOrder(u, h) == orderOn(A) && u.state == State::Running && u.lootExhausted.size() == 1 && u.lootExhausted[0] == B &&
+            u.lootTried.size() == 1);
+        answer(u, h, rights);
+        CHECK(nextOrder(u, h) == orderOn(A, "Healy"));
+        answer(u, h, rights);
+        CHECK(nextOrder(u, h).empty() && u.state == State::Paused && u.lootExhausted.size() == 1);
+        // ... and the bot that was not asked about the first corpse before takes it there
+        Run w = Start(&plan);
+        Facts i = facts();
+        i.lootCands = h.lootCands;
+        CHECK(Tick(w, i) == orderOn(A));
+        answer(w, i, rights);
+        CHECK(nextOrder(w, i) == orderOn(A, "Healy"));
+        answer(w, i, rights);
+        CHECK(nextOrder(w, i) == orderOn(B));
+        answer(w, i, rights);
+        CHECK(nextOrder(w, i) == orderOn(B, "Healy"));
+        answer(w, i, rights);
+        CHECK(nextOrder(w, i) == orderOn(A) && w.lootOrderCorpseGuid == A);
         // with no other corpse to try, the roster is never cut short
         Run q = Start(&plan);
         Facts g = facts();

@@ -3717,6 +3717,9 @@ struct Run
     // lootDeferred: corpses whose first kLootRightsTriesPerCorpse bots all answered on the loot rules: the row tries its next corpse
     // with a fresh roster and comes back to these last (once: a deferred corpse then keeps its roster to the end).
     std::vector<std::uint64_t> lootDeferred;
+    // lootExhausted: corpses whose whole roster answered on the loot rules while the row had another corpse left to try (a deferred
+    // corpse comes back with a fresh roster once the others are exhausted; only when none is left does the row give up).
+    std::vector<std::uint64_t> lootExhausted;
     bool lootRights = false;            // the refusal was the loot rules (another member's turn ...)
     bool lootQuestOnly = false;         // the refusal was a chest of quest items only (#1008): the next bot is asked, done when none is left
     std::vector<std::string> lootQuestRefused; // the bots that answered quest-only (each confirmed, none assumed)
@@ -5746,6 +5749,7 @@ inline void ResetStep(Run& r)
     r.lootRejected.clear();
     r.lootBotRejected.clear();
     r.lootDeferred.clear();
+    r.lootExhausted.clear();
     r.lootFfa = LootFfa::Idle; // lootFfaLive stays: the next running tick orders the method back (LootFfaRestoreTick)
     r.lootFfaUsed = false;
     r.dataAtOrder = -1;
@@ -10877,7 +10881,8 @@ inline std::vector<LootCandidate> LootCandidatesOf(const Run& r, const Facts& f,
         k.hasItem = c.hasItem;
         k.reachable = std::find(c.unreachableFor.begin(), c.unreachableFor.end(), bot) == c.unreachableFor.end() &&
             !LootBotRejected(r, bot, c.guid);
-        k.rejected = std::find(r.lootRejected.begin(), r.lootRejected.end(), c.guid) != r.lootRejected.end();
+        k.rejected = std::find(r.lootRejected.begin(), r.lootRejected.end(), c.guid) != r.lootRejected.end() ||
+            std::find(r.lootExhausted.begin(), r.lootExhausted.end(), c.guid) != r.lootExhausted.end();
         k.deferred = std::find(r.lootDeferred.begin(), r.lootDeferred.end(), c.guid) != r.lootDeferred.end();
         out.push_back(k);
     }
@@ -10933,8 +10938,8 @@ inline void LootCorpseRejected(Run& r, const PlanStep& s, const std::string& ans
 
 // loot: the bots asked for the corpse the last order named have all answered on the loot rules (another member's turn, no loot view,
 // no item for them: kLootRightsTriesPerCorpse of them) and the row has another corpse that can be tried: that corpse is deferred, the
-// roster starts over for the next one, and the deferred corpse is the last candidate. Only once per corpse: a deferred corpse that
-// gets its roster again keeps it to the end (LootGivenUp), so the rows cannot swap forever.
+// roster starts over for the next one, and the deferred corpse is the last candidate. Only once per corpse: a deferred corpse comes back
+// when the others are exhausted (LootCorpseExhausted), with a fresh roster, and keeps it to the end, so the rows cannot swap forever.
 inline bool LootCorpseDeferrable(const Run& r, const Facts& f, const std::string& bot)
 {
     std::uint64_t const guid = r.lootOrderCorpseGuid;
@@ -10955,6 +10960,30 @@ inline void LootCorpseDeferred(Run& r, const PlanStep& s)
     r.lootTried.clear();
     r.note = "loot: the first bots asked answered on the loot rules for the corpse of " + std::to_string(s.entry) +
         ": the row's next corpse is tried first";
+}
+
+// loot: the roster of the corpse the last order named ran out (every bot answered on the loot rules). When another corpse of the row
+// can still be tried (a deferred one, whose first bots may not be all who could take the item), this one is exhausted, the roster
+// starts over, and the row decides again; false when no corpse is left, and the row gives up.
+inline bool LootCorpseExhausted(Run& r, const Facts& f, const PlanStep& s, const std::string& bot)
+{
+    std::uint64_t const guid = r.lootOrderCorpseGuid;
+    if (!guid || !r.lootRights ||
+        std::find(r.lootExhausted.begin(), r.lootExhausted.end(), guid) != r.lootExhausted.end())
+        return false;
+    bool other = false;
+    for (const LootCandidate& c : LootCandidatesOf(r, f, bot))
+        if (c.guid != guid && c.exists && !c.rejected && c.lootable && c.hasItem && c.reachable)
+            other = true;
+    if (!other)
+        return false;
+    r.lootExhausted.push_back(guid);
+    LootForgetAnswers(r);
+    r.taskBot.clear();
+    r.lootTried.clear();
+    r.note = "loot: every bot answered on the loot rules for this corpse of " + std::to_string(s.entry) +
+        ": the row's other corpse is tried again with the whole roster";
+    return true;
 }
 
 // The island escape (Zul'Farrak r3-19z20, kGoodPathMinYd). The glue's reading
@@ -27309,6 +27338,8 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
                     NextStep(r, LootQuestOnlyNote(r, s));
                     return;
                 }
+                if (LootCorpseExhausted(r, f, s, !r.taskBot.empty() ? r.taskBot : f.carrier))
+                    return;
                 LootGivenUp(r, f, s);
                 return;
             }
