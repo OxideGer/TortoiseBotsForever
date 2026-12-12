@@ -1550,11 +1550,13 @@ inline void FillStandPullOwn(Facts& f, std::vector<StandPullOwnObs> const& seen)
         anyUnread = anyUnread || o.unread;
     for (StandPullOwnObs const& o : seen)
     {
-        if (anyUnread || !o.formation || !o.alive || !o.bodyAlive)
+        // The formation's own read (formationStealthed: every configured member accounted for, the living ones stealthed and out
+        // of combat) is the evidence, whether the observed body lives, is a loaded corpse or stands in for a despawned one.
+        if (anyUnread || !o.formation || !o.alive)
             continue;
         bool all = true;
         for (StandPullOwnObs const& m : seen)
-            if (m.formation == o.formation && m.bodyAlive && (!m.stealthed || m.inCombat || !m.formationStealthed))
+            if (m.formation == o.formation && !m.formationStealthed)
                 all = false;
         if (all && std::find(f.standPullOwnStealthed.begin(), f.standPullOwnStealthed.end(), o.formation) ==
                 f.standPullOwnStealthed.end())

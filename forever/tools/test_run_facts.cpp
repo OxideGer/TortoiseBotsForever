@@ -390,11 +390,24 @@ public:
                     if (&other != &m && (other.formation ? other.formation : other.handle) == (m.formation ? m.formation : m.handle))
                         visibleOrUnknown = visibleOrUnknown || (!other.spawnLoaded ? !other.respawnPending
                                                                                     : other.alive && (!other.stealthed || other.inCombat));
+                bool anyAliveStealthed = false;
+                for (Mob const& other : mobs)
+                    if (&other != &m && other.spawnLoaded && other.alive &&
+                        (other.formation ? other.formation : other.handle) == (m.formation ? m.formation : m.handle))
+                        anyAliveStealthed = true;
                 if (visibleOrUnknown)
                 {
                     fx::StandPullOwnObs unread;
                     unread.unread = true;
                     out.push_back(unread);
+                }
+                else if (anyAliveStealthed)
+                {
+                    // Every living member stealthed: observed through one of them (CoreStepWorld::StandPullOwn's despawn branch)
+                    fx::StandPullOwnObs o;
+                    o.formation = m.formation ? m.formation : m.handle;
+                    o.alive = o.bodyAlive = o.stealthed = o.formationStealthed = true;
+                    out.push_back(o);
                 }
                 continue;
             }
@@ -2099,6 +2112,22 @@ void StandPullFillChecks(std::vector<std::string>& failures)
                 w6.x = stand.x; w6.y = stand.y; w6.z = stand.z;
                 fx::ReadStepFacts(corpseFacts[stealthEscort], run, lead, probe, w6);
             }
+            // A single formation whose only row-owned spawn is dead and whose surviving escort is stealthed and outside the pull
+            // read: the same pass evidence while the corpse is still loaded and after it despawned (respawn pending).
+            Facts survivorFacts[2];
+            for (int despawned = 0; despawned < 2; ++despawned)
+            {
+                Run run = Start(&pullPlan, 1);
+                ScriptWorld w7;
+                w7.Prepare(run);
+                Mob corpse = rider, escort = rider;
+                corpse.handle = 99; corpse.formation = 0x88; corpse.formationSpawn = 7005; corpse.packSpawn = true; corpse.alive = false;
+                corpse.spawnLoaded = despawned == 0; corpse.respawnPending = despawned == 1;
+                escort.handle = 100; escort.formation = 0x88; escort.packSpawn = false; escort.stealthed = true; escort.x = pull.x + 4.0f;
+                w7.mobs = {corpse, escort};
+                w7.x = stand.x; w7.y = stand.y; w7.z = stand.z;
+                fx::ReadStepFacts(survivorFacts[despawned], run, lead, probe, w7);
+            }
             Run allR, someR, combatR;
             Facts const all = readStealth(true, true, false, allR);
             Facts const some = readStealth(true, false, false, someR);
@@ -2107,7 +2136,9 @@ void StandPullFillChecks(std::vector<std::string>& failures)
                 combat.standPullOwnStealthed.empty() && f.standPullOwnStealthed.empty() && escortFacts.standPullOwnStealthed.empty() &&
                 escortFacts.standPullOwnAlive == std::vector<std::uint64_t>{0x3e} &&
                 unloadedFacts.standPullOwnStealthed.empty() && corpseFacts[0].standPullOwnStealthed.empty() &&
-                corpseFacts[1].standPullOwnStealthed == std::vector<std::uint64_t>{0x3e} && deadEscortFacts.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e} &&
+                survivorFacts[0].standPullOwnStealthed == std::vector<std::uint64_t>{0x88} &&
+                survivorFacts[1].standPullOwnStealthed == std::vector<std::uint64_t>{0x88} &&
+                corpseFacts[1].standPullOwnStealthed == std::vector<std::uint64_t>{0x3e, 0x77} && deadEscortFacts.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e} &&
                 unreadFacts.standPullOwnStealthed.empty() && deadFacts.standPullOwnStealthed == std::vector<std::uint64_t>{0x3e};
             auto carry = [&](Facts const& read, bool seen)
             {

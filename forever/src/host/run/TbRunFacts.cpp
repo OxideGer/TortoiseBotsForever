@@ -2070,48 +2070,70 @@ public:
         // The whole-formation stealth read is for a stand-pull pull row alone (the only row the pass is for), once per formation.
         bool const standPullRow = DungeonRun::StandPullPullRow(_c.rec->run);
         std::map<std::uint32_t, bool> stealthOfFormation;
+        // One observation of a body: its formation, whether it lives, and (a stand-pull pull row only) whether the WHOLE formation is
+        // stealthed, read over the configured members (ReadFormationStealth), once per formation. A dead body (a corpse still
+        // loaded) takes the same read, so a surviving stealthed escort counts whether the corpse is loaded or gone.
+        auto observe = [&](Creature* creature)
+        {
+            fx::StandPullOwnObs o;
+            o.formation = FormationOf(_c, creature);
+            CreatureGroup* const group = creature->GetFormation();
+            o.alive = group ? group->HasAliveMembers() : creature->IsAlive();
+            o.bodyAlive = creature->IsAlive();
+            o.stealthed = IsStealthed(creature);
+            o.inCombat = creature->IsInCombat();
+            if (standPullRow)
+            {
+                if (!group)
+                    o.formationStealthed = o.bodyAlive && o.stealthed && !o.inCombat; // no group: the creature itself
+                else
+                {
+                    std::uint32_t const leader = std::uint32_t(group->GetLeaderSpawnId());
+                    auto verdict = stealthOfFormation.find(leader);
+                    if (verdict == stealthOfFormation.end())
+                        verdict = stealthOfFormation.emplace(leader, FormationAllStealthed(_c.map, leader)).first;
+                    o.formationStealthed = verdict->second;
+                }
+            }
+            if (group)
+                noteFormation(std::uint32_t(group->GetLeaderSpawnId()));
+            out.push_back(o);
+        };
         for (std::uint32_t spawnId : spawnIds)
         {
             if (FormationInfo const* formation = sFormationMgr->GetFormationInfo(spawnId))
                 noteFormation(std::uint32_t(formation->LeaderSpawnId));
             if (Creature* creature = _c.map->GetCreatureBySpawnId(spawnId))
-            {
-                fx::StandPullOwnObs o;
-                o.formation = FormationOf(_c, creature);
-                CreatureGroup* const group = creature->GetFormation();
-                o.alive = group ? group->HasAliveMembers() : creature->IsAlive();
-                o.bodyAlive = creature->IsAlive();
-                o.stealthed = IsStealthed(creature);
-                o.inCombat = creature->IsInCombat();
-                if (standPullRow && o.bodyAlive && o.stealthed && !o.inCombat)
-                {
-                    if (!group)
-                        o.formationStealthed = true; // no group: the creature itself
-                    else
-                    {
-                        std::uint32_t const leader = std::uint32_t(group->GetLeaderSpawnId());
-                        auto verdict = stealthOfFormation.find(leader);
-                        if (verdict == stealthOfFormation.end())
-                            verdict = stealthOfFormation.emplace(leader, FormationAllStealthed(_c.map, leader)).first;
-                        o.formationStealthed = verdict->second;
-                    }
-                }
-                if (group)
-                    noteFormation(std::uint32_t(group->GetLeaderSpawnId()));
-                out.push_back(o);
-            }
+                observe(creature);
             else if (_c.map->GetCreatureRespawnTime(spawnId) > GameTime::GetGameTime())
             {
-                // Dead, its body despawned (respawn pending): its configured formation still counts. A living member of it that
-                // is visible or not loaded (an escort outside the row's spawns) must keep the row, though no body of the row's
-                // own stands for the formation any more: no formation is listed stealthed while one is unread.
+                // Dead, its body despawned (respawn pending): its configured formation still counts (ReadFormationStealth, the
+                // formation data and not the bodies present). A living member that is visible or not loaded (an escort outside
+                // the row's spawns) is an unread observation, so no formation is listed stealthed; one whose living members are all
+                // stealthed is observed through one of them (the pass needs the formation's evidence whether or not the corpse stands).
                 FormationInfo const* const formation = sFormationMgr->GetFormationInfo(spawnId);
-                if (standPullRow && formation &&
-                    ReadFormationStealth(_c.map, std::uint32_t(formation->LeaderSpawnId)) == FormationStealth::VisibleOrUnknown)
+                if (standPullRow && formation)
                 {
-                    fx::StandPullOwnObs o;
-                    o.unread = true;
-                    out.push_back(o);
+                    std::uint32_t const leader = std::uint32_t(formation->LeaderSpawnId);
+                    FormationStealth const state = ReadFormationStealth(_c.map, leader);
+                    if (state == FormationStealth::VisibleOrUnknown)
+                    {
+                        fx::StandPullOwnObs o;
+                        o.unread = true;
+                        out.push_back(o);
+                    }
+                    else if (state == FormationStealth::AllStealthed)
+                    {
+                        auto const index = FormationMemberIndex().find(leader);
+                        if (index != FormationMemberIndex().end())
+                            for (std::uint32_t member : index->second)
+                                if (Creature* alive = _c.map->GetCreatureBySpawnId(member))
+                                    if (alive->IsAlive())
+                                    {
+                                        observe(alive);
+                                        break;
+                                    }
+                    }
                 }
             }
             else
