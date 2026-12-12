@@ -46655,7 +46655,7 @@ static void TestStandLeashSludgePackInterceptAndRingClear()
     // yard short of it; one on the stand (no direction) is no meeting point.
     float ix = 0.0f, iy = 0.0f, iz = 0.0f;
     CHECK(ai::StandHoldInterceptPoint(0.0f, 0.0f, 5.0f, SludgeRings(25.0f, 0.0f, 9.0f), ix, iy, iz));
-    CHECK(std::fabs(ix - 10.0f) < 0.01f && std::fabs(iy) < 0.01f && std::fabs(iz - 7.4f) < 0.01f);
+    CHECK(std::fabs(ix - 10.0f) < 0.01f && std::fabs(iy) < 0.01f && std::fabs(iz - 6.6f) < 0.01f);
     CHECK(ai::StandHoldInterceptPoint(0.0f, 0.0f, 0.0f, SludgeRings(6.0f, 0.0f, 0.0f), ix, iy, iz));
     CHECK(std::fabs(ix - 5.0f) < 0.01f);
     CHECK(!ai::StandHoldInterceptPoint(0.0f, 0.0f, 0.0f, SludgeRings(1.5f, 0.0f, 0.0f), ix, iy, iz));
