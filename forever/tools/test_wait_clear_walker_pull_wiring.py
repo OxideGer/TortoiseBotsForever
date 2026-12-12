@@ -218,5 +218,32 @@ class ReviewRoundSeven(unittest.TestCase):
         self.assertIn("return true;", body[stand:body.index("NotePullApproach(", stand)])
 
 
+class ReviewRoundEight(unittest.TestCase):
+    """Codex r8 on 8e7ae570c: a queued walker pull fires at its exact vetted walker or is dropped."""
+
+    def test_the_executor_vets_the_exact_unit_before_the_pull(self):
+        orders = (ROOT / "forever" / "src" / "host" / "TbOrders.cpp").read_text()
+        at = orders.index('if (o.verb == "pullback")')
+        body = orders[at:orders.index('if (o.verb == "focus")', at)]
+        vet = body.index("run::WaitWalkerStillVetted(bot, ObjectAccessor::GetUnit(*bot, o.unit))")
+        self.assertIn('return "fail:invalid-target";', body[vet:vet + 200])
+        self.assertLess(vet, body.index("WriteStay("))
+        self.assertLess(vet, body.index('act("pull my target"'))
+
+    def test_the_vetting_repeats_the_policys_walker_rules(self):
+        facts = (ROOT / "forever" / "src" / "host" / "run" / "TbRunFacts.cpp").read_text()
+        at = facts.index("bool WaitWalkerStillVetted(Player* lead, Unit* walker)")
+        body = facts[at:facts.index("bool ReadRunnerPacks(", at)]
+        for word in ("IsAlive()", "IsHostileTo(", "IsInCombat()", "IsInEvadeMode()", "IsFleeingMob(", "kWaitWalkerPullYd",
+                     "kWaitWalkerMinMarginYd", "kShotMarginYd", "kWaitGuardZYd", "IsWithinLOSInMapCompat(",
+                     "GridsLoadedAround(map, x, y, DungeonRun::kWaitWalkerPackYd)", "Cell::VisitAllObjects("):
+            self.assertIn(word, body)
+
+    def test_the_typed_outcome_reaches_the_policy(self):
+        pure = (ROOT / "forever" / "src" / "host" / "run" / "TbRunOrdersPure.h").read_text()
+        self.assertIn('if (result == "fail:invalid-target")', pure)
+        self.assertEqual(pure.count("FailureOf("), 3)
+
+
 if __name__ == "__main__":
     unittest.main()

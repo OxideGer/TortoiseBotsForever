@@ -2684,6 +2684,35 @@ bool UnitIsFleeing(Unit* unit)
     return IsFleeingMob(unit);
 }
 
+bool WaitWalkerStillVetted(Player* lead, Unit* walker)
+{
+    if (!lead || !walker || !walker->IsInWorld() || !walker->IsCreature() || !walker->IsAlive() || !lead->IsHostileTo(walker) ||
+        walker->IsInCombat() || walker->IsInEvadeMode() || IsFleeingMob(walker) || lead->GetMap() != walker->GetMap())
+        return false;
+    Creature* const creature = static_cast<Creature*>(walker);
+    PlayerbotAI* const leadAi = PlayerbotAIStorage::Instance().GetAI(lead);
+    ai::PullStrategy* const pull = leadAi ? ai::PullStrategy::Get(leadAi) : nullptr;
+    float const shot = fx::LeadShotYd(true, pull ? pull->GetRangedOpeningRange() : 0.0f);
+    float const minYd = shot > 0.0f && pull ? pull->GetRangedOpeningMinRange() : 0.0f;
+    float const yd = lead->GetDistance(walker);
+    if (shot <= DungeonRun::kShotMarginYd || yd > DungeonRun::kWaitWalkerPullYd || yd > shot - DungeonRun::kShotMarginYd ||
+        yd < minYd + DungeonRun::kWaitWalkerMinMarginYd || std::fabs(walker->GetPositionZ() - lead->GetPositionZ()) > DungeonRun::kWaitGuardZYd ||
+        !IsWithinLOSInMapCompat(lead, walker))
+        return false;
+    Map* const map = lead->GetMap();
+    float const x = walker->GetPositionX(), y = walker->GetPositionY(), z = walker->GetPositionZ();
+    if (!map || !GridsLoadedAround(map, x, y, DungeonRun::kWaitWalkerPackYd))
+        return false;   // an unloaded grid is skipped by the visit: no read, no pull
+    std::list<Creature*> near;
+    RescueHostileNear check{lead, x, y, z, DungeonRun::kWaitWalkerPackYd};
+    Trinity::CreatureListSearcher<RescueHostileNear> searcher(lead, near, check);
+    Cell::VisitAllObjects(x, y, map, searcher, DungeonRun::kWaitWalkerPackYd);
+    for (Creature* other : near)
+        if (other != creature)
+            return false;
+    return true;
+}
+
 bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, std::vector<RunnerPackFact>& out)
 {
     out.clear();

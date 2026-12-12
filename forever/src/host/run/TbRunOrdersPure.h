@@ -585,6 +585,15 @@ struct SlotResult
     std::string result;         // the host's result text when Failed ("fail:<code>")
 };
 
+// The refusal a failed slot settles as. `fail:invalid-target` (a pull whose exact unit is gone or no longer vetted when the bot ran it, TbOrders.cpp)
+// keeps its own code, so the policy's invalid-target handling (the wait's walker pull re-reads its walker) sees it; every other failure is `failed`.
+inline std::string FailureOf(std::string const& result)
+{
+    if (result == "fail:invalid-target")
+        return RefusalText("invalid-target", "the order's unit is gone or no longer qualifies (" + result + ")");
+    return RefusalText("failed", "the bot's engine could not carry the order out (" + result + ")");
+}
+
 // One look at a pending order. Returns true when it is settled (drop it); `failure` is then non-empty exactly when the order failed: no decisive bot
 // carried it out and at least one reported a failure (or never ran it), or one required bot failed. A decisive success settles it as done at once; every
 // required slot must succeed (all are waited for, any failure settles it as failed at once). A superseded slot (a later order of the same bot replaced its
@@ -609,7 +618,7 @@ inline bool Settle(PendingOrder<Key> const& pending, uint32_t nowMs, Lookup look
         {
             if (r.state == SlotState::Failed)
             {
-                failure = RefusalText("failed", "the bot's engine could not carry the order out (" + r.result + ")");
+                failure = FailureOf(r.result);
                 return true;
             }
             if (r.state == SlotState::Queued)
@@ -634,7 +643,7 @@ inline bool Settle(PendingOrder<Key> const& pending, uint32_t nowMs, Lookup look
     if (waiting)
         return false;
     if (failed)
-        failure = RefusalText("failed", "the bot's engine could not carry the order out (" + firstFailure + ")");
+        failure = FailureOf(firstFailure);
     return true;
 }
 }

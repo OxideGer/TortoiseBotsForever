@@ -1475,6 +1475,15 @@ std::string Run(Player* bot, PlayerbotAI* ai, Order const& o)
     }
     if (o.verb == "pullback")
     {
+        // A wait's walker pull (`stand`) fires at its exact queued unit or not at all: the walker may have unloaded, moved, joined a
+        // fight or gained a neighbor since the run vetted it, and `pull my target` would fall back to the requester's selection. Dropped
+        // as an invalid target, which the run reads as "read the walker again", never as a pause.
+        {
+            ai::PullOrderOption standOption;
+            ai::ParsePullOrderOption(o.arg, standOption);
+            if (standOption.stationary && !run::WaitWalkerStillVetted(bot, ObjectAccessor::GetUnit(*bot, o.unit)))
+                return "fail:invalid-target";
+        }
         // The chat action `pullback my target` (PullbackMyTargetAction, PullActions.cpp:278) is not in the slice's action context, so its steps are done here
         // with the same public calls: the tank's "pull back" strategy on for this pull, the per-command mode recorded on the PullStrategy (the return leg and
         // the ranged opening read it), then `pull my target` (the same request action), and everything rolled back when the request refuses. The pull
