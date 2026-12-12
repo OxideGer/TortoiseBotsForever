@@ -193,7 +193,8 @@ constexpr float kFellWayMoveYd = 3.0f;
 // way back shows no proof of a fall waits here too, then the run pauses naming the member. Nothing can fire a teleport on
 // missing evidence, so without this the ceiling would wait on a read that never comes. The depth rescue's own window is
 // this long too, but it counts only ticks that observed the member below the floor (Run::farBringDeepMs), never elapsed run
-// time.
+// time; the wait that ends in the pause counts only time whose reads stayed inconclusive (Run::farBringUnreadMs), so a
+// conclusive read clears it and the seconds before it never count against the one query that failed (FarBringTick).
 constexpr std::uint32_t kFellWayGraceMs = 30000;
 // An off-the-mesh read is no proof the first time: a member mid-air (a fall to a floor below, a knockback arc) stands on no
 // polygon either. It authorizes only when a SECOND off-mesh read, at least kFellOffMeshConfirmMs later, finds the member
@@ -202,11 +203,12 @@ constexpr std::uint32_t kFellOffMeshConfirmMs = 2000;
 constexpr float kFellOffMeshConfirmYd = 1.0f;
 // A member this far below the lead bot has no floor of the party's left to walk down to: the floor under a dungeon's road
 // is meshed (a bot stands and shuffles there), so no read proves it off the mesh, and no route climbs back. Out of
-// combat, dry, on a fresh read that found it on the walkable ground with no route back, and watched there continuously for
-// kFellWayGraceMs, such a member is brought to the lead bot even on a meshed floor (FellDeepBelow; live Stratholme: 82 yd
-// under the party, dry and out of combat, and the gather paused instead of bringing it back). A member in water is no fall:
-// it may be diving under the party's floor, and a read that answered nothing (aboard a transport, a failed query) is none
-// either: such a member keeps the bounded wait.
+// combat, dry, on the ground, on a fresh read that found it on the walkable ground with no route back, and watched there
+// continuously for kFellWayGraceMs, such a member is brought to the lead bot even on a meshed floor (FellDeepBelow; live
+// Stratholme: 82 yd under the party, dry and out of combat, and the gather paused instead of bringing it back). A member in
+// water is no fall: it may be diving under the party's floor, one in the air is still falling and is rescued only once it has
+// landed, and a read that answered nothing (aboard a transport, a failed query) is none either: such a member keeps the
+// bounded wait.
 constexpr float kFellDeepDzYd = 15.0f;
 constexpr float kStillYd = 2.0f;                   // a bot that moved less than this ...
 constexpr std::uint32_t kStillMs = 6000;          // ... in this long stands still (stuck: summoned at a ceiling)
@@ -1850,6 +1852,10 @@ struct MemberFact
     // kFellDeepDzYd below the lead bot, where the fall rescue looks. A swimming member is never rescued on depth: it
     // may be diving under the party's floor. Unread: false.
     bool inWater = false;
+    // It is in the air (the glue: Unit::IsFalling), read on every read of its way back, not with the cached route: the
+    // route says where the member stood when it was taken. A member still falling or thrown through the air is no fall to
+    // rescue on depth until it has landed (a fall to a floor below is no proof either). Unread: false.
+    bool airborne = false;
     // It is seated (a meal or drink aura up, or its stand state is not stand): a member revived away from the lead waits
     // for its drink to end before the bring (ReviveBringTick, kReviveBringStandMs at most). Unread: false (standing).
     bool resting = false;
@@ -7655,22 +7661,24 @@ inline bool FellRecovered(const MemberFact& m)
     return m.pathLeadKind == NavWay::Reaches && m.pathLeadAgeMs <= kFellWayFreshMs;
 }
 
-// A member far below the party's floor with no way back to wait for: more than kFellDeepDzYd under the lead bot on its map and
-// copy, out of combat and out of water, not frozen or held, and a FRESH read of its own way back that answered "standing on the
-// walkable ground, and no route reaches the lead bot" (NavWay::Truncated: the host's probe put it on the mesh and the core's
-// route did not reach). The floor under a dungeon's road is meshed, so no read proves such a member off the walkable mesh and
-// the off-mesh proof (FellProven) never comes; the depth, once the run has watched it there for kFellWayGraceMs, is the fall
-// (FarBringTick, the handoff in UpdateSummonWalks).
+// A member far below the party's floor with no way back to wait for: more than kFellDeepDzYd under the lead bot on its map
+// and copy, on the ground, dry and out of combat, not frozen or held, and a FRESH read of its own way back that answered
+// "standing on the walkable ground, and no route reaches the lead bot" (NavWay::Truncated: the host's probe put it on the
+// mesh and the core's route did not reach). The floor under a dungeon's road is meshed, so no read proves such a member off
+// the walkable mesh and the off-mesh proof (FellProven) never comes; the depth, once the run has watched it there for
+// kFellWayGraceMs, is the fall (FarBringTick, the handoff in UpdateSummonWalks).
 //
-// The depth is no evidence on its own. A read that is missing or stale, and one that could not answer, refuse: no query (a
-// member aboard a transport, in water, in the air), a failed calculation, a fallback, an unavailable navmesh, a missing tile,
-// a lead bot off the mesh, a failed probe. A route that reaches is a walk back (a ramp or stairs, however far round), and a
-// no-route answer is one the host never produces. So a member an elevator carried down, or one whose valid route the server
-// could not query, keeps the bounded wait instead of being teleported on the depth.
+// The depth is no evidence on its own. A read that is missing or stale, and one that could not answer, refuse: no query
+// (a member aboard a transport, in water, in the air), a failed calculation, a fallback, an unavailable navmesh, a missing
+// tile, a lead bot off the mesh, a failed probe. A member in the air refuses on its own fact, read every tick: it is still
+// falling (or thrown), the cached route is of where it stood, and it has not landed to be rescued yet. A route that reaches
+// is a walk back (a ramp or stairs, however far round), and a no-route answer is one the host never produces. So a member an
+// elevator carried down, or one whose valid route the server could not query, keeps the bounded wait instead of being
+// teleported on the depth.
 inline bool FellDeepBelow(const MemberFact& m)
 {
-    if (!FellOnLeadCopy(m) || !(m.dz < -kFellDeepDzYd) || m.inCombat || m.attackers != 0 || m.inWater || m.frozen ||
-        m.held || m.pathLeadAgeMs > kFellWayFreshMs)
+    if (!FellOnLeadCopy(m) || !(m.dz < -kFellDeepDzYd) || m.inCombat || m.attackers != 0 || m.inWater || m.airborne ||
+        m.frozen || m.held || m.pathLeadAgeMs > kFellWayFreshMs)
         return false;
     switch (m.pathLeadKind)
     {
@@ -33930,15 +33938,17 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
         // that found no route back (`FellDeepBelow`) that has stood for the whole kFellWayGraceMs window of observation above.
         // The floor under a dungeon's road is meshed, so no off-mesh read ever comes from it, and waiting for one paused the
         // run on a member that was 82 yd down. While neither holds the bring waits (the entry stays queued), never a
-        // teleport on missing evidence; a queued entry whose read never answers is bounded by run time instead, and past that
-        // bound the run pauses naming the member and what it is not.
+        // teleport on missing evidence; a queued entry whose reads stay inconclusive (a member on another floor, in water or
+        // in the air, an unavailable query) is bounded by kFellWayGraceMs of that inconclusive time, and past it the run
+        // pauses naming the member and what it is not. A conclusive read clears that clock, so the seconds a valid read was
+        // watched never count against the one query that then failed.
         if (r.farBringFell.count(m.name) && !FellProven(m))
         {
-            auto const clock = r.farBringUnreadMs.emplace(m.name, r.runMs);
             bool const deep = FellDeepBelow(m);
-            if (r.farBringDeepMs[m.name] < kFellWayGraceMs || !deep)
+            if (!deep)
             {
-                if (!deep && r.runMs - clock.first->second >= kFellWayGraceMs)
+                auto const started = r.farBringUnreadMs.emplace(m.name, r.runMs).first->second;
+                if (r.runMs - started >= kFellWayGraceMs)
                 {
                     Pause(r, m.name + " is " + Num(std::fabs(m.dz)) + " yd below the lead bot and no read answered for "
                         "its way back in " + std::to_string(kFellWayGraceMs / 1000) + " s (it may be on another floor, in water "
@@ -33947,6 +33957,9 @@ inline bool FarBringTick(Run& r, const Facts& f, std::uint32_t dt, std::string& 
                 }
                 continue;
             }
+            r.farBringUnreadMs.erase(m.name);
+            if (r.farBringDeepMs[m.name] < kFellWayGraceMs)
+                continue;
         }
         r.farBringUnreadMs.erase(m.name);
         std::uint32_t& tries = r.farBringTries[m.name];

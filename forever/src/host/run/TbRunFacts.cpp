@@ -699,10 +699,12 @@ void ReadMemberWayBack(Ctx& c, Player* bot, Player* lead, MemberFact& m)
     float const leadX = lead->GetPositionX();
     float const leadY = lead->GetPositionY();
     float const leadZ = lead->GetPositionZ();
-    // Read fresh on every call, not with the cached route: a member that stepped into water since the last read is no fall
-    // any more, and the depth rescue never teleports a swimming member (MemberFact::inWater).
+    // Read fresh on every call, not with the cached route: a member that stepped into water or into the air since the last
+    // read is no fall any more, and the depth rescue never teleports one that is swimming or still falling (MemberFact::inWater,
+    // MemberFact::airborne): the route only says where it stood when it was taken.
     bool const inWater = bot->IsInWater() || IsUnderwaterCompat(bot);
     m.inWater = inWater;
+    m.airborne = bot->IsFalling();
     fx::WayCacheFacts cache;
     cache.haveRead = read.atMs != 0;
     // Checked on every call, before the cache is reused: a member or lead bot aboard a transport (an elevator, a boat, a

@@ -16626,6 +16626,158 @@ static void TestFellDeepBelowWindowCountsOnlyObservation()
     CHECK(r.state == State::Running);
 }
 
+// Issue #1248 r13, HIGH: the depth rescue never teleports a member that is in the air. The glue read the member's falling
+// state only when it sampled a route, and served a cached Truncated read (of where the member stood when it was taken) as
+// fresh: a bot that fell or was thrown into the air after that read could be watched and brought while still falling. The
+// fact is read on every read of its way back now (MemberFact::airborne), and the rescue refuses it: an airborne tick is no
+// observation, the window restarts, and the bring comes only once the member has landed and stood there for the window.
+static void TestFellDeepBelowNeverBringsAFallingMember()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100.0f, {1})};
+    // The fact itself: the one conclusive read is no evidence while the member is in the air.
+    {
+        MemberFact rogue = Mem("Rogue", 66.0f, -65.0f);
+        rogue.pathLeadKind = NavWay::Truncated;
+        CHECK(FellDeepBelow(rogue));
+        rogue.airborne = true;
+        CHECK(!FellDeepBelow(rogue));
+    }
+    // Through the real dispatch, on a cached Truncated read while the member falls: no observation, no teleport, and the
+    // bound pauses naming the member instead of waiting on for ever.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.reviveRouteReturn = true;
+        MemberFact rogue = Mem("Rogue", 66.0f, -65.0f);
+        rogue.x = 0.0f;
+        rogue.y = 66.0f;
+        rogue.pathLeadKind = NavWay::Truncated;
+        rogue.airborne = true;
+        f.members = {Mem("Tanky", 0.0f), rogue};
+        f.maxMemberYd = 66.0f;
+        r.farBringDue.insert("Rogue");
+        r.farBringFell.insert("Rogue");
+        std::string order;
+        bool paused = false;
+        for (int i = 0; i < 400 && !paused; ++i)
+        {
+            r.runMs += kTickMs;
+            bool const fired = FarBringTick(r, f, kTickMs, order);
+            paused = r.state == State::Paused;
+            if (!paused)
+                CHECK(!fired && order.empty());
+            CHECK(r.farBringDeepMs["Rogue"] == 0);
+        }
+        CHECK(paused && order.empty());
+        CHECK(r.note.find("Rogue") != std::string::npos);
+    }
+    // A short fall, then the landing: the ticks in the air added nothing to the window, and the bring comes only after the
+    // window has been observed on the ground.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.reviveRouteReturn = true;
+        MemberFact rogue = Mem("Rogue", 66.0f, -65.0f);
+        rogue.x = 0.0f;
+        rogue.y = 66.0f;
+        rogue.pathLeadKind = NavWay::Truncated;
+        rogue.airborne = true;
+        f.members = {Mem("Tanky", 0.0f), rogue};
+        f.maxMemberYd = 66.0f;
+        r.farBringDue.insert("Rogue");
+        r.farBringFell.insert("Rogue");
+        std::string order;
+        for (std::uint32_t t = 0; t < 10000; t += kTickMs) // 10 s in the air
+        {
+            r.runMs += kTickMs;
+            CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+            CHECK(r.farBringDeepMs["Rogue"] == 0);
+        }
+        CHECK(r.state == State::Running);
+        f.members[1].airborne = false;
+        int ticks = 0;
+        bool brought = false;
+        while (!brought && ticks < int(kFellWayGraceMs / kTickMs) + 5)
+        {
+            r.runMs += kTickMs;
+            brought = FarBringTick(r, f, kTickMs, order);
+            ++ticks;
+        }
+        CHECK(brought && order == "bring Rogue");
+        CHECK(ticks == int(kFellWayGraceMs / kTickMs));
+    }
+}
+
+// Issue #1248 r13, MEDIUM: the pause's clock measures inconclusive reads alone. It used to start on every tick that was no
+// proof, the valid depth observations included: a member watched for 20 s of good reads, 11 s in a fight, and one query
+// that failed on its first tick back out paused the run at once, on nothing but that failed query. A conclusive read now
+// clears the clock and only an inconclusive one starts it, so that query gets its own grace and the watch goes on.
+static void TestFellDeepUnreadClockCountsOnlyInconclusiveReads()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(100.0f, {1})};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.reviveRouteReturn = true;
+    MemberFact rogue = Mem("Rogue", 66.0f, -65.0f);
+    rogue.x = 0.0f;
+    rogue.y = 66.0f;
+    rogue.pathLeadKind = NavWay::Truncated;
+    f.members = {Mem("Tanky", 0.0f), rogue};
+    f.maxMemberYd = 66.0f;
+    r.farBringDue.insert("Rogue");
+    r.farBringFell.insert("Rogue");
+    std::string order;
+    // 20 s of valid depth observations: watched, and no clock of inconclusive reads.
+    for (std::uint32_t t = 0; t < 20000; t += kTickMs)
+    {
+        r.runMs += kTickMs;
+        CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+        CHECK(r.farBringUnreadMs.count("Rogue") == 0);
+    }
+    CHECK(r.farBringDeepMs["Rogue"] == 20000);
+    // 11 s in a fight: no observation, and the member is not even eligible.
+    f.members[1].inCombat = true;
+    for (std::uint32_t t = 0; t < 11000; t += kTickMs)
+    {
+        r.runMs += kTickMs;
+        CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+        CHECK(r.farBringUnreadMs.count("Rogue") == 0);
+    }
+    CHECK(r.farBringDeepMs["Rogue"] == 0);
+    // Out of the fight, the first read the server could not take: its own grace starts here, not at the run's first tick,
+    // so the good reads and the fight before it do not spend it.
+    f.members[1].inCombat = false;
+    f.members[1].pathLeadKind = NavWay::ProbeFailed;
+    r.runMs += kTickMs;
+    CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+    CHECK(r.state == State::Running);
+    CHECK(r.farBringUnreadMs.count("Rogue") == 1);
+    // A conclusive read again clears it, and the observation window restarts from the landing tick.
+    f.members[1].pathLeadKind = NavWay::Truncated;
+    r.runMs += kTickMs;
+    CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+    CHECK(r.farBringUnreadMs.count("Rogue") == 0);
+    CHECK(r.farBringDeepMs["Rogue"] == kTickMs);
+    // A read that stays inconclusive from there is still bounded: the pause comes the full grace after that one failed
+    // query, not at once.
+    f.members[1].pathLeadKind = NavWay::ProbeFailed;
+    int ticks = 0;
+    while (r.state == State::Running && ticks < int(kFellWayGraceMs / kTickMs) + 5)
+    {
+        r.runMs += kTickMs;
+        bool const fired = FarBringTick(r, f, kTickMs, order);
+        ++ticks;
+        CHECK(order.empty());
+        if (r.state == State::Running)
+            CHECK(!fired);
+    }
+    CHECK(r.state == State::Paused);
+    CHECK(ticks == int(kFellWayGraceMs / kTickMs));
+    CHECK(r.note.find("no read answered for") != std::string::npos);
+}
+
 // Issue #1248 r7, MEDIUM: a summon walk that spent its budget outside a regroup with the member deep below the lead bot
 // used to be erased whatever its way-back read said. When the navigation had not answered at that moment, no far-bring
 // entry existed to receive the next conclusive read, and the gather paused on a bot whose next refresh could have proved
@@ -70917,6 +71069,8 @@ int main()
     TestFellDeepBelowHandoffAndDispatchTable();
     TestFellDeepBelowRefusesAReadThatAnsweredNothing();
     TestFellDeepBelowWindowCountsOnlyObservation();
+    TestFellDeepBelowNeverBringsAFallingMember();
+    TestFellDeepUnreadClockCountsOnlyInconclusiveReads();
     TestNearWipeSurvivorWithAttackersIsBroughtAtOnce();
     TestStandPullWipeReturnsToTheStand_1104();
     TestPlainPullWipeKeepsTodaysWayBack_1104();
