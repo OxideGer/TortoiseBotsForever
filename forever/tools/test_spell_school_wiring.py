@@ -328,7 +328,7 @@ def check_filler_keeps_its_turn(s):
     # would own the tick and the filler (the only row that asks the switch) would never run - the live case of a fire mage that
     # read pick=frost and cast nothing, because its Fireball row could not land. With the switch on the filler keeps its own
     # entry; with it off the two are the same cast and share one entry, exactly as dev's merge by name had them.
-    body = function_body(s["queue"], "void Queue::Push(")
+    body = function_body(s["queue"], "ActionBasket* Queue::Push(")
     assert "inline std::string_view QueueEntry(std::string_view name, bool switchOn)" in s["policy"], \
         "the policy defines the queue entry the switch state decides"
     assert "if (switchOn)\n            return name;" in s["policy"], \
@@ -367,7 +367,7 @@ def check_one_basket_after_a_switch_reload(s):
     # from the on state and "<spell>" now. Push folds the later basket into the first before merging a request (the merge's own
     # higher-relevance rule), so one entry holds one basket again and the cast cannot be tried twice a tick while the stale
     # basket lives (Queue::RemoveExpired would drop it after its lifetime; the fold makes it immediate).
-    body = function_body(s["queue"], "void Queue::Push(")
+    body = function_body(s["queue"], "ActionBasket* Queue::Push(")
     assert "iter = actions.erase(iter);" in body, "a second basket for the entry is removed by the fold"
     # The fold goes through the push's own merge (MergeIntoEntry), which consumes the folded basket: it frees the basket,
     # and frees its node only when the entry did not take that node over (never leaked, never freed twice).

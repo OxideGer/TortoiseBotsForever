@@ -171,10 +171,10 @@ class SourceWiringTest(unittest.TestCase):
         queue_push = function_body(QUEUE_CPP.read_text(), "static void MergeIntoEntry(")
         self.assertIn("(action->getOrigin() == Origin::Command || action->getOrigin() == Origin::Explicit))\n        basket->restoreLent();",
                       queue_push)
-        fold_body = function_body(QUEUE_CPP.read_text(), "void Queue::Push(")
+        fold_body = function_body(QUEUE_CPP.read_text(), "ActionBasket* Queue::Push(")
         self.assertLess(fold_body.index("queued->restoreLent();"), fold_body.index("MergeIntoEntry(basket, queued);"))
         queue = QUEUE_CPP.read_text()
-        fold = function_body(queue, "void Queue::Push(")
+        fold = function_body(queue, "ActionBasket* Queue::Push(")
         self.assertIn("MergeIntoEntry(basket, queued);", fold)
         self.assertIn("MergeIntoEntry(basket, action);", fold)
         revalidate = function_body(ENGINE_CPP.read_text(), "void Engine::RevalidateQueue(")
