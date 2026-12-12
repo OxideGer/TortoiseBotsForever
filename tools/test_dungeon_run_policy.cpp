@@ -3974,6 +3974,18 @@ static Run::WaterRelease WaterRecOf(const UnitFact& u, std::uint32_t dead = 0)
     return rec;
 }
 
+// The hp watch's mark of the swimmer (SwimmerFish) read for the whole window: WaterReleaseBegin wants each unit's own proof.
+static void SeedSwimmerMark(Run& r)
+{
+    Run::HpLow mark;
+    mark.entry = 4827;
+    mark.low = 950;
+    mark.hittable = true;
+    mark.inRead = true;
+    mark.seenAt = 0;
+    r.fightHp[7] = mark;
+}
+
 // A run at the fight ceiling with a mature hp watch: the state WaterReleaseBegin reads.
 static Run WaterCeilingRun(const DungeonPlan* plan)
 {
@@ -3981,6 +3993,7 @@ static Run WaterCeilingRun(const DungeonPlan* plan)
     r.fighting = true;
     r.fightMs = kFightCapMs + 5000;
     r.fightHpMs = kFightProgressWindowMs + 1000;
+    SeedSwimmerMark(r);
     return r;
 }
 
@@ -4232,6 +4245,53 @@ static void TestWaterReleaseDecisionTable()
     hurtBot.engagedUnits = {hurt};
     hurtBot.members[0].engaged = {hurt};
     CHECK(!HeldByNoKill(dropRun, hurtBot.members[0], hurtBot) && !HeldByUnattackable(hurtBot.members[0], &hurtBot, &dropRun));
+    // Opus review (1): a living player in combat is a fight of his own: no release, and a release in hand does not count.
+    Facts withPlayer = f;
+    PlayerFact fighter;
+    fighter.alive = true;
+    fighter.inCombat = true;
+    withPlayer.players = {fighter};
+    Run playerRun = WaterCeilingRun(&plan);
+    CHECK(!WaterReleaseBegin(playerRun, withPlayer) && playerRun.waterReleased.empty());
+    CHECK(WaterReleasedFight(dropRun, f) && !WaterReleasedFight(dropRun, withPlayer) &&
+          !UnattackableFightLetGo(dropRun, withPlayer));
+    PlayerFact idle = fighter;
+    idle.inCombat = false;
+    Facts withIdle = f;
+    withIdle.players = {idle};
+    CHECK(WaterReleasedFight(dropRun, withIdle));
+    // Opus review (2): each unit's own stall window. A swimmer with no mark, or one read for less than the window, is no proof
+    // of a stall however long the fight's watch has run (it joined late).
+    Run noMark = WaterCeilingRun(&plan);
+    noMark.fightHp.erase(fish.guid);
+    CHECK(!WaterReleaseBegin(noMark, f));
+    Run justJoined = WaterCeilingRun(&plan);
+    justJoined.fightHp[fish.guid].seenAt = justJoined.fightHpMs - 10000;
+    CHECK(!WaterReleaseBegin(justJoined, f));
+    justJoined.fightHp[fish.guid].seenAt = justJoined.fightHpMs - kFightProgressWindowMs;
+    CHECK(WaterReleaseBegin(justJoined, f));
+    // Opus review (3): an escort event's own rows never release (a swimmer on the escort NPC revokes nothing).
+    DungeonPlan escortPlan;
+    PlanStep gossip = Step(PlanStepKind::Gossip, 0);
+    PlanStep escortHold = Step(PlanStepKind::Hold, 40);
+    escortHold.flags |= ai::kPlanFlagEscortNpc;
+    escortHold.radius = 30;
+    escortPlan.steps = {gossip, Step(PlanStepKind::Move, 20), escortHold};
+    Run escortRun = WaterCeilingRun(&escortPlan);
+    escortRun.step = 1;
+    CHECK(EscortEventStep(escortRun) && !WaterReleaseAllowed(escortRun, f) && !WaterReleaseBegin(escortRun, f));
+    // Opus review (4): one release a step. The records end with the combat (the drop), so a re-aggro that holds the step another
+    // ceiling is not released again: it pauses as before; a new step starts the allowance over.
+    Run once = WaterCeilingRun(&plan);
+    CHECK(WaterReleaseBegin(once, f) && once.waterReleases == 1);
+    WaterReleaseTick(once, over); // the combat ended
+    CHECK(once.waterReleased.empty());
+    CHECK(!WaterReleaseBegin(once, f));
+    NextStep(once, "step done");
+    once.fightMs = kFightCapMs + 5000;
+    once.fightHpMs = kFightProgressWindowMs + 1000;
+    SeedSwimmerMark(once);
+    CHECK(once.waterReleases == 0 && WaterReleaseBegin(once, f));
     // A boss step keeps its fight, and so does a step in an event.
     DungeonPlan bossPlan;
     PlanStep boss = Step(PlanStepKind::Boss, 40);
@@ -4277,6 +4337,7 @@ static void TestWaterReleaseTicksAndCarries()
         r.fighting = true;
         r.fightMs = kFightCapMs + 5000;
         r.fightHpMs = kFightProgressWindowMs + 1000;
+        SeedSwimmerMark(r);
         for (std::uint32_t i = 1; i < graceTicks; ++i)
         {
             Tick(r, f);
@@ -4305,6 +4366,7 @@ static void TestWaterReleaseTicksAndCarries()
     late.fighting = true;
     late.fightMs = kFightCapMs + 5000;
     late.fightHpMs = kFightProgressWindowMs + 1000;
+    SeedSwimmerMark(late);
     for (std::uint32_t i = 1; i < graceTicks; ++i)
         Tick(late, f);
     UnitFact hurt = fish;
@@ -4318,6 +4380,7 @@ static void TestWaterReleaseTicksAndCarries()
     deathTick.fighting = true;
     deathTick.fightMs = kFightCapMs + 5000;
     deathTick.fightHpMs = kFightProgressWindowMs + 1000;
+    SeedSwimmerMark(deathTick);
     for (std::uint32_t i = 1; i < graceTicks; ++i)
         Tick(deathTick, f);
     Facts oneDown = f;
@@ -4372,6 +4435,7 @@ static void TestWaterReleaseTicksAndCarries()
         run.fighting = true;
         run.fightMs = kFightCapMs + 5000;
         run.fightHpMs = kFightProgressWindowMs + 1000;
+        SeedSwimmerMark(run);
         for (std::uint32_t i = 1; i < graceTicks; ++i)
             Tick(run, f);
         CHECK(run.waterReleased.count(fish.guid) == 1);
@@ -4396,6 +4460,7 @@ static void TestWaterReleaseTicksAndCarries()
         run.fighting = true;
         run.fightMs = kFightCapMs - 5000;
         run.fightHpMs = kFightProgressWindowMs + 1000;
+        SeedSwimmerMark(run);
         UnitFact add = DeepUnit(8, 4811, -33.0f);
         add.health = 50;
         add.maxHealth = 100;
@@ -4420,6 +4485,7 @@ static void TestWaterReleaseTicksAndCarries()
         run.fighting = true;
         run.fightMs = kFightCapMs + 5000;
         run.fightHpMs = kFightProgressWindowMs + 1000;
+        SeedSwimmerMark(run);
         for (std::uint32_t i = 1; i < graceTicks; ++i)
             Tick(run, withOne);
         CHECK(run.waterReleased.count(fish.guid) == 1);
@@ -4441,6 +4507,7 @@ static void TestWaterReleaseTicksAndCarries()
         run.fighting = true;
         run.fightMs = kFightCapMs + 5000;
         run.fightHpMs = kFightProgressWindowMs + 1000;
+        SeedSwimmerMark(run);
         for (std::uint32_t i = 0; i < graceTicks; ++i)
             Tick(run, f);
         CHECK(run.unattackableFight && run.waterReleased.count(fish.guid) == 1);
@@ -4474,6 +4541,7 @@ static void TestWaterReleaseTicksAndCarries()
         run.fighting = true;
         run.fightMs = kFightCapMs + 5000;
         run.fightHpMs = kFightProgressWindowMs + 1000;
+        SeedSwimmerMark(run);
         for (std::uint32_t i = 0; i < graceTicks + 2; ++i)
             Tick(run, g);
         CHECK(run.state == State::Running && run.unattackableFight && !run.fighting && run.waterReleased.count(fish.guid) == 1);
