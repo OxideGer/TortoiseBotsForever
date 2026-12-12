@@ -1791,7 +1791,7 @@ void TeleportStuckRevived(RunRec& rec, Player* lead, Group* group, uint32 nowMs)
         inParty.insert(slot.guid);
         PlayerbotAI* const ai = PlayerbotAIStorage::Instance().GetAI(member);
         ai::revwater::Gate gate;
-        gate.swimOn = sPlayerbotAIConfig.dungeonRunSwim;
+        gate.swimOn = ai::DungeonRunSwimOn(member->GetMapId());
         gate.runningBack = BotMgr::Instance().RunningBack(slot.guid);
         gate.sameMap = member->GetMap() == lead->GetMap();
         gate.inWater = member->IsInWater() || member->IsUnderWater();
@@ -1851,7 +1851,7 @@ constexpr uint32 kReviveTeleportPendingMs = 15000;
 // never the lead, never a bot under a boss tactic's movement or a breath surfacing, never a member on another map.
 void TeleportRevivedRefused(RunRec& rec, Player* lead, std::string const& order, std::string const& answer, uint32 nowMs)
 {
-    if (!ai::revwater::MayReviveTeleport(sPlayerbotAIConfig.dungeonRunSwim, IsPlayerLed(rec)))
+    if (!ai::revwater::MayReviveTeleport(ai::DungeonRunSwimOn(lead ? lead->GetMapId() : 0u), IsPlayerLed(rec)))
         return;
     if (!lead || !lead->IsAlive() || !lead->IsInWorld() || answer.compare(0, 11, "unreachable") != 0)
         return;

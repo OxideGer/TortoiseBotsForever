@@ -1308,9 +1308,10 @@ struct LeadGround
 
 inline void ReadLeadGround(Facts& f, float leadZ, LeadGround const& g)
 {
-    bool const onSurface = DungeonRun::LeadOnSurface(leadZ, g.onTransport, g.surfaceFound, g.surfaceZ);
     f.leadFloorZ = DungeonRun::LeadFloorZ(g.mapFloorZ, g.probeFound, g.probeZ);
-    f.leadOffFloor = g.mmapLoaded && DungeonRun::LeadOffFloor(leadZ, g.mapFloorZ, g.probeFound, g.probeZ, g.inWater, onSurface);
+    f.leadOffFloor = DungeonRun::LeadOffFloorRead(leadZ, g.mmapLoaded, g.mapFloorZ, g.probeFound, g.probeZ, g.inWater,
+        g.onTransport, g.surfaceFound, g.surfaceZ);
+    f.leadOnTransport = g.onTransport;
 }
 
 // ---- the lead and the guard reads ----
@@ -1324,6 +1325,7 @@ struct LeadObs
     bool moving = false;
     bool casting = false;
     bool inWater = false;
+    bool falling = false;           // Unit::IsFalling: the off-floor rescue never teleports a lead bot in the air
     bool resting = false;           // a seated meal, or not standing
     bool moveFailed = false;
     std::string moveFailReason;
@@ -1356,6 +1358,7 @@ inline void ReadLeadFacts(Facts& f, LeadObs const& l)
     f.leadMoving = l.moving;
     f.leadCasting = l.casting;
     f.leadInWater = l.inWater;
+    f.leadFalling = l.falling;
     f.leadResting = l.resting;
     f.leadMoveFailed = l.moveFailed;
     f.leadMoveFailReason = l.moveFailReason;

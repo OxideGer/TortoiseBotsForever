@@ -10,6 +10,7 @@
 
 #include "host/run/TbPlanUnits.h"
 #include "host/run/TbRun.h"
+#include "ai/playerbot/DungeonPlanMgr.h"
 #include "host/run/TbRunDirectJoin.h"
 #include "host/run/TbRunFactsPure.h"
 #include "host/run/TbRunHurtLog.h"
@@ -1696,6 +1697,7 @@ void ReadLead(Ctx& c, Facts& f)
     lo.moving = IsMovingCompat(lead);
     lo.casting = lead->IsNonMeleeSpellCast(true, false, true);
     lo.inWater = lead->IsInWater() || IsUnderwaterCompat(lead);
+    lo.falling = lead->IsFalling(); // the off-floor rescue's guard: a lead bot in the air is no stuck one
     // The lead's role, every tick: the escort guard and follow key on it while the party is out of combat, and a unit on
     // the event's NPC alone does not put the party in a fight. The guard block below stays the fight read.
     lo.isTank = IsTankMember(lead);
@@ -2868,6 +2870,9 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     c.state = &StateOf(rec.leader);
     fx::Config const cfg = ReadConfig();
     fx::ApplyConfig(f, cfg);
+    // TBF #1032: a plan that flags a row as deep water turns the swim mode on for its map, whatever the knob says.
+    if (rec.run.plan)
+        f.swim = ai::DungeonRunSwimOn(rec.run.plan->map);
     c.lead = ObjectAccessor::FindPlayer(rec.leader);
     if (!InWorldPlayer(c.lead) || !rec.run.plan)
     {
