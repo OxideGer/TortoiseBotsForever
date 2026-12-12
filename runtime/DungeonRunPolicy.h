@@ -12607,6 +12607,10 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
                 r.rescueBackIdx = r.rescueBackFrom = static_cast<std::size_t>(-1);
                 RequestRescueScan(r, r.strandIdx); // the rescue only goes onto a point the glue read
                 bool const byStand = r.strandIdx != r.walkBackIdx;
+                // #1248 (Codex r10): the replay goes on from the stand the party is teleported to, never back to the waypoint
+                // that failed (the walk would send it toward the point it just escaped).
+                if (byStand)
+                    r.walkBackIdx = r.walkBackStart = r.strandIdx;
                 r.note = point + " refused (" + answer + ") where the hop off the island found no spot: the lead bot " +
                     "is stranded; it is teleported to " +
                     (byStand ? "the last reached stand point" : "the last reached point") + " out of combat";
@@ -21961,7 +21965,13 @@ inline bool StrandedTeleportTick(Run& r, const Facts& f, std::uint32_t dt, std::
         // kGatherYd from the spot it was sent from (a teleport moved it; a lead bot that stayed put or drifted a few yards did
         // not) and within kGatherYd of the point, on its floor, has landed: every member was teleported beside the point and
         // is gathered by the run's own regroup. A short teleport (the spot and the point under kGatherYd apart) keeps the strict kArriveYd judgement.
+        // #1248 (Codex r10): a return to the selected stand settles only inside the stand-arrival radius (kHoldReturnYd): a lead
+        // bot that drifted farther is no landing, the rest and the pull would start off the stand.
+        std::size_t const settleStand = WipeReturnStandRowIdx(r);
+        bool const settleOnStand = settleStand != static_cast<std::size_t>(-1) &&
+            (r.strandIdx == settleStand || r.strandIdx == ReturnStandWalkPoint(r));
         bool const leftOrigin = WipeSkip(r) && !r.strandParty && away > kArriveYd && away <= kGatherYd &&
+            (!settleOnStand || away <= kHoldReturnYd) &&
             std::fabs(f.leadZ - destZ) <= kStragglerDzYd && // the point's own floor, not 12 yd above or below it
             ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.strandX, r.strandY, r.strandZ) > kGatherYd &&
             ai::PlanDistance(r.strandX, r.strandY, r.strandZ, destX, destY, destZ) > kGatherYd; // a long teleport only
@@ -39573,8 +39583,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
 
     // A big pack in sight with the light rest lines on and the estimate off: rested to the full lines first, once a
     // step (not idle time, as the aggro estimate's rest).
+    // #1248 (Codex r10): not while a return or a stand arrival is owed: it is taken at the stand, like every pre-pull rest.
     if (f.lightRest && bigHere && r.bigPackStep != r.step && (r.phase == Phase::Begin || r.phase == Phase::Gather) &&
-        NeedsRest(f, gate) && !InEvent(r) && !combatLetGo)
+        NeedsRest(f, gate) && !InEvent(r) && !combatLetGo && !wipeReturnComing)
     {
         r.bigPackStep = r.step;
         EnterPhase(r, Phase::Rest);

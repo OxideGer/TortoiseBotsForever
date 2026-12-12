@@ -15746,6 +15746,54 @@ static void TestReturnLandsOnlyInsideTheStandRadius_1248()
     }
 }
 
+// #1248 (Codex r10, named row): the teleport's settlement accepts the lead bot at a selected REST stand only inside the
+// stand-arrival radius. A lead bot that drifted 12 yd off the stand while the return settled (inside the 20 yd leftOrigin
+// reach) is no landing: the run stays off the rest row. 2 yd off it lands as before.
+static void TestReturnSettlesOnlyInsideTheStandRadius_1248()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0.0f), Step(PlanStepKind::Move, 20.0f), Step(PlanStepKind::Rest, 60.0f),
+        PullStep(100.0f, {1})};
+    plan.steps[3].radius = 5.0f;
+    for (float drift : {12.0f, 2.0f})
+    {
+        Run r = Start(&plan, 3);
+        r.startStep = 0;
+        r.checkpoint = 1;
+        r.routeKnown = true;
+        Facts dead = Party(100.0f);
+        dead.dead = 5;
+        dead.alive = 0;
+        dead.leadAlive = false;
+        dead.deadNames = {"Tanky", "Ann", "Bo", "Cy", "Di"};
+        dead.members.clear();
+        CHECK(Tick(r, dead).empty());
+        CHECK(Tick(r, dead) == "revive party");
+        for (int i = 0; i < 10; ++i)
+            Tick(r, dead);
+        Facts up = StandRow1104Up(0.0f);
+        up.leadY = 500.0f;
+        up.seen = false;
+        for (MemberFact& m : up.members)
+            m.x = 0.0f;
+        CHECK(Tick(r, up).empty());
+        CHECK(r.strandDue && r.strandWipe && r.strandIdx == 2);
+        for (int i = 0; i < static_cast<int>(kWipeReturnStartMs / kTickMs) && !r.strandOn; ++i)
+        {
+            RescueReadClear(up, r);
+            Tick(r, up);
+        }
+        CHECK(r.strandOn);
+        up.leadX = 60.0f - drift;
+        up.leadY = 0.0f;
+        up.leadZ = 0.0f;
+        for (std::uint32_t ms = 0; ms <= kStrandSettleMs && r.strandOn; ms += kTickMs)
+            Tick(r, up);
+        CHECK(!r.strandOn);
+        CHECK((r.step == 2 && !r.strandWipe) == (drift < kHoldReturnYd));
+    }
+}
+
 // #1248 (Codex r6): a party that never gets to the stand pauses naming it, never pulls from where it stands.
 static void TestStandArrivalPausesWhenTheStandIsNeverReached_1248()
 {
@@ -67393,7 +67441,7 @@ static void TestStrandedTakesTheLastStandRow_1248()
     r.noSpotY = 0.0f;
     r.noSpotZ = 0.0f;
     OrderRefused(r, "move 10.0 0.0 0.0", kBareUnreachable);
-    CHECK(r.strandDue && r.strandIdx == 3 && r.walkBackIdx == 0);
+    CHECK(r.strandDue && r.strandIdx == 3 && r.walkBackIdx == 3 && r.walkBackStart == 3); // Codex r10: replay from the stand
     CHECK(r.note == std::string("walk back: the point of step 1 refused (") + kBareUnreachable + ") where the hop off "
         "the island found no spot: the lead bot is stranded; it is teleported to the last reached stand point out of "
         "combat");
@@ -67949,6 +67997,7 @@ int main()
     TestStandArrivalPrecedesTheRecoveryRest_1248();
     TestDeathFreeResumeFightIsNeverAnEntranceFight_1248();
     TestReturnLandsOnlyInsideTheStandRadius_1248();
+    TestReturnSettlesOnlyInsideTheStandRadius_1248();
     TestStandArrivalIsOwedWithoutTheTeleportReturn_1248();
     TestRefusedStandWithTheLeadAtTheFallbackNeverPulls_1248();
     TestPlacedRunRefusedRestStandNeverRepulls_1248();
