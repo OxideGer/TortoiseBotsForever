@@ -196,11 +196,8 @@ struct Facts
   bossSearchCorpseX: float
   bossSearchCorpseY: float
   bossSearchCorpseZ: float
-  lootCorpseRead: bool
-  lootCorpseGuid: std::uint64_t
-  lootCorpseX: float
-  lootCorpseY: float
-  lootCorpseZ: float
+  lootCandsRead: bool
+  lootCands: std::vector<LootCandFact>
   bossPatrolRead: bool
   bossPatrolCycleMs: std::uint32_t
   bossGateStacks: std::int32_t
@@ -371,6 +368,16 @@ struct LeadAttackerFact
   held: bool
   normalRank: bool
   respawnSec: std::uint32_t
+struct LootCandFact
+  guid: std::uint64_t
+  x: float
+  y: float
+  z: float
+  planPoint: bool
+  lootable: bool
+  hasItem: bool
+  despawning: bool
+  reachable: bool
 struct LosShooter
   guid: std::uint64_t
   x: float
@@ -893,6 +900,11 @@ struct Run
   taskBot: std::string
   lootTried: std::vector<std::string>
   lootRefusal: std::string
+  lootOrderCorpseGuid: std::uint64_t
+  lootRejected: std::vector<std::uint64_t>
+  lootBotRejected: std::vector<std::pair<std::string, std::uint64_t>>
+  lootWaiting: bool
+  lootWaitFromMs: std::uint64_t
   lootRights: bool
   lootQuestOnly: bool
   lootQuestRefused: std::vector<std::string>

@@ -60,7 +60,7 @@ put("shotStandGuid", F, "no firing-stand reader: a stand request reads as none f
 # ---- C yes ----
 put("bossSearchRead bossSearchAlive bossSearchAliveEntry bossAliveX bossAliveY bossAliveZ bossSearchDead bossSearchUnloaded bossSearchOwnDead bossSearchCorpseGuid bossSearchCorpseX bossSearchCorpseY bossSearchCorpseZ", F, "the matched spawns of the boss entry (S5 unit rows): Map::GetCreatureBySpawnId, respawn time, Map::IsGridLoaded Map.h:281")
 put("bossSearchNoSpawn bossSearchEventOff bossSearchEventId bossSearchEventName", N, "false/0: no spawn-less or game-event read (the RFC bosses are plain spawns with unit rows)")
-put("lootCorpseRead lootCorpseGuid lootCorpseX lootCorpseY lootCorpseZ", F, "the loot row's own unit by the plan's spawn row (the spawn of the row's entry nearest its point, StepUnitSpawn): Map::GetCreatureBySpawnId, Creature::IsAlive, the corpse's place; read on the row itself, the policy then targets that corpse when it is within kLootCorpsePartyYd of the lead bot")
+put("lootCandsRead lootCands", F, "the loot row's candidate corpses (StepWorld::LootCorpses): the dead bodies of its entry within kEntrySearchYd of the point and its own unit by the plan's spawn row, each with every party member's loot view (Creature::GetLootForPlayer), a despawn estimate and the lead bot's path; the policy decides the target (DecideLootTarget)")
 put("shortcutRead shortcutFor shortcutOk forwardRead forwardFor forwardPathOk forwardLos forwardHostileNear forwardHopAlive", F, "PathGenerator query and a hostile scan on the tick after the policy asked (Run::fightForwardWanted, shortcutWanted)")
 # ---- C check ----
 put("bossHpPct", F, "Unit::GetHealthPct of the living plan boss")
