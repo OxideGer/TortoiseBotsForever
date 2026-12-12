@@ -49029,15 +49029,22 @@ static void TestStandPullWithNoLineOfSightPausesInsteadOfWalkingOff()
     std::string const after = TickUntilOrderOrPause(r, f);
     CHECK(after == "pullback 9" && r.state == State::Running);
     CHECK(CountEvents(r, "stand-pull-no-los") == 1);
-    // Key off with the tank's line of sight six yards off the stand (the glue's step-off read): the pull goes out at once, the line logged once.
+    // Key off with the first point with a line of sight six yards off the stand (the glue's step-off read): the run walks the tank
+    // there itself, the line logged once, and the pull waits for the walk.
     Run off = Start(&plan, 1);
     Facts offFacts = NoLosStandFacts(false);
     offFacts.units.front().stepOffKnown = true;
     offFacts.units.front().stepOffX = -12244.0f; // 6 yd east of the stand (-12250 -1497.5 132.8)
     offFacts.units.front().stepOffY = -1497.5f;
     offFacts.units.front().stepOffZ = 132.8f;
-    CHECK(TickUntilOrderOrPause(off, offFacts) == "pullback 9" && off.state == State::Running);
+    CHECK(TickUntilOrderOrPause(off, offFacts) == "move -12244.0 -1497.5 132.8" && off.state == State::Running);
     CHECK(CountEvents(off, "stand-pull-no-los") == 1);
+    // The tank stands on the point with its own sight: the pull goes out from there (never the pullback's walk at the unit).
+    Facts arrived = offFacts;
+    arrived.leadX = -12244.0f;
+    arrived.units.front().losLead = true;
+    CHECK(TickUntilOrderOrPause(off, arrived) == "pullback 9" && off.state == State::Running);
+    CHECK(off.walkX == -12244.0f); // the walk went to the point, and the order went out from it
     // Not asked (the unit's sight was never read): no claim of no sight.
     Run unread = Start(&plan, 1);
     Facts unreadFacts = NoLosStandFacts(true);
@@ -49081,11 +49088,25 @@ static Facts StepOffStandFacts(bool losPause, float offYd)
 static void TestStandPullStepOffBeyondEightYardsPausesWhateverTheKey()
 {
     DungeonPlan plan = PatrolPullPlan();
-    // Six yards off the stand for the sight: the key off lets the tank open from there.
+    // Six yards off the stand for the sight: the key off walks the tank to that point, and the pull goes out from it.
     Run near = Start(&plan, 1);
     Facts nearFacts = StepOffStandFacts(false, 6.0f);
-    CHECK(TickUntilOrderOrPause(near, nearFacts) == "pullback 9" && near.state == State::Running);
+    CHECK(TickUntilOrderOrPause(near, nearFacts) == "move -12244.0 -1497.5 132.8" && near.standStepOffGuid == 9);
     CHECK(CountEvents(near, "stand-pull-no-los") == 1);
+    Facts nearArrived = nearFacts;
+    nearArrived.leadX = -12244.0f;
+    nearArrived.units.front().losLead = true;
+    CHECK(TickUntilOrderOrPause(near, nearArrived) == "pullback 9" && near.state == State::Running);
+    CHECK(near.standStepOffGuid == 0); // the walk is over with the order
+    // The tank stands on the point and still cannot see it (the glue's sight from the point and the tank's own differ): the bounded
+    // approach failed, so the run pauses there rather than let the order walk the tank past the point.
+    Run blind = Start(&plan, 1);
+    Facts blindFacts = StepOffStandFacts(false, 6.0f);
+    blindFacts.leadX = -12244.0f;
+    CHECK(TickUntilOrderOrPause(blind, blindFacts).empty() && blind.state == State::Paused);
+    CHECK(blind.note.find("the tank stands 6.0 yd off the stand at the first point with a line of sight to it and still has no "
+        "line of sight to it") != std::string::npos);
+    CHECK(blind.note.find(".bot run resume") != std::string::npos);
     // Twenty-four yards off it: the key off pauses, and the note names the step.
     Run far = Start(&plan, 1);
     Facts farFacts = StepOffStandFacts(false, 24.0f);
@@ -49109,6 +49130,31 @@ static void TestStandPullStepOffBeyondEightYardsPausesWhateverTheKey()
     CHECK(strict.note.find("the tank would walk off the stand to shoot it") != std::string::npos);
     Resume(strict);
     CHECK(TickUntilOrderOrPause(strict, strictFacts) == "pullback 9");
+}
+
+// #1057 r2: the step off is judged on the sight read of the attempt that goes out, never by an earlier attempt's. The tank stands six
+// yards off the stand and sees the unit from there, so the no-sight check lets the pull through; the party is not gathered, so the gather
+// holds the order. The unit moves meanwhile: its first point with a line of sight is now 24 yd off the stand. The second attempt reads that
+// and pauses (fail-before: the unit's guid was marked seen, the whole check was skipped, and "pullback 9" went out at 24 yd).
+static void TestStandPullNoLosIsReadAgainAfterADeferredPull()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = StepOffStandFacts(false, 6.0f);
+    f.leadX = -12244.0f;              // the tank on the point: it sees the unit from there
+    f.units.front().losLead = true;
+    f.maxMemberYd = kGatherYd + 1.0f; // the party is not gathered: the gather holds this tick
+    std::string const gather = Tick(r, f);
+    CHECK(!gather.empty() && gather.compare(0, 9, "pullback ") != 0);
+    CHECK(r.state == State::Running && r.standPullShotGuid == 0);
+    CHECK(CountEvents(r, "stand-pull-no-los") == 1);
+    // The unit moved before the next attempt: the same point is 24 yd off the stand, and the tank cannot see it any more.
+    Facts moved = StepOffStandFacts(false, 24.0f);
+    moved.leadX = -12244.0f;
+    moved.maxMemberYd = 0.0f;
+    CHECK(TickUntilOrderOrPause(r, moved).empty() && r.state == State::Paused);
+    CHECK(r.note.find("the tank's first point with a line of sight is 24.0 yd off the stand, more than 8.0 yd") != std::string::npos);
+    CHECK(CountEvents(r, "stand-pull-no-los") == 1);
 }
 
 // #1057: the tank opens from the step-off point when the stand cannot see the pack, so the patrol clearance is read from that point as well
@@ -71561,6 +71607,7 @@ int main()
     TestStandLeashMembersFreeWhileTheLeadRoams();
     TestStandPullWithNoLineOfSightPausesInsteadOfWalkingOff();
     TestStandPullStepOffBeyondEightYardsPausesWhateverTheKey();
+    TestStandPullNoLosIsReadAgainAfterADeferredPull();
     TestPatrolStandPullWaitsForAPatrolNearTheStepOffPoint();
     TestStandPullTankWalksBackToTheStandOnceEngaged();
     TestStandPullTankHoldReleases();

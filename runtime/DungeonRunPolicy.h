@@ -821,7 +821,9 @@ constexpr float kStandPullClearMaxYd = static_cast<float>(ai::kPlanMaxStandPullC
 constexpr float kStandPullPathClearYd = 30.0f;
 // A stand-pull row whose stand cannot see the pulled unit (StandPullNoLosCheck): the tank may step off the stand for the sight only this
 // far. A few steps around a corner are the stand pull's design; farther, the shot and the fight happen wherever the tank walked to, in
-// whatever patrol lane runs there, so the run pauses for a plan fix whatever AiPlayerbot.DungeonRunStandPullLosPause says.
+// whatever patrol lane runs there, so the run pauses for a plan fix whatever AiPlayerbot.DungeonRunStandPullLosPause says. The run walks
+// the tank to the point within this bound itself (the pull order alone walks it at the unit, past the point and the clearance), and the
+// shot goes out only once the tank's own sight holds from there.
 constexpr float kStandPullStepOffYd = 8.0f;
 // ... and the glue looks for that point this far along the way from the stand to the unit (UnitFact::stepOff*): the first point there
 // that sees it lets the row tell how far the tank's own step would be, not only that the stand cannot see the unit.
@@ -2764,8 +2766,9 @@ struct Facts
     bool standDiscipline = false;
     // AiPlayerbot.DungeonRunStandPullLosPause (#1016, default OFF: a corner stand's pullback can be the design): a stand-pull row's pull whose
     // unit the stand cannot see (within the tank's shot, the glue's sight query from the stand's point asked and answered no) pauses the run
-    // instead of letting the tank walk off the stand to shoot it (StandPullNoLosCheck). Off: the tank may step up to kStandPullStepOffYd off
-    // the stand for the sight; farther, or no point on the way seeing it, the run pauses whatever the key says. The line is logged either way.
+    // instead of letting the tank walk off the stand to shoot it (StandPullNoLosCheck). Off: the run walks the tank to the first point
+    // within kStandPullStepOffYd off the stand that sees it and the shot goes out from there once the tank's own sight holds; farther,
+    // or no point on the way seeing it, the run pauses whatever the key says. The line is logged either way.
     bool standPullLosPause = false;
     // AiPlayerbot.DungeonRunStandPullLeash (#1016, default on): once a stand-pull row's pack is engaged the tank is walked back to the stand
     // and held there (StandTankHoldTick), so the pack comes to the party. Off: no walk back, no hold (the opening is logged either way).
@@ -3581,10 +3584,15 @@ struct Run
     // The hold's generation: one more with every armed hold (never reset). With the walk's own count it is the token the host's queued walk carries
     // (StandHoldWalkToken), so a walk still queued when the hold was released, the step moved on or a newer walk went out is dropped at execution.
     std::uint32_t standHoldGen = 0;
-    // #1016: the stand-pull row's pull units the run told the party about once (no line of sight from the stand), per step: after
-    // the pause and a resume the pull goes out as before (StandPullNoLosCheck).
+    // #1016: the stand-pull row's pull units the run told the party about (no line of sight from the stand), per step: the event
+    // line once a unit (standNoLosSeen), the units whose pause fired once (standNoLosPaused: only those keep the pause off after
+    // the player's resume, so a unit the pull deferred after an allowed read is judged on the read that goes out).
     std::size_t standNoLosStep = static_cast<std::size_t>(-1);
     std::unordered_set<std::uint64_t> standNoLosSeen;
+    std::unordered_set<std::uint64_t> standNoLosPaused;
+    // ... and the unit whose step off the stand the run is walking the tank to for the sight (StandPullNoLosCheck): the gate's
+    // walk back to the stand waits for it, or the two walks cancel each other on the way.
+    std::uint64_t standStepOffGuid = 0;
     // A stand-pull pull row's own formations (ScopeStandPullFacts), kept for the step once seen: a formation whose
     // member spawned in the radius stays the pack's after that member died (standPullOwnStep: the step they are for).
     std::unordered_set<std::uint64_t> standPullOwn;
@@ -6127,6 +6135,7 @@ inline void ResetStep(Run& r)
     }
     r.standPullAwayWhy.clear();
     r.standPullShotGuid = 0;
+    r.standStepOffGuid = 0; // a fresh step walks its own way
     r.standDisciplineGuid = 0;
     r.standDisciplineMs = 0;
     r.holdAheadStep = static_cast<std::size_t>(-1);
@@ -16475,50 +16484,96 @@ inline void StandHoldWalkCommit(Run& r, std::string& order)
 
 // A stand-pull row's pull whose unit the stand cannot see (#1016): the pullback would make the tank walk off the stand to get its line
 // of sight, and the fight would follow it. The unit is within the tank's shot and the glue's sight query from the STAND's point (not from
-// where the tank stands, up to kHoldReturnYd off it) answered no. The run logs `stand <point> has no line of sight to <unit>` once per unit and step,
-// then: a point within kStandPullStepOffYd of the stand sees it (UnitFact::stepOff*, read by the glue) and the tank opens from there (a corner
-// stand's few steps, the pull's design) unless AiPlayerbot.DungeonRunStandPullLosPause keeps the tank on the stand; farther off, or no point
-// on the way seeing it, the run pauses with that line whatever the key says, since the shot and the fight would happen wherever the tank
-// walked to, in whatever patrol lane runs there. After a resume the pull goes out as before (the resume is the owner's own call to). Not for
-// a hop or body pull, a pull with the tank off the stand (the walk back comes first) or a unit out of the
-// tank's shot (the range, not the sight, walks the tank). True: the run paused (the caller returns).
-inline bool StandPullNoLosCheck(Run& r, const Facts& f, const UnitFact& u, bool hop, bool body)
+// where the tank stands, up to kHoldReturnYd off it) answered no. The run logs `stand <point> has no line of sight to <unit>` once per unit
+// and step, then:
+// - the tank sees it from where it stands, within kStandPullStepOffYd of the stand: the shot goes out from there (a corner stand's few
+//   steps, the pull's design), unless AiPlayerbot.DungeonRunStandPullLosPause keeps the tank on the stand;
+// - else a point within kStandPullStepOffYd of the stand sees it (UnitFact::stepOff*): the run walks the tank to that point itself and
+//   holds the order, so the shot goes out from where the patrol clearance was read, never wherever the pullback's own walk at the unit
+//   happens to stop (#1057: 24.5 yd off the stand, 12.8 yd from a patrol lane);
+// - no point, or the first one farther off: the run pauses with that line whatever the key says;
+// - the tank stands on the point and still cannot see it: the pause says so (the bounded approach failed).
+// Only the pause is remembered: the sight and the step off are read again on every attempt, so a unit that moved after an earlier
+// attempt (a mark, a gather or another rule deferred the order) is judged on where it stands now. After a resume the pull goes out as
+// before (the resume is the owner's own call to). Not for a hop or body pull, a pull with the tank off the stand (the walk back comes
+// first) or a unit out of the tank's shot (the range, not the sight, walks the tank). True: the run paused or is walking the tank to the
+// point (the caller returns either way).
+inline bool StandPullNoLosCheck(Run& r, const Facts& f, const UnitFact& u, bool hop, bool body, std::uint32_t dt,
+    std::string& order)
 {
     const PlanStep* const st = StandPullRowStand(r);
     if (!st || hop || body || !f.leadAlive || f.leadShotYd <= kShotMarginYd)
         return false;
     if (!u.losStandKnown || u.losStand || u.distLead > f.leadShotYd - kShotMarginYd)
         return false;
-    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z) > kHoldReturnYd)
-        return false;
     if (r.standNoLosStep != r.step)
     {
         r.standNoLosStep = r.step;
         r.standNoLosSeen.clear();
+        r.standNoLosPaused.clear();
+        r.standStepOffGuid = 0;
     }
-    if (!r.standNoLosSeen.insert(u.guid).second)
-        return false; // told once already (and paused, after a resume the pull goes out as before)
+    float const fromStand = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, st->x, st->y, st->z);
+    if (fromStand > kHoldReturnYd)
+        return false; // off the stand by more than a step: the walk back comes first
+    // The tank sees it from where it stands within the few steps the row allows: the shot goes out from there. The sight is the tick's
+    // own read (UnitFact::losLead), never an earlier attempt's: a unit that moved is judged where it stands now.
+    if (u.losLead && fromStand <= kStandPullStepOffYd)
+    {
+        r.standStepOffGuid = 0; // no walk is owed any more: the tank sees it from here
+        return false;
+    }
     float const stepOffYd = u.stepOffKnown ? ai::PlanDistance(u.stepOffX, u.stepOffY, u.stepOffZ, st->x, st->y, st->z) : -1.0f;
     bool const withinStepOff = u.stepOffKnown && stepOffYd <= kStandPullStepOffYd;
+    float const toPoint = u.stepOffKnown ? ai::PlanDistance(f.leadX, f.leadY, f.leadZ, u.stepOffX, u.stepOffY, u.stepOffZ) : -1.0f;
     std::string const line = "stand " + StandHoldPoint(st->x, st->y, st->z) + " has no line of sight to " +
         std::to_string(u.entry) + " " + GuidArg(u.guid) + " (" + Num(u.distLead) + " yd)";
-    Run::EventNote event;
-    event.name = "stand-pull-no-los";
-    event.why = line;
-    r.runEvents.push_back(event);
-    if (!f.standPullLosPause && withinStepOff)
+    if (r.standNoLosSeen.insert(u.guid).second)
+    {
+        Run::EventNote event;
+        event.name = "stand-pull-no-los";
+        event.why = line;
+        r.runEvents.push_back(event);
+    }
+    // The pause this unit's no sight raised once this step, and the player's resume after it: the pull goes out as before. Only the
+    // pause keeps the check off; an allowed read that another rule deferred is no authorization for a later, different read.
+    if (r.standNoLosPaused.count(u.guid))
         return false;
-    r.standPullShotGuid = 0; // the pull never went out
-    std::string why;
-    if (!u.stepOffKnown)
-        why = "no point within " + Num(kStandPullStepOffSearchYd) + " yd of the stand toward it has a line of sight to it";
-    else if (!withinStepOff)
-        why = "the tank's first point with a line of sight is " + Num(stepOffYd) + " yd off the stand, more than " +
-            Num(kStandPullStepOffYd) + " yd";
-    else
-        why = "the tank would walk off the stand to shoot it";
-    Pause(r, line + ": " + why + ". Pull it from the stand, then .bot run resume (the pull then goes "
-                    "out as before), or .bot run skip");
+    auto const pauseFor = [&](std::string const& why)
+    {
+        r.standNoLosPaused.insert(u.guid);
+        r.standStepOffGuid = 0;
+        r.standPullShotGuid = 0; // the pull never went out
+        Pause(r, line + ": " + why + ". Pull it from the stand, then .bot run resume (the pull then goes out as before), or "
+            ".bot run skip");
+        return true;
+    };
+    if (f.standPullLosPause)
+        return pauseFor("the tank would walk off the stand to shoot it");
+    if (!withinStepOff)
+    {
+        if (!u.stepOffKnown)
+            return pauseFor("no point within " + Num(kStandPullStepOffSearchYd) +
+                " yd of the stand toward it has a line of sight to it");
+        return pauseFor("the tank's first point with a line of sight is " + Num(stepOffYd) + " yd off the stand, more than " +
+            Num(kStandPullStepOffYd) + " yd");
+    }
+    // The few steps the row allows: the run walks the tank to the point itself and the pull waits for it, so the shot goes out from
+    // where the gate read the patrols and the tank's own sight is read there (a `pullback` at a unit the tank cannot see walks it at
+    // the unit with no such bound).
+    if (toPoint <= kArriveYd)
+        return pauseFor("the tank stands " + Num(fromStand) + " yd off the stand at the first point with a line of sight to it and "
+            "still has no line of sight to it");
+    r.standStepOffGuid = u.guid;
+    if (!WalkTo(r, f, u.stepOffX, u.stepOffY, u.stepOffZ, false, dt, order))
+    {
+        if (r.state == State::Running)
+            r.note = "to " + Num(stepOffYd) + " yd off the stand for the sight of " + std::to_string(u.entry) + " " +
+                GuidArg(u.guid) + " (the stand cannot see it)";
+        return true;
+    }
+    r.note = "at " + Num(stepOffYd) + " yd off the stand for the sight of " + std::to_string(u.entry) + " " + GuidArg(u.guid) +
+        ": reading it";
     return true;
 }
 
@@ -17880,8 +17935,9 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
         r.note = WaitNote(r, f) + ": no pull while a party member is dead";
         return;
     }
-    // #1016: the stand cannot see the unit: no walk off the stand to shoot it (a pause with the line, once).
-    if (StandPullNoLosCheck(r, f, u, hop, body))
+    // #1016: the stand cannot see the unit: the tank may step off it for the sight only as far as the row allows, and the run walks
+    // it there itself (a pause with the line, once, past that).
+    if (StandPullNoLosCheck(r, f, u, hop, body, dt, order))
         return;
     // A Sap sent before this pull: wait for it, before any gather (that would
     // call the rogue back from its mob).
@@ -18210,6 +18266,7 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
         r.shotHow.clear();
     }
     r.standPullShotGuid = 0; // the pull went out: the authorization is spent
+    r.standStepOffGuid = 0;  // ... and so is the walk to the point its sight was opened from
     // The aggro estimate (Facts::joinerCeiling): the note says how many joiners
     // the estimate expects with this pull (the glue reads it only for units it
     // judged; a unit held or out of the index keeps its earlier read, and its
@@ -25585,7 +25642,10 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         return nullptr;
     }
     held = true;
-    if (fromStand > kHoldReturnYd)
+    // ... except on the way to the point the stand's sight needs (StandPullNoLosCheck walks the tank there itself): the walk
+    // back to the stand would cancel it every tick the route bows past the bound.
+    bool const stepOffWalk = r.standStepOffGuid && r.standNoLosStep == r.step;
+    if (fromStand > kHoldReturnYd && !stepOffWalk)
     {
         r.standPullShotGuid = 0;
         if (!WalkTo(r, f, st->x, st->y, st->z, false, dt, order) && r.state == State::Running)
