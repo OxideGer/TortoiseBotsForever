@@ -15735,7 +15735,11 @@ static void TestReturnLandsOnlyInsideTheStandRadius_1248()
         r.wipeReturnDue = true;
         Facts f = StandRow1104Up(60.0f - yd);
         f.seen = false;
-        RescueReadClear(f, r);
+        f.rescueRead = true; // the glue's clear read of the stand's own point
+        f.rescueReadX = 60.0f;
+        f.rescueReadY = 0.0f;
+        f.rescueReadZ = 0.0f;
+        f.rescueReach.clear();
         WipeReturnCheck const c = WipeReturnWhy(r, f);
         CHECK(c.target == 2);
         CHECK(c.landed == (yd < kHoldReturnYd));

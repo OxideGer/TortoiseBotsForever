@@ -126,6 +126,14 @@ class ReviveReturnWiring(unittest.TestCase):
         self.assertEqual(policy.count("inline bool StandArrivalPending("), 1)
         self.assertEqual(policy.count("StandArrivalPending(r, f)"), 1)
 
+    def test_combat_teleports_need_a_revival_and_the_stand_radius(self):
+        policy = text("runtime/DungeonRunPolicy.h")
+        gate = policy[policy.index("inline bool WipeGraveyardFight("):]
+        gate = gate[:gate.index("\n}\n")]
+        self.assertIn("!r.wipeDeadSeen", gate)
+        self.assertIn("if (f.dead > 0)\n        r.wipeDeadSeen = true;", policy)
+        self.assertIn("? kHoldReturnYd : kWipeReturnLandedYd;", policy)
+
     def test_the_stranded_rescue_targets_the_stand_row(self):
         policy = text("runtime/DungeonRunPolicy.h")
         at = policy.index("if (IsPathRefusal(answer) && StrandedLead(r, answer))")
