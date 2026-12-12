@@ -67,6 +67,23 @@ int64 UnitsKnown(std::string const& plan)
 }
 }
 
+PlanSwap ReloadPlansNow()
+{
+    // All or nothing: the plan tables, the boss tactics AND the unit rows are read and checked first (the unit rows against the NEW plan table); only when
+    // every one passes are they installed together (and the check cache cleared by the unit install). Otherwise nothing changes and `why` says why.
+    ai::PlanReloadHost host;
+    FillUnitReloadHost(host);
+    ai::PlanReloadReport const report = ai::ReloadDungeonPlans(PlansInUse(), &host);
+    PlanSwap out;
+    out.swapped = report.outcome.swapped;
+    out.changes = uint32(report.outcome.changes.size());
+    if (!out.swapped && report.outcome.reason.empty())
+        out.why = "the reload was refused";
+    else
+        out.why = report.outcome.reason;
+    return out;
+}
+
 bool HandlePlan(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 {
     Words const args = Split(tail);
@@ -136,19 +153,15 @@ bool HandlePlan(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
     // ---- reload ----
     if (verb == Verb::Reload)
     {
-        // All or nothing: the plan tables, the boss tactics AND the unit rows are read and checked first (the unit rows against the NEW plan table); only when
-        // every one passes are they installed together (and the check cache cleared by the unit install). Otherwise nothing changes and `why=` says why.
-        ai::PlanReloadHost host;
-        FillUnitReloadHost(host);
-        ai::PlanReloadReport const report = ai::ReloadDungeonPlans(PlansInUse(), &host);
+        PlanSwap const swapped = ReloadPlansNow();
         Reply reply(handler, args, "plan");
         reply.Begin();
         Rec end("plan");
-        end.S("verb", "reload").B("swapped", report.outcome.swapped);
-        if (!report.outcome.swapped)
-            end.T("why", report.outcome.reason.empty() ? std::string("the reload was refused") : report.outcome.reason);
+        end.S("verb", "reload").B("swapped", swapped.swapped);
+        if (!swapped.swapped)
+            end.T("why", swapped.why);
         else
-            end.N("changes", int64(report.outcome.changes.size()));
+            end.N("changes", int64(swapped.changes));
         end.N("plans", int64(ai::GetDungeonPlans().PlanCount())).N("steps", int64(ai::GetDungeonPlans().StepCount()));
         if (LastStepUnitLoad().read)
             end.N("units", LastStepUnitLoad().kept).N("units_refused", LastStepUnitLoad().refused);

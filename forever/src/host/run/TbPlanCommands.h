@@ -12,6 +12,9 @@
 
 #include "ChatCommand.h"
 
+#include <cstdint>
+#include <string>
+
 class ChatHandler;
 
 namespace TortoiseBots
@@ -19,5 +22,16 @@ namespace TortoiseBots
 namespace run
 {
 bool HandlePlan(ChatHandler* handler, Trinity::ChatCommands::Tail args);
+
+// The plan swap `.tb plan reload` performs, shared with `.tb run replan` so both verbs read and check the rows the one way: the unit-table host is
+// filled and the tables are read and swapped only when every row passes. `swapped` false leaves every table as it was and `why` says why; `changes`
+// counts the loader's change rows (0 when refused).
+struct PlanSwap
+{
+    bool swapped = false;
+    std::string why;
+    uint32_t changes = 0;
+};
+PlanSwap ReloadPlansNow();
 }
 }
