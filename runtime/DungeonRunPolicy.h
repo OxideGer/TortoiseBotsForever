@@ -15684,9 +15684,10 @@ inline void ArmStandTankHold(Run& r, const Facts& f, bool fromStand)
 // and its distance from the stand). Then, with AiPlayerbot.DungeonRunStandPullLeash, a tank off the stand is walked back to it once
 // the pack is engaged and the party has joined (StandHoldPartyJoined), and the host keeps its run hold there (StandTankHoldKeeps) until a release. The hold goes with the fight's end,
 // the step's change, a dead lead bot, or a pull that drew no fight in kPullNoFightMs. True when this tick sends the walk (`order`).
-// Maraudon orange step 286: where the tank holds. The stand, or (a pack with a creature keep-out row engaged) the point
-// kStandHoldInterceptYd in front of it toward the nearest ringed unit, latched for the fight: the pack stops at the tank there, and the
-// members held within kStandPullHoldYd of the stand stay out of the rings. Logged once.
+// Maraudon orange step 286: where the tank holds. The stand, or (a pack with a creature keep-out row engaged that is still out) the
+// point kStandHoldInterceptYd in front of it toward the nearest ringed unit, latched for the fight: the pack stops at the tank there, and
+// the members held within kStandPullHoldYd of the stand stay out of the rings. A ringed pack already at the stand (its nearest unit
+// within kStandHoldInterceptYd + 1 yd of it) is no intercept: the tank holds the stand (marap-full3-1950 step 171). Logged once.
 inline void StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, float& x, float& y, float& z)
 {
     x = st.x;
@@ -15729,7 +15730,7 @@ inline void StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, flo
     Run::EventNote event;
     event.name = "stand-pull-intercept";
     event.why = "stand pull: the pack carries a creature keep-out row: the tank meets it at " + StandHoldPoint(ix, iy, iz) + ", " +
-        std::to_string(static_cast<int>(ai::kStandHoldInterceptYd)) + " yd in front of the stand " + StandHoldPoint(st.x, st.y, st.z);
+        Num(std::sqrt((ix - st.x) * (ix - st.x) + (iy - st.y) * (iy - st.y))) + " yd in front of the stand " + StandHoldPoint(st.x, st.y, st.z);
     r.runEvents.push_back(event);
 }
 

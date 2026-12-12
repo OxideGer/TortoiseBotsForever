@@ -91,7 +91,8 @@ namespace ai
     // Maraudon orange step 286: a leashed member keeps the row's keep-out + kStandLeashRingClearYd from every ringed unit
     // (StandPullLeashPolicy.h). StandLeashEndRinged: the point lies in an ordinary keep-out ring OR in that wider clear radius (every
     // leash walk and hold point asks it). StandLeashRingStepOut: a leashed member inside the clear radius gets the point to step out
-    // to (one per kStandPullWalkBackMs), false when it is clear or not leashed.
+    // to (one per kStandPullWalkBackMs) when that point stays within kStandRingStepOutMaxYd of the stand and is not nearer to an idle
+    // pack than the member's spot; false when it is clear, not leashed, or no such point exists (the member keeps its place).
     bool StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z);
     bool StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz);
     // dmn-r10 (Codex r10): the ONE gate of the core chase (MoveChase: its generator plans and re-plans its own route, which no guard

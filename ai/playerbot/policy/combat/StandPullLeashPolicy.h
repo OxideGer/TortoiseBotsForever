@@ -643,8 +643,14 @@ namespace ai
     //    point: StandLeashRingStepOutPoint, and no leash walk ends inside that ring: StandLeashInRing).
     // 2. The tank meets such a pack kStandHoldInterceptYd in front of the stand, toward the pack, instead of walking back onto it
     //    (StandHoldInterceptPoint), so the pack stops at the tank and the members on the stand stay out of the rings.
+    // Both stop at the stand's own leash (marap-full3-1950 step 171: three sludges stood on the stand, the rings pushed the party 11+
+    // yd out, the tank was released by a heal and the fight ran east into the next packs; 8 dead):
+    // 3. A pack already at the stand is no intercept: within kStandHoldInterceptYd + 1 yd of it the tank holds the stand.
+    // 4. A step-out point is taken only within kStandRingStepOutMaxYd of the stand, and not one nearer to a unit nobody has pulled
+    //    than the member's own spot; otherwise the member keeps its place and takes the aura, as it did before rule 1.
     constexpr float kStandLeashRingClearYd = 2.0f;    // past the row's keep-out radius
     constexpr float kStandHoldInterceptYd = 10.0f;    // the tank meets a ringed pack this far in front of the stand
+    constexpr float kStandRingStepOutMaxYd = 10.0f;   // a step-out point this far from the stand at most, else the member keeps its place
 
     struct StandLeashRingUnit
     {
@@ -670,10 +676,13 @@ namespace ai
     }
 
     // Where a member standing at (bx, by) inside a ring steps to: pushed out along the ray from the unit to the member to the clear
-    // radius plus kStandPullEdgeMarginYd, unit by unit, repeated while another ring holds the point (the rings overlap). False: the
-    // member is clear (or no clear point was found in kStandLeashRingPushes pushes: the caller then leaves it to its own step-out).
+    // radius plus kStandPullEdgeMarginYd, unit by unit, repeated while another ring holds the point (the rings overlap). Only a point
+    // within kStandRingStepOutMaxYd of the stand (sx, sy) is taken, and none that stands nearer to an idle pack (idlePacks: the units
+    // nobody has pulled, read by the caller) than the member's own spot. False: the member is clear, or no clear point was found in
+    // kStandLeashRingPushes pushes or under both bounds (the member keeps its place; the caller then leaves it to its own step-out).
     constexpr int kStandLeashRingPushes = 6;
-    inline bool StandLeashRingStepOutPoint(float bx, float by, std::vector<StandLeashRingUnit> const& units, float& ox, float& oy)
+    inline bool StandLeashRingStepOutPoint(float bx, float by, float sx, float sy, std::vector<StandLeashRingUnit> const& units,
+        std::vector<StandPullIdlePack> const& idlePacks, float& ox, float& oy)
     {
         if (!StandLeashInRing(bx, by, units))
             return false;
@@ -701,14 +710,27 @@ namespace ai
             }
         if (StandLeashInRing(px, py, units))
             return false;
+        // The ring is dodged only inside the stand's own leash: a point past kStandRingStepOutMaxYd would walk the member out of the
+        // tank's pick-up (and of the fight's tether) to get out of one aura.
+        float const sdx = px - sx, sdy = py - sy;
+        if (sdx * sdx + sdy * sdy > kStandRingStepOutMaxYd * kStandRingStepOutMaxYd)
+            return false;
+        // ... and never toward a pack nobody has pulled: a point nearer to one than the member's own spot wakes it on the way.
+        for (StandPullIdlePack const& p : idlePacks)
+        {
+            float const pdx = px - p.x, pdy = py - p.y;
+            float const bdx = bx - p.x, bdy = by - p.y;
+            if (pdx * pdx + pdy * pdy < bdx * bdx + bdy * bdy)
+                return false;
+        }
         ox = px;
         oy = py;
         return true;
     }
 
-    // The tank's meeting point with a ringed pack: kStandHoldInterceptYd from the stand on the line to the nearest ringed unit (never
-    // past the unit itself: one yard short of it), z interpolated along that line. False: no ringed unit, or it stands within a yard
-    // of the stand (the tank stays on the stand).
+    // The tank's meeting point with a ringed pack that is still out: kStandHoldInterceptYd from the stand on the line to the nearest
+    // ringed unit, z interpolated along that line. False: no ringed unit, or the nearest stands within kStandHoldInterceptYd + 1 yd of
+    // the stand (the pack is already at it: the tank holds the stand, and an intercept a yard short of it would walk the fight off).
     inline bool StandHoldInterceptPoint(float sx, float sy, float sz, std::vector<StandLeashRingUnit> const& units,
         float& ix, float& iy, float& iz)
     {
@@ -726,12 +748,9 @@ namespace ai
                 near = u;
             }
         }
-        if (!have)
+        if (!have || best <= kStandHoldInterceptYd + 1.0f)
             return false;
-        float const reach = best - 1.0f < kStandHoldInterceptYd ? best - 1.0f : kStandHoldInterceptYd;
-        if (reach < 1.0f)
-            return false;
-        float const k = reach / best;
+        float const k = kStandHoldInterceptYd / best;
         ix = sx + (near.x - sx) * k;
         iy = sy + (near.y - sy) * k;
         iz = sz + (near.z - sz) * k;
