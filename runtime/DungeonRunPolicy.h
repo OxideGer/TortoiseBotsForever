@@ -23586,7 +23586,10 @@ inline StandPullDecision DecideStandPull(StandPullWaitFacts const& f)
             : done(StandPullVerdict::Wait, StandPullWhy::None);
     if (!(ownDone || ceiling))
         return done(StandPullVerdict::Wait, StandPullWhy::None);
-    StandPullWhy const why = f.blocked ? StandPullWhy::BlockerStayed : ownDone ? StandPullWhy::OwnWait : StandPullWhy::Ceiling;
+    // A straggler wait keeps the reason its own laps ended with even while another patrol holds it: the straggler pull is what
+    // resolves that hold (its own clearance checks run in the caller), so the pause must not come before the try.
+    StandPullWhy const why = f.blocked && f.kind != StandPullKind::Straggler ? StandPullWhy::BlockerStayed
+        : ownDone ? StandPullWhy::OwnWait : StandPullWhy::Ceiling;
     // Only a lap wait with the plain-pull key on ends in the plain pull; the straggler try, the gate's 600 s and a held
     // wait end in a pause.
     if (f.kind == StandPullKind::Lap && !f.blocked && !pauses)

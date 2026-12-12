@@ -44553,6 +44553,25 @@ static void TestDecideStandPullTable()
         f.resumed = true;
         CHECK(DecideStandPull(f).verdict == V::PlainPull);
     }
+    // r9: a straggler wait held by an unbounded blocker ends with its own laps (OwnWait), so the caller runs the straggler try
+    // before any pause; an unbounded hold on any other kind is still the blocker's pause.
+    {
+        StandPullWaitFacts f = base();
+        f.sight = S::InSight;
+        f.kind = StandPullKind::Straggler;
+        f.laps = 1;
+        f.lapMs = 900000;
+        f.blocked = true;
+        f.blockerBounded = false;
+        f.rowMs = 1090000;
+        f.capMs = 1090000;
+        StandPullDecision const d = DecideStandPull(f);
+        CHECK(d.verdict == V::Pause && d.why == StandPullWhy::OwnWait);
+        f.kind = StandPullKind::Gate;
+        f.rowMs = kStandPullWaitMs;
+        f.capMs = kStandPullWaitMs;
+        CHECK(DecideStandPull(f).why == StandPullWhy::BlockerStayed);
+    }
     // The hard ceiling and an out-of-shot bounded blocker: the ceiling ends the hold in a pause (the row's wait ended).
     {
         StandPullWaitFacts f = base();
@@ -45192,6 +45211,28 @@ static void TestLongLapReviewCases()
 // bot. The pull holds while it is there and goes out from the stand once it walks off. If it never walks off, the row
 // holds two of its loops (PatrolCycleWaitMs x2: 180 s unread), names it for one tick and then pulls from the stand anyway, never pausing
 // (33f86ab3b held 600 s and paused). With the straggler pull on: 600 s and the pause as before.
+// r9: another patrol (an unbounded hold, straggler pull on) still blocks a target whose lap wait ran out: the straggler try
+// (StragglerPullTick) asks for its loop path before the run can pause.
+static void TestStragglerTryRunsBeforeTheBlockersPause()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(40.0f);
+    f.seen = false;
+    f.stragglerPull = true;
+    f.leadIsTank = true;
+    f.units.front().entry = 11368;
+    f.units.front().cycleMs = 900000;
+    f.units.front().loop = {ai::ApproachPoint{-12240.0f, -1490.0f, kPatrolPullFloorZ},
+        ai::ApproachPoint{-12220.0f, -1480.0f, kPatrolPullFloorZ}};
+    f.standPatrols = {f.units.front(), PatrolUnit(20, 11368, 30.0f, 200)};
+    for (int i = 0; i < 1089 && r.state == State::Running; ++i)
+        Tick(r, f);
+    CHECK(r.state == State::Running);
+    Tick(r, f);
+    CHECK(r.stragglerPathWanted == 9 || r.stragglerGuid == 9); // the try was asked for before any pause
+}
+
 static void TestPatrolStandPullLanePatrollerHoldsInShotOnForever()
 {
     DungeonPlan plan = PatrolPullPlan();
@@ -68495,6 +68536,7 @@ int main()
     TestAwayPauseResumeKeepsTheOwnFormationHold();
     TestGateCeilingEndsABlockersHoldWithAPause();
     TestLongLapReviewCases();
+    TestStragglerTryRunsBeforeTheBlockersPause();
     TestStragglerPullAfterALongLapWaitIsServed();
     TestNoWalkRowPausesWhereAPlainRowSkips();
     TestPatrolStandPullLanePatrollerHoldsInShotOnForever();
