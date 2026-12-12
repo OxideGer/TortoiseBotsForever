@@ -2067,13 +2067,19 @@ public:
                             fact.engaged = creature->IsInCombat();
                             fact.fleeing = IsFleeingMob(creature);
                             fact.evading = creature->IsInEvadeMode();
-                            std::list<Creature*> near;
-                            RescueHostileNear check{_c.lead, fact.x, fact.y, fact.z, DungeonRun::kWaitWalkerPackYd};
-                            Trinity::CreatureListSearcher<RescueHostileNear> searcher(_c.lead, near, check);
-                            Cell::VisitAllObjects(fact.x, fact.y, _c.map, searcher, DungeonRun::kWaitWalkerPackYd);
-                            for (Creature* other : near)
-                                if (other != creature)
-                                    ++fact.othersNear;
+                            // Map::Visit skips an unloaded grid without a word: a scan that spans one reads 0 neighbors and proves
+                            // nothing, so it is not marked read (neighborsRead) and the policy never pulls on it.
+                            fact.neighborsRead = GridsLoadedAround(_c.map, fact.x, fact.y, DungeonRun::kWaitWalkerPackYd);
+                            if (fact.neighborsRead)
+                            {
+                                std::list<Creature*> near;
+                                RescueHostileNear check{_c.lead, fact.x, fact.y, fact.z, DungeonRun::kWaitWalkerPackYd};
+                                Trinity::CreatureListSearcher<RescueHostileNear> searcher(_c.lead, near, check);
+                                Cell::VisitAllObjects(fact.x, fact.y, _c.map, searcher, DungeonRun::kWaitWalkerPackYd);
+                                for (Creature* other : near)
+                                    if (other != creature)
+                                        ++fact.othersNear;
+                            }
                         }
                 out.push_back(fact);
             }

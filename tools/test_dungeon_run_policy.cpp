@@ -36226,6 +36226,7 @@ static void TestWaitClearPullsItsReturningWalker()
         w.z = z;
         w.inSight = true;
         w.othersNear = 0;
+        w.neighborsRead = true;
         return w;
     };
     // (a) It comes back 20 yd out in sight, inside the tank's 30 yd shot (25 yd at the margin), with nothing beside it:
@@ -36307,6 +36308,7 @@ static void TestWaitClearLeavesTheWalkerAlone()
         w.z = z;
         w.inSight = true;
         w.othersNear = 0;
+        w.neighborsRead = true;
         return w;
     };
     auto NoPull = [&](const char* what, PackSpawnFact w, bool coveringPack = false, bool hostileNear = false,
@@ -36379,6 +36381,7 @@ static void TestWaitClearKeepsItsClockAcrossTheWalkerPull()
     walker.posRead = true;
     walker.x = 20.0f;
     walker.inSight = true;
+    walker.neighborsRead = true;
     f.waitClearSpawns = {walker};
     r.phase = Phase::Wait;
     r.phaseMs = 500 * 1000;                          // 500 s of the 600 s timeout already waited
@@ -36430,6 +36433,7 @@ static void TestWaitClearCountsOnlyThePullsItSent()
     walker.posRead = true;
     walker.x = 20.0f;
     walker.inSight = true;
+    walker.neighborsRead = true;
     f.waitClearSpawns = {walker};
     f.maxMemberYd = 30.0f;                           // a bot out of the gather line: the pull gathers first
     for (int i = 0; i < 6; ++i)
@@ -36489,6 +36493,7 @@ static void TestWaitClearWalkerPullKeepsItsGather()
         w.z = 0.0f;
         w.inSight = true;
         w.othersNear = 0;
+        w.neighborsRead = true;
         return w;
     };
     // (a) A bot stays 30 yd out: the gather goes out once, its clock runs on, the attempt stays out, and the gathered
@@ -36615,6 +36620,10 @@ static void TestWalkerPullDecisionTable()
             [&](WalkerPullIn& in) { prep(in); in.inShot = true; in.partyGathered = false; in.gatherMs = 10000; }, A::Fire, W::None, false, false},
         {"CODEX r2 HIGH: prepared, party gathered, a hostile now near the spot -> abort, never fire",
             [&](WalkerPullIn& in) { prep(in); in.inShot = true; in.partyGathered = true; in.waitSafe = false; }, A::Abort, W::Unsafe, false, true},
+        {"CODEX r4 HIGH: prepared, walker's neighbor scan unread (waitSafe false), party gathered -> abort, never fire",
+            [&](WalkerPullIn& in) { prep(in); in.inShot = false; in.partyGathered = true; in.waitSafe = false; }, A::Abort, W::Unsafe, false, true},
+        {"CODEX r4 HIGH: idle, walker's neighbor scan unread (not in shot, unsafe) -> no attempt begins",
+            [](WalkerPullIn& in) { in.inShot = false; in.waitSafe = false; }, A::Wait, W::Unsafe, false, false},
         {"CODEX r2 HIGH: prepared, mid-gather, a fight began -> abort",
             [&](WalkerPullIn& in) { prep(in); in.inShot = true; in.partyGathered = false; in.waitSafe = false; }, A::Abort, W::Unsafe, false, true},
         {"CODEX r1 HIGH: prepared, mid-gather, out of shot -> wait (the gather is not restarted)",
@@ -36684,6 +36693,7 @@ static void TestWaitClearWalkerPullRechecksTheAreaWhereItFires()
         w.z = 0.0f;
         w.inSight = true;
         w.othersNear = 0;
+        w.neighborsRead = true;
         return w;
     };
     // (a) A patrol enters the wait radius while the party gathers, and the last member arrives on that same tick: the
@@ -36733,6 +36743,35 @@ static void TestWaitClearWalkerPullRechecksTheAreaWhereItFires()
             CHECK(r.waitWalkerPullGuid == 0 && r.waitWalkerTries == 0 && r.waitWalkerPulls == 0);
         }
     }
+    // CODEX r4 HIGH: an incomplete neighbor scan (the walker beside an unloaded grid: neighborsRead false, othersNear 0 proves
+    // nothing) is not safe. No attempt begins on it; an attempt prepared on a read scan ends once the scan is partial, even on
+    // the tick the party gathers; and a read scan pulls again.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.leadShotYd = 30.0f;
+        PackSpawnFact blind = Walker(20.0f);
+        blind.neighborsRead = false;
+        f.waitClearSpawns = {blind};
+        CHECK(WaitWalkerToPull(r, f, plan.steps[1]) == nullptr);
+        for (int i = 0; i < 3; ++i)
+        {
+            CHECK(Tick(r, f).empty());
+            CHECK(r.waitWalkerPullGuid == 0 && r.waitWalkerPulls == 0 && r.waitWalkerTries == 0);
+        }
+        f.waitClearSpawns = {Walker(20.0f)};
+        f.maxMemberYd = 30.0f;
+        CHECK(IsGatherOrder(r, Tick(r, f)));                       // read: the attempt begins and gathers
+        CHECK(r.waitWalkerPullGuid == 0x77);
+        f.waitClearSpawns = {blind};                               // the walker walked beside an unloaded grid
+        f.maxMemberYd = 0.0f;                                      // and the party is gathered
+        CHECK(Tick(r, f).empty());
+        CHECK(r.waitWalkerPulls == 0 && r.waitWalkerPullGuid == 0 && r.waitWalkerTries == 1);
+        f.waitClearSpawns = {Walker(20.0f)};
+        CHECK(Tick(r, f) == "pullback 119");
+    }
     // (c) A persistent straggler with an eligible walker: exactly one gather order over many ticks, the same attempt all
     // along, the clock running (BEFORE: every tick sent the order again).
     {
@@ -36780,6 +36819,7 @@ static void TestWaitClearWalkerPullDeadZoneAndRetry()
         w.z = 0.0f;
         w.inSight = true;
         w.othersNear = 0;
+        w.neighborsRead = true;
         return w;
     };
     // Distance table: {walker yd, dead zone yd, expected eligible}.
@@ -36789,13 +36829,13 @@ static void TestWaitClearWalkerPullDeadZoneAndRetry()
         bool eligible;
     };
     for (const Row& row : std::vector<Row>{{6.0f, 8.0f, false},   // inside the dead zone
-                                           {9.0f, 8.0f, false},   // past it, inside the margin
-                                           {10.0f, 8.0f, true},   // at dead zone + margin
+                                           {12.0f, 8.0f, false},  // past it, inside the margin (a walker closing in)
+                                           {13.0f, 8.0f, true},   // at dead zone + kWaitWalkerMinMarginYd
                                            {20.0f, 8.0f, true},
                                            {25.0f, 8.0f, true},   // at the shot less margin
                                            {26.0f, 8.0f, false},  // past the shot
                                            {6.0f, 0.0f, true},    // a spell pull has no dead zone
-                                           {1.0f, 0.0f, false}})  // within the margin of the lead bot itself
+                                           {4.0f, 0.0f, false}})  // within the margin of the lead bot itself
     {
         DungeonPlan plan = Plan();
         Run r = Start(&plan);
@@ -36825,6 +36865,24 @@ static void TestWaitClearWalkerPullDeadZoneAndRetry()
         }
         f.waitClearSpawns = {Walker(15.0f)};
         CHECK(Tick(r, f) == "pullback 119");
+    }
+    // CODEX r4 MEDIUM: the walker closes in while the party gathers (the order is not sent yet): the shot would turn into
+    // a melee approach, so the gathered party gets no pull and the attempt ends.
+    {
+        DungeonPlan plan = Plan();
+        Run r = Start(&plan);
+        r.step = 1;
+        Facts f = Party(0);
+        f.leadShotYd = 30.0f;
+        f.leadShotMinYd = 8.0f;
+        f.waitClearSpawns = {Walker(20.0f)};
+        f.maxMemberYd = 30.0f;
+        CHECK(IsGatherOrder(r, Tick(r, f)));
+        CHECK(r.waitWalkerPullGuid == 0x77);
+        f.waitClearSpawns = {Walker(10.0f)};           // inside dead zone + margin
+        f.maxMemberYd = 0.0f;                          // and the party is gathered
+        CHECK(Tick(r, f).empty());
+        CHECK(r.waitWalkerPulls == 0 && r.waitWalkerPullGuid == 0 && r.waitWalkerTries == 1);
     }
     // A pull that draws no fight: AwaitPull runs its kPullNoFightMs timeout (the real transition), the walker is not banned,
     // and it is pulled again when it returns; the third pull is the last of the row.

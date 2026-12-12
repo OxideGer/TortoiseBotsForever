@@ -36,7 +36,7 @@ class WalkerPullFiresOnlyOnItsDecision(unittest.TestCase):
         block = policy[at:policy.index("if (nearCount == 0 && spawnLeft == 0)\n                NextStep(r, \"no hostile left", at)]
         # The decision's area read is this tick's own count and combat flag.
         before = policy[policy.rindex("WalkerPullIn in;", 0, at):at]
-        self.assertIn("in.waitSafe = nearCount == 0 && !f.anyInCombat;", before)
+        self.assertIn("in.waitSafe = nearCount == 0 && !f.anyInCombat &&", before)
         # The one PullUnit call of the walker pull sits under the Fire decision.
         self.assertEqual(block.count("PullUnit(r, f, u, order, nullptr, false, dt, true)"), 1)
         self.assertLess(block.index("d.act == WalkerPullAct::Fire)\n                    {"),
@@ -67,6 +67,23 @@ class WalkerPullStaysOutsideTheDeadZone(unittest.TestCase):
         self.assertIn("if (r.pullHop && !walkerPull)", body)
         self.assertIn("!walkerPull && it != r.pullTries.end()", body)
         self.assertIn("r.waitWalkerOutGuid = walker->guid;", policy)
+
+
+class WalkerNeighborScanMustBeComplete(unittest.TestCase):
+    def test_the_glue_marks_the_scan_read_only_over_loaded_grids(self):
+        facts = (ROOT / "forever" / "src" / "host" / "run" / "TbRunFacts.cpp").read_text()
+        at = facts.index("bool WaitClearSpawns(")
+        body = facts[at:facts.index("bool LeadSees(", at)]
+        self.assertIn("fact.neighborsRead = GridsLoadedAround(_c.map, fact.x, fact.y, DungeonRun::kWaitWalkerPackYd);", body)
+        self.assertLess(body.index("fact.neighborsRead = GridsLoadedAround("), body.index("Cell::VisitAllObjects("))
+        self.assertIn("if (fact.neighborsRead)", body)
+
+    def test_the_policy_treats_an_unread_scan_as_not_safe(self):
+        policy = (ROOT / "runtime" / "DungeonRunPolicy.h").read_text()
+        at = policy.index("inline const PackSpawnFact* WaitWalkerToPull(")
+        body = policy[at:policy.index("inline UnitFact WaitWalkerUnit(", at)]
+        self.assertIn("w.neighborsRead && w.othersNear == 0", body)
+        self.assertIn("in.waitSafe = nearCount == 0 && !f.anyInCombat && (!walker || walker->neighborsRead);", policy)
 
 
 if __name__ == "__main__":

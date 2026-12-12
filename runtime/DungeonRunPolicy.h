@@ -283,8 +283,9 @@ constexpr std::uint32_t kIdleStallMs = 90000;
 // a firing stand first. The margin is the module's own ReachPullAction margin
 // (the walk of a ranged pull stops this much inside the shot's range).
 constexpr float kShotMarginYd = 5.0f;
-// A wait's walker pull needs the walker this far past the opener's dead zone (it walks on between the read and the pull).
-constexpr float kWaitWalkerMinMarginYd = 2.0f;
+// A wait's walker pull needs the walker this far past the opener's dead zone: the pull's opening action rechecks the live
+// target, and a walker that closes in between the order and the shot would turn the stationary shot into a melee approach.
+constexpr float kWaitWalkerMinMarginYd = 5.0f;
 constexpr std::uint32_t kShotStandTries = 2;      // firing stands walked to per unit and step, then the order as before
 constexpr std::uint32_t kShotStillWaitMs = 3000;  // a moving tank is waited for this long before the stand rule judges it
 // AiPlayerbot.DungeonRunStandDiscipline: a tank or melee is at the plan's stand when it stands this close to the
@@ -2087,6 +2088,10 @@ struct PackSpawnFact
     float x = 0.0f, y = 0.0f, z = 0.0f;
     bool inSight = false;
     std::uint32_t othersNear = 0;
+    // The neighbor scan behind othersNear covered every grid around the walker (the glue's GridsLoadedAround): a map visit
+    // skips an unloaded grid without a word, so an unread scan reads 0 and proves nothing. False (the default) is not
+    // safe: the walker is never pulled on it (WaitWalkerToPull) and a prepared pull on it ends (waitSafe).
+    bool neighborsRead = false;
     bool engaged = false;   // in combat with a party member or pet
     bool fleeing = false;
     bool evading = false;
@@ -20240,7 +20245,7 @@ inline const PackSpawnFact* WaitWalkerToPull(const Run& r, const Facts& f, const
     {
         float const yd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, w.x, w.y, w.z);
         if (WaitClearSpawnHolds(r, w) && w.walksPath && !w.unread && w.posRead && w.alive && w.hostile && w.attackable &&
-            !w.evading && !w.fleeing && !w.engaged && w.inSight && w.othersNear == 0 &&
+            !w.evading && !w.fleeing && !w.engaged && w.inSight && w.neighborsRead && w.othersNear == 0 &&
             yd <= kWaitWalkerPullYd && f.leadShotYd > kShotMarginYd && yd <= f.leadShotYd - kShotMarginYd &&
             yd >= f.leadShotMinYd + kWaitWalkerMinMarginYd &&
             std::fabs(w.z - f.leadZ) <= kWaitGuardZYd && !PointNearLivePack(r, f.team, w.x, w.y, w.z) &&
@@ -39717,7 +39722,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 in.prepared = prepared;
                 in.running = r.state == State::Running;
                 in.waitDue = waitDue;
-                in.waitSafe = nearCount == 0 && !f.anyInCombat;
+                // An unread neighbor scan is no clear one: the area is not safe while the prepared walker's read is partial.
+                in.waitSafe = nearCount == 0 && !f.anyInCombat && (!walker || walker->neighborsRead);
                 in.spawnLeft = spawnLeft > 0;
                 in.located = walker != nullptr;
                 in.holding = walker && walker->alive && WaitClearSpawnHolds(r, *walker);
