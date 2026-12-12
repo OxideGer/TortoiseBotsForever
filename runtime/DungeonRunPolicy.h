@@ -3769,8 +3769,10 @@ struct Run
     std::string rezNudgeOrder;
     bool rezBodyUnreachable = false;
     // The dead whose bodies a live, unpulled pack holds (Facts::rezBodies, SyncRezBodyHeld): the run's revive leaves
-    // them down and a resurrection offered to one is declined, until the pack is cleared. rezBodyScanWanted asks the
-    // glue for this tick's read (one grid scan a body, kRezBodyScanMax bodies).
+    // them down, and a resurrection offered to one is declined unless it would land the member clear of every such pack
+    // (the core raises it at the caster, not at the corpse: run::RezLandingHeld). Until the pack is cleared, and only
+    // while the run is active. rezBodyScanWanted asks the glue for this tick's read (one grid scan a body,
+    // kRezBodyScanMax bodies).
     std::vector<std::string> rezBodyHeld;
     bool rezBodyScanWanted = false;
     void RestartRegroupClock()
@@ -5539,6 +5541,7 @@ inline void Pause(Run& r, const std::string& why)
     r.state = State::Paused;
     r.corpseScanWanted = false; // a paused run holds no read
     r.rezBodyScanWanted = false;
+    r.rezBodyHeld.clear(); // and publishes no hold over its bodies: the run is not active to judge them (a resume reads them again)
     r.note = why;
     r.restWalkDue = false; // a resume regroups and walks afresh
     r.pausedByPlayer = false; // PausePlayer sets it after
@@ -5714,6 +5717,7 @@ inline void ResetStep(Run& r)
     r.leadCorpseEvent = false;
     r.leadCorpsePaused = false;
     r.corpseScanWanted = false;
+    r.rezBodyHeld.clear(); // a step change drops the last step's holds: this step's read decides them again
     r.stepRested = false;
     r.orderSent = false;
     r.taskResends = 0;
@@ -8760,6 +8764,7 @@ inline void EndRunEarly(Run& r, const std::string& note)
     r.hpWatchLeg = 0xFF;
     r.state = State::Done;
     r.corpseScanWanted = false; // the run is over: no read is asked for
+    r.rezBodyHeld.clear(); // ... and no body is held by a run that is not active
     r.escortTracked = false; // the run is over: the escort event is not its any more (its wait's end included)
     std::string const left = DeferredReport(r);
     std::string const skipped = SkippedLegsReport(r);
@@ -8856,6 +8861,7 @@ inline void NextStep(Run& r, const std::string& note)
         else
         {
             r.state = State::Done;
+            r.rezBodyHeld.clear(); // the run is over: it publishes no hold over a body any more
             r.escortTracked = false;
             r.note = DoneNote(r);
         }
@@ -19928,10 +19934,18 @@ inline bool LiveHostileNearPoint(const std::vector<StandPackReach>& reach, float
 // The units this fight pulled are its own, not another pack's (defined with the corpse walk's read below).
 inline bool FightPackPulled(const Run& r, const Facts& f, std::uint64_t guid);
 
-// The nearest live, unpulled unit of the read around a body that holds it: on the body's own storey (ai::kAggroFloorDz,
-// as the rescue read judges a landing: a floor between the two stops the aggro), within the unit's own aggro reach plus
-// kLiveHostileMarginYd, kRezBodyClearYd at least (the clearance the run's walks and stands keep). Its distance to the
-// body in `yd`; 0: no unit of the read holds the body.
+// Whether one unit of a read holds a point the run never revives at: on the point's own storey (ai::kAggroFloorDz, as
+// the rescue read judges a landing: a floor between the two stops the aggro), within the unit's own aggro reach plus
+// kLiveHostileMarginYd, kRezBodyClearYd at least (the clearance the run's walks and stands keep). The glue's landing read
+// (run::RezLandingHeld) judges a resurrection's landing spot by the same rule as a body here.
+inline bool RezHoldHoldsPoint(const StandPackReach& unit, float x, float y, float z)
+{
+    return std::fabs(unit.z - z) <= ai::kAggroFloorDz &&
+        ai::PlanDistance(x, y, z, unit.x, unit.y, unit.z) <= std::max(kRezBodyClearYd, unit.reachYd + kLiveHostileMarginYd);
+}
+
+// The nearest live, unpulled unit of the read around a body that holds it (RezHoldHoldsPoint). Its distance to the body
+// in `yd`; 0: no unit of the read holds the body.
 inline const StandPackReach* RezBodyPack(const Run& r, const Facts& f, const RezBodyRead& body, float& yd)
 {
     const StandPackReach* held = nullptr;
@@ -19940,11 +19954,9 @@ inline const StandPackReach* RezBodyPack(const Run& r, const Facts& f, const Rez
     {
         if (FightPackPulled(r, f, unit.guid))
             continue;
-        if (std::fabs(unit.z - body.z) > ai::kAggroFloorDz)
+        if (!RezHoldHoldsPoint(unit, body.x, body.y, body.z))
             continue;
         float const dist = ai::PlanDistance(body.x, body.y, body.z, unit.x, unit.y, unit.z);
-        if (dist > std::max(kRezBodyClearYd, unit.reachYd + kLiveHostileMarginYd))
-            continue;
         if (!held || dist < yd)
         {
             held = &unit;
@@ -20038,11 +20050,19 @@ inline bool RezTargetBodyHeld(const Run& r, const Facts& f)
     return !name.empty() && std::find(r.rezBodyHeld.begin(), r.rezBodyHeld.end(), name) != r.rezBodyHeld.end();
 }
 
+// Whether the wipe return raises every member away from its body: the full wipe's own rescue teleports the party to the
+// entrance, so nothing there is held. A near wipe on a stand-pull row (#1104) keeps the party beside the pack and its
+// resurrection, so its return is no release: the dead's read and the holds stay in force.
+inline bool WipeReturnRaisesAtEntrance(const Run& r)
+{
+    return (r.wipeReturnOwed || r.wipeReturnDue) && !r.wipeReturnStandRow;
+}
+
 // Whether this tick asks the glue for the dead's bodies' own read (Run::rezBodyScanWanted): someone is dead and the
 // party is not all down (a full wipe's return raises at the entrance, never at the bodies).
 inline bool RezBodyScanDue(const Run& r, const Facts& f)
 {
-    return r.state == State::Running && f.dead > 0 && f.alive > 0 && !r.wipeReturnOwed && !r.wipeReturnDue;
+    return r.state == State::Running && f.dead > 0 && f.alive > 0 && !WipeReturnRaisesAtEntrance(r);
 }
 
 // Whether a stand-scan unit is one of the pull step's own pack. The scan runs round the stand while the step's unit
@@ -37201,6 +37221,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     {
         r.state = State::Done;
         r.corpseScanWanted = false; // the plan is over: no read is asked for
+        r.rezBodyHeld.clear(); // ... and no body is held by a run that is not active
         r.escortTracked = false; // the plan is over without a wait: the escort event is not the run's any more
         r.note = DoneNote(r);
         return order;
@@ -37286,8 +37307,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     // The dead members' bodies: a revive or a resurrection never raises one a live, unpulled pack still holds
     // (SyncRezBodyHeld, from the glue's read of the request set here). The read is asked from the death's own tick, so
     // it has answered before the out-of-combat regroup that revives. A full wipe's return raises every member at the
-    // entrance, never at its body: nothing there is held.
-    if (r.wipeReturnOwed || r.wipeReturnDue)
+    // entrance, never at its body: nothing there is held. A near wipe on a stand-pull row keeps the party beside the
+    // pack and its resurrection (#1104), so the hold stays in force through it.
+    if (WipeReturnRaisesAtEntrance(r))
         r.rezBodyHeld.clear();
     else
         SyncRezBodyHeld(r, f);

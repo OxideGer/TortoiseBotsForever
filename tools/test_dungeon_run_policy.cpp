@@ -11,6 +11,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <iostream>
@@ -8302,6 +8303,25 @@ static void TestReviveNeverOnABodyNextToALivePack()
     }
 }
 
+// The dead's bodies the fight left beside a live, unpulled pack, as the glue's read answers them.
+static void LeaveBodiesByALivePack(Facts& f, std::initializer_list<char const*> names)
+{
+    f.rezBodiesRead = true;
+    for (char const* name : names)
+    {
+        RezBodyRead body;
+        body.name = name;
+        body.x = 200.0f;
+        StandPackReach pack;
+        pack.guid = 0x51;
+        pack.entry = 11791;
+        pack.x = 190.1f; // 9.9 yd from the body, inside the clearance
+        pack.reachYd = 10.0f;
+        body.packs = {pack};
+        f.rezBodies.push_back(body);
+    }
+}
+
 // Review of #1055: the 1-2 dead rule stays out of scripted events (a quiet
 // gap between waves is not the end of the fight).
 static void TestFewDeadRuleSkipsEvents()
@@ -14342,6 +14362,50 @@ static void TestStandPullWipeReturnsToTheStand_1104()
     CHECK(r.step == 2);
     CHECK(Tick(r, pull) == "pullback 9");
     CHECK(r.standLeashOn);
+}
+
+// A near wipe on a stand-pull row keeps the party beside the pack and its resurrection (#1104), so the guard over the
+// bodies stays in force through its return: no `revive party` releases a member onto the pack, and the read keeps being
+// asked. The full wipe's return raises every member at the entrance instead, so its holds are dropped; and a run that
+// stops publishes none (the offer hook's own state check is pinned in the wiring test).
+static void TestRezHoldStaysThroughTheStandRowReturn()
+{
+    DungeonPlan plan = StandRow1104Plan();
+    Run r = Start(&plan, 2);
+    r.checkpoint = 1;
+    r.routeKnown = true;
+    StandRow1104WipeArmed(r, 105.0f);
+    CHECK(r.regroup);
+    Facts dead = Party(105.0f);
+    dead.dead = 3;
+    dead.alive = 2;
+    dead.deadNames = {"Ann", "Bo", "Cy"};
+    LeaveBodiesByALivePack(dead, {"Ann", "Bo", "Cy"});
+    CHECK(Tick(r, dead) != "revive party"); // every body it would raise lies by the pack: nothing goes out
+    CHECK(r.wipeReturnStandRow);            // the stand-row return still owns the regroup
+    CHECK(r.rezBodyHeld == std::vector<std::string>({"Ann", "Bo", "Cy"}));
+    for (std::uint32_t ms = 0; ms < 2 * kTickMs; ms += kTickMs)
+    {
+        CHECK(Tick(r, dead, kTickMs) != "revive party");
+        CHECK(r.rezBodyScanWanted); // the guard is judged on this tick's read
+    }
+    CHECK(r.rezBodyHeld == std::vector<std::string>({"Ann", "Bo", "Cy"}));
+    // A pause publishes no hold: the bodies are nobody's to veto once the run is not active.
+    Pause(r, "test");
+    CHECK(r.rezBodyHeld.empty());
+    // The full wipe's return (no stand row) raises the party at the entrance: the holds are dropped for it.
+    {
+        Run full = Start(&plan, 2);
+        full.wipeReturnOwed = true;
+        full.rezBodyHeld = {"Ann"};
+        Facts f = Party(0.0f);
+        f.walkBackRescue = true;
+        f.members = {Mem("Ann", 3.0f), Mem("Bo", 4.0f), Mem("Di", 5.0f)};
+        f.maxMemberYd = 5.0f;
+        LeaveBodiesByALivePack(f, {"Ann"});
+        Tick(full, f);
+        CHECK(full.rezBodyHeld.empty());
+    }
 }
 
 // T2: the same wipe on a plain pull row (no stand flag) keeps today's way back: no return, and the walk back's own
@@ -67051,6 +67115,7 @@ int main()
     TestDeadLeadPausesOnTheRegroupsRevive();
     TestFewDeadReviveBeforePull();
     TestReviveNeverOnABodyNextToALivePack();
+    TestRezHoldStaysThroughTheStandRowReturn();
     TestFewDeadRuleSkipsEvents();
     TestRegroupFightsFirst();
     TestRegroupIgnoresRespawnNestCombat();

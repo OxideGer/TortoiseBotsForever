@@ -59,6 +59,45 @@ class RezBodyHeldWiring(unittest.TestCase):
         self.assertIn("decline.Response = 1;", decline)
         self.assertIn("bot->GetSession()->HandleResurrectResponse(decline);", decline)
 
+    def test_the_offer_is_judged_on_its_landing_spot(self):
+        # The core raises the member at the caster, never at the corpse: an offer that lands clear of every live, unpulled
+        # pack is taken even over a held body, and the corpse's own hold is only the precondition of that second test.
+        hooks = text("forever/src/host/TbOrders.cpp")
+        landing = hooks[hooks.index("run::RunRec* const heldRec = RunOf(bot);"):hooks.index('sLog.outString("TortoiseBots: %s declined the resurrection offered by %s: its body lies in a live pack')]
+        self.assertIn("if (held && run::RezLandingHeld(offerer))", landing)
+        facts = text("forever/src/host/run/TbRunFacts.cpp")
+        read = facts[facts.index("bool RezLandingHeld("):facts.index("bool NearestPointHostile(")]
+        self.assertIn("ReadRunnerPacksImpl(caster, ObjectGuid(), x, y, z, DungeonRun::kCorpseScanYd, packs)", read)
+        self.assertIn("if (p.inert || p.evading)", read)
+        self.assertIn("DungeonRun::RezHoldHoldsPoint(unit, x, y, z)", read)
+        self.assertIn("if (!ReadRunnerPacksImpl(", read)
+        self.assertIn("return true;", read)  # unreadable: the body stays down, never a guess
+        header = text("forever/src/host/run/TbRunFacts.h")
+        self.assertIn("bool RezLandingHeld(Player* caster);", header)
+
+    def test_the_hold_is_the_active_runs_alone(self):
+        # RunOf falls back to an ended record and a paused run stops refreshing its copy: the veto reads only a running one.
+        hooks = text("forever/src/host/TbOrders.cpp")
+        veto = hooks[hooks.index("run::RunRec* const heldRec = RunOf(bot);"):hooks.index('sLog.outString("TortoiseBots: %s declined the resurrection offered by %s: its body lies in a live pack')]
+        self.assertIn("heldRec->run.state == DungeonRun::State::Running &&", veto)
+        policy = text("runtime/DungeonRunPolicy.h")
+        pause = policy[policy.index("inline void Pause(Run& r, const std::string& why)"):policy.index("r.note = why;", policy.index("inline void Pause(Run& r, const std::string& why)"))]
+        self.assertIn("r.rezBodyHeld.clear();", pause)
+        step = policy[policy.index("inline void ResetStep(Run& r)"):policy.index("    r.stepRested = false;", policy.index("inline void ResetStep(Run& r)"))]
+        self.assertIn("r.rezBodyHeld.clear();", step)
+
+    def test_a_stand_row_near_wipe_keeps_the_guard(self):
+        # Only the full wipe's return raises at the entrance. A near wipe on a stand-pull row keeps the party beside the
+        # pack and its resurrection (#1104), so it neither drops the holds nor stops asking for the read.
+        policy = text("runtime/DungeonRunPolicy.h")
+        rule = policy[policy.index("inline bool WipeReturnRaisesAtEntrance(const Run& r)"):policy.index("inline bool OwnPullUnit(")]
+        self.assertIn("return (r.wipeReturnOwed || r.wipeReturnDue) && !r.wipeReturnStandRow;", rule)
+        cleared = policy.index("    if (WipeReturnRaisesAtEntrance(r))\n        r.rezBodyHeld.clear();")
+        sync = policy[cleared:policy.index("r.rezBodyScanWanted = RezBodyScanDue(r, f);", cleared)]
+        self.assertIn("SyncRezBodyHeld(r, f);", sync)
+        due = policy[policy.index("inline bool RezBodyScanDue(const Run& r, const Facts& f)"):policy.index("inline bool OwnPullUnit(")]
+        self.assertIn("!WipeReturnRaisesAtEntrance(r)", due)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2712,6 +2712,39 @@ bool ReadRunnerPacks(Player* lead, ObjectGuid skip, float x, float y, float z, s
     return true;
 }
 
+// Whether a resurrection offer would land the raised member inside a live, unpulled pack's reach. The core raises it at
+// the caster's own place (the request's recorded location, set from the caster when the spell lands: TbDeathHelpers.h),
+// never at its corpse, so a caster standing clear of every pack is a safe raise even over a body the run's read holds
+// (SyncRezBodyHeld). The read is the bodies' own (kCorpseScanYd round the caster, the flee read's filter: inert and
+// evading units left out), judged by the policy's point rule. True when it cannot be read: the body stays down then,
+// never a guess.
+bool RezLandingHeld(Player* caster)
+{
+    if (!caster || !caster->IsInWorld())
+        return true;
+    float const x = caster->GetPositionX();
+    float const y = caster->GetPositionY();
+    float const z = caster->GetPositionZ();
+    std::vector<RunnerPackObs> packs;
+    if (!ReadRunnerPacksImpl(caster, ObjectGuid(), x, y, z, DungeonRun::kCorpseScanYd, packs))
+        return true;
+    for (RunnerPackObs const& p : packs)
+    {
+        if (p.inert || p.evading)
+            continue;
+        DungeonRun::StandPackReach unit;
+        unit.guid = GuidKeyCompat(p.guid);
+        unit.entry = p.entry;
+        unit.x = p.x;
+        unit.y = p.y;
+        unit.z = p.z;
+        unit.reachYd = p.reachYd;
+        if (DungeonRun::RezHoldHoldsPoint(unit, x, y, z))
+            return true;
+    }
+    return false;
+}
+
 bool NearestPointHostile(Player* lead, float x, float y, float z, PointHostileFact& out, bool* read, ai::DungeonPlan const* plan,
     bool loneTrashGate)
 {
