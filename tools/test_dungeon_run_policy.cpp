@@ -4024,9 +4024,11 @@ static void TestWaterReleaseDecisionTable()
     UnitFact unreadHp = fish;
     unreadHp.maxHealth = 0;
     CHECK(!holds(f, unreadHp, rec));
-    UnitFact hits = fish;
-    hits.hitsParty = true;
-    CHECK(!holds(f, hits, rec));
+    // Codex r5 high: a victim it only targets and cannot reach (a bot that fell in the water, a pet) is no threat and no
+    // revocation; the fall or water rescue owns that bot. Only reach (reachesTarget) is one.
+    UnitFact targetsParty = fish;
+    targetsParty.hitsParty = true;
+    CHECK(holds(f, targetsParty, rec));
     CHECK(!holds(f, targeted, rec)); // the party started on it: new combat
     CHECK(!holds(oneDead, fish, rec)); // a party member died since
     Facts noSurface = f;
@@ -4137,7 +4139,7 @@ static void TestWaterReleaseDecisionTable()
     deathWindow.fightHpDeath = true;
     deathWindow.fightHpDeathAt = deathWindow.fightHpMs - 30000;
     CHECK(!WaterReleaseBegin(deathWindow, f));
-    // Every unit that keeps the fight on must qualify: one that reaches, one not in the liquid, one hitting a party member,
+    // Every unit that keeps the fight on must qualify: one that reaches, one not in the liquid, one above it,
     // one near the lead bot, one whose hp is unread holds the whole fight and no record is made for the others.
     for (int variant = 0; variant < 5; ++variant)
     {
@@ -4149,7 +4151,7 @@ static void TestWaterReleaseDecisionTable()
         else if (variant == 1)
             other.z = -30.5f; // dry at its spot: no surface read
         else if (variant == 2)
-            other.hitsParty = true;
+            other.z = -29.0f; // above the lead bot's feet: dry, not in the liquid
         else if (variant == 3)
             other.z = -33.0f; // 3 yd under the lead bot
         else
@@ -4198,6 +4200,38 @@ static void TestWaterReleaseDecisionTable()
     absent.waterReleased[fish.guid] = rec;
     WaterReleaseTick(absent, gone);
     CHECK(absent.waterRevoked.empty());
+    // Codex r5 high: a swimmer that only targets a party bot it cannot reach (hitsParty, no reach) is released at the ceiling too.
+    Run targeting = WaterCeilingRun(&plan);
+    Facts targetsRead = f;
+    targetsRead.engagedUnits = {targetsParty};
+    CHECK(WaterReleaseBegin(targeting, targetsRead) && WaterReleasedFight(targeting, targetsRead));
+    // Codex r5 medium: a validated release feeds the combat cleanup (the whole-party drop, the per-bot drop and its glue
+    // re-check), or the real flags outlive the quiet view and refuse the next rest or summon.
+    MemberFact bot;
+    bot.name = "Bot";
+    bot.inCombat = true;
+    bot.engagedRead = true;
+    bot.engaged = {fish};
+    Facts withBot = f;
+    withBot.members = {bot};
+    Run dropRun = WaterCeilingRun(&plan);
+    dropRun.waterReleased[fish.guid] = rec;
+    Run noRecord = WaterCeilingRun(&plan);
+    CHECK(HeldByNoKill(dropRun, bot, withBot) && !HeldByNoKill(noRecord, bot, withBot));
+    CHECK(HeldByUnattackable(bot, &withBot, &dropRun) && !HeldByUnattackable(bot, &withBot) &&
+          !HeldByUnattackable(bot, &withBot, &noRecord));
+    bool due = false, dueWithout = false;
+    for (std::uint32_t i = 0; i < kHeldCombatDropMs / kTickMs + 2; ++i)
+    {
+        due = HeldCombatDropTick(dropRun, withBot, kTickMs) || due;
+        dueWithout = HeldCombatDropTick(noRecord, withBot, kTickMs) || dueWithout;
+    }
+    CHECK(due && !dueWithout);
+    // A revoked release (the fish lost hp) feeds none of it.
+    Facts hurtBot = withBot;
+    hurtBot.engagedUnits = {hurt};
+    hurtBot.members[0].engaged = {hurt};
+    CHECK(!HeldByNoKill(dropRun, hurtBot.members[0], hurtBot) && !HeldByUnattackable(hurtBot.members[0], &hurtBot, &dropRun));
     // A boss step keeps its fight, and so does a step in an event.
     DungeonPlan bossPlan;
     PlanStep boss = Step(PlanStepKind::Boss, 40);
@@ -4315,7 +4349,7 @@ static void TestWaterReleaseTicksAndCarries()
             else if (what == 3)
                 u.z = -31.5f; // it surfaces
             else if (what == 4)
-                u.hitsParty = true;
+                u.partyHitters = {99}; // a bot or pet starts on it (none did at the release)
             else
                 u.partyHits = true; // the party starts on it
             g.engagedUnits = {u};
@@ -4429,6 +4463,20 @@ static void TestWaterReleaseTicksAndCarries()
         Run ev = Start(&eventAfter);
         ev.waterReleased[fish.guid] = WaterRecOf(fish);
         CHECK(InEvent(ev) && !WaterReleasedFight(ev, f) && !UnattackableFightLetGo(ev, f));
+    }
+    // Codex r5 high, full ticks: a swimmer that targets a bot it cannot reach is let go like any other, and stays so.
+    {
+        UnitFact targets = fish;
+        targets.hitsParty = true;
+        Facts g = f;
+        g.engagedUnits = {targets};
+        Run run = Start(&plan);
+        run.fighting = true;
+        run.fightMs = kFightCapMs + 5000;
+        run.fightHpMs = kFightProgressWindowMs + 1000;
+        for (std::uint32_t i = 0; i < graceTicks + 2; ++i)
+            Tick(run, g);
+        CHECK(run.state == State::Running && run.unattackableFight && !run.fighting && run.waterReleased.count(fish.guid) == 1);
     }
     // The combat ending ends the release: a new combat with the same fish is a fight again (not counted before the
     // ceiling), and a unit that joins a released fight counts.

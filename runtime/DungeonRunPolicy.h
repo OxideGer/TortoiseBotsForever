@@ -33188,7 +33188,6 @@ struct WaterUnitNow
     bool reachesTarget = false; // it hurts a party bot or pet from where it stands (UnitFact::reachesTarget)
     bool inLiquid = false;      // a surface read at its spot, and it is under it
     bool belowLead = false;     // more than kDeepUnitYd under the lead bot
-    bool hitsParty = false;     // a party bot or pet is its victim
     bool partyHits = false;     // a party bot or pet has it as its victim
     std::vector<std::uint64_t> partyHitters; // sorted handles of those bots and pets
     std::uint32_t health = 0;
@@ -33206,7 +33205,6 @@ inline WaterUnitNow WaterUnitNowOf(const Facts& f, const UnitFact& u)
         n.inLiquid = surface == surface && u.z < surface;
     }
     n.belowLead = u.z < f.leadZ - kDeepUnitYd;
-    n.hitsParty = u.hitsParty;
     n.partyHits = u.partyHits;
     n.partyHitters = u.partyHitters;
     std::sort(n.partyHitters.begin(), n.partyHitters.end());
@@ -33218,9 +33216,10 @@ inline WaterUnitNow WaterUnitNowOf(const Facts& f, const UnitFact& u)
 
 // The one release decision (#1248): why a released unit's release is over, or nullptr while it holds. A released unit is
 // ignored ONLY while it stays out of reach, in the liquid, below the lead bot and loses no hp. Any of these revokes it at
-// once: it reaches a party bot (or comes within reach), it surfaces or is not in the liquid, the lead bot is no longer
-// above it, it loses hp (or its hp is no longer read), it hits a party member, a party bot or pet starts on it that was not
-// at the release (new combat), or a party member died since.
+// once: it can hurt a party member from where it stands (UnitFact::reachesTarget: in reach of its victim, or casting at it; a
+// victim it merely targets and cannot reach is no threat, and the fall or water rescue owns a bot in the water), it surfaces
+// or is not in the liquid, the lead bot is no longer above it, it loses hp (or its hp is no longer read), a party bot or pet
+// starts on it that was not at the release (new combat), or a party member died since.
 inline const char* WaterReleaseRevoked(const Run::WaterRelease& rec, const WaterUnitNow& now)
 {
     if (now.reachesTarget)
@@ -33233,8 +33232,6 @@ inline const char* WaterReleaseRevoked(const Run::WaterRelease& rec, const Water
         return "its hp is not read";
     if (now.health < rec.health)
         return "it lost hp";
-    if (now.hitsParty)
-        return "it hits a party member";
     if (now.partyHits && !rec.partyHits)
         return "the party started on it";
     // A bot or pet in this read's list that was not in the last one (a new attacker, a returning one, one that joined after
@@ -33358,7 +33355,7 @@ inline bool WaterReleaseBegin(Run& r, const Facts& f)
     {
         if (UnitLetGoOrReleased(r, f, u))
             continue;
-        if (!u.maxHealth || u.hitsParty || r.waterRevoked.count(u.guid) || !UnitOutOfReachInLiquid(f, u))
+        if (!u.maxHealth || r.waterRevoked.count(u.guid) || !UnitOutOfReachInLiquid(f, u))
             return false;
         auto const mark = r.fightHp.find(u.guid);
         if (mark != r.fightHp.end())
@@ -33483,7 +33480,7 @@ inline bool HeldCombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
 {
     r.heldCombatDue = false;
     bool const letGo = r.state == State::Running && f.anyInCombat && UnattackableLetGoStep(r) &&
-        UnattackableOnlyFightOrHeld(r, f) && !EngagedPlanBossOrHold(r, f);
+        (UnattackableOnlyFightOrHeld(r, f) || WaterReleasedFight(r, f)) && !EngagedPlanBossOrHold(r, f);
     // Every member's own read too: a bot is never stopped in a fight it can win (a unit the party-level read has not
     // in its list is still in the member's).
     bool allHeld = letGo;
@@ -33493,7 +33490,7 @@ inline bool HeldCombatDropTick(Run& r, const Facts& f, std::uint32_t dt)
             if (!m.inCombat || !m.engagedRead)
                 continue;
             for (const UnitFact& u : m.engaged)
-                if (!KeepsNoFightOn(r, u) && !UnitDeepUnderWater(f, u))
+                if (!UnitLetGoOrReleased(r, f, u))
                     allHeld = false;
         }
     if (!allHeld)
@@ -33993,12 +33990,12 @@ inline bool FightOn(Run& r, const Facts& f, std::uint32_t dt)
 // band. The glue re-reads the bot's engaged units itself before it drops a bot the run named; the run names one
 // only for a unit the watch proved held (HeldByNoKill), so a bare 1-hp target at that point is a fight the bot is
 // about to finish.
-inline bool HeldByUnattackable(const MemberFact& m, const Facts* f = nullptr)
+inline bool HeldByUnattackable(const MemberFact& m, const Facts* f = nullptr, const Run* r = nullptr)
 {
     if (!m.engagedRead || m.engaged.empty())
         return false;
     for (const UnitFact& u : m.engaged)
-        if (u.attackable && !HpHeldLow(u) && !(f && UnitDeepUnderWater(*f, u)))
+        if (u.attackable && !HpHeldLow(u) && !(f && UnitDeepUnderWater(*f, u)) && !(f && r && WaterReleasedUnit(*r, *f, u)))
             return false;
     return true;
 }
@@ -34010,7 +34007,7 @@ inline bool HeldByNoKill(const Run& r, const MemberFact& m, const Facts& f)
     if (!m.engagedRead || m.engaged.empty())
         return false;
     for (const UnitFact& u : m.engaged)
-        if (!KeepsNoFightOn(r, u) && !UnitDeepUnderWater(f, u))
+        if (!UnitLetGoOrReleased(r, f, u))
             return false;
     return true;
 }
@@ -34302,7 +34299,7 @@ inline std::vector<std::string> DropCombatNames(const Run& r, const Facts& f)
                 break;
             case Run::CombatDropKind::Unattackable:
             default:
-                held = HeldByUnattackable(*member, &f);
+                held = HeldByUnattackable(*member, &f, &r);
                 break;
         }
         if (held)
