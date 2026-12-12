@@ -18,6 +18,7 @@ using ai::BasketSurvivesRevalidation;
 using ai::BasketExpired;
 using ai::IsChainOrigin;
 using ai::ChainTakesEntry;
+using ai::EntryKeepsChainOwnership;
 
 int main()
 {
@@ -95,6 +96,13 @@ int main()
         CHECK(BasketSurvivesRevalidation(entry, false, false));
         // Before the fix the entry kept its trigger origin and was dropped.
         CHECK(!BasketSurvivesRevalidation(Origin::Trigger, false, false));
+
+        // Ownership never moves back: a trigger/default merge into a chain-owned entry keeps the chain's origin.
+        CHECK(EntryKeepsChainOwnership(Origin::Continuer, Origin::Trigger));
+        CHECK(EntryKeepsChainOwnership(Origin::Again, Origin::Default));
+        CHECK(!EntryKeepsChainOwnership(Origin::Trigger, Origin::Trigger));
+        CHECK(!EntryKeepsChainOwnership(Origin::Continuer, Origin::Command));
+        CHECK(!EntryKeepsChainOwnership(Origin::Continuer, Origin::Explicit));
 
         // A default entry is taken over too; chain and order entries are left alone.
         CHECK(ChainTakesEntry(Origin::Default, Origin::Again));

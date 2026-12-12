@@ -78,7 +78,10 @@ void Queue::Push(ActionBasket *action)
                 // A chain request that outranks a trigger/default entry also starts the entry's expiry clock afresh (below).
                 if (ChainTakesEntry(basket->getOrigin(), action->getOrigin()))
                     basket->setCreatedMs(action->getCreatedMs());
-                basket->setOrigin(action->getOrigin(), action->getSource());
+                // A chain-owned entry stays the chain's when a trigger or default request outranks it: the trigger lends
+                // its relevance while it is active, and the entry still outlives it once it goes quiet.
+                if (!EntryKeepsChainOwnership(basket->getOrigin(), action->getOrigin()))
+                    basket->setOrigin(action->getOrigin(), action->getSource());
             }
             // A chain request (continuer, prerequisite, again, alternative) merging into a trigger or default entry
             // takes the entry over whatever the relevance: a lower-relevance continuer that lost above would leave

@@ -69,6 +69,14 @@ namespace ai
         return IsChainOrigin(incoming) && (entryOrigin == Origin::Trigger || entryOrigin == Origin::Default);
     }
 
+    // Ownership moves from a trigger/default observation to a chain, never back: a later trigger or default request
+    // that merges into a chain-owned entry may lend its relevance but must not hand the entry back to the trigger, or
+    // the next tick's revalidation drops what the chain asked for as soon as that trigger goes quiet.
+    inline bool EntryKeepsChainOwnership(Origin entryOrigin, Origin incoming)
+    {
+        return IsChainOrigin(entryOrigin) && (incoming == Origin::Trigger || incoming == Origin::Default);
+    }
+
     // A basket carried from an earlier tick is kept unless the observation that queued it is stale:
     // a trigger basket whose source trigger is no longer active now, or a default basket this tick
     // did not re-push. Chains and orders are not observations of the world and stay until expiry.

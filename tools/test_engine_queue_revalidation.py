@@ -146,6 +146,10 @@ class SourceWiringTest(unittest.TestCase):
                      "basket->setLastSeenTick(action->getCreatedTick());"):
             self.assertIn(call, m.group(1))
         self.assertIn("inline bool ChainTakesEntry(", PROVENANCE_H.read_text())
+        # Ownership never moves back to a trigger: the outranking branch guards its setOrigin.
+        self.assertIn("if (!EntryKeepsChainOwnership(basket->getOrigin(), action->getOrigin()))\n"
+                      "                    basket->setOrigin(action->getOrigin(), action->getSource());", push)
+        self.assertIn("inline bool EntryKeepsChainOwnership(", PROVENANCE_H.read_text())
 
     def test_merge_refreshes_seen_not_created(self):
         push = function_body(QUEUE_CPP.read_text(), "void Queue::Push(")
@@ -213,8 +217,9 @@ class SimQueue:
                 if origin in CHAINS and basket.origin in (TRIGGER, DEFAULT):
                     basket.created_ms = self.now_ms  # the chain's own request time starts the expiry clock
                 basket.relevance = relevance
-                basket.origin = origin
-                basket.source = source
+                if not (basket.origin in CHAINS and origin in (TRIGGER, DEFAULT)):
+                    basket.origin = origin
+                    basket.source = source
                 basket.skip = skip
             elif origin in CHAINS and basket.origin in (TRIGGER, DEFAULT):
                 # Queue::Push: a chain request takes a trigger/default entry whatever the relevance.
@@ -471,6 +476,34 @@ class CarriedBasketTest(unittest.TestCase):
         sim.push("fire blast", 5, TRIGGER, source="fire spells locked")
         sim.begin(advance_ms=20)
         sim.expire()
+        self.assertEqual(sim.names(), [])
+
+    def test_trigger_refresh_does_not_erase_chain_ownership(self):
+        """Codex r3: takeover, a higher-priority trigger refresh, a turn spent on other work, then the trigger goes
+        quiet before the chain ran: the entry is still the chain's and survives."""
+        sim = SimQueue()
+        sim.begin()
+        sim.push("pull start", 30, TRIGGER, source="pull start")
+        sim.push("pull action", 30, TRIGGER, source="pull start")
+        sim.pop("pull start")
+        sim.push("pull action", 10, CONTINUER)
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start")  # refresh outranks the chain's relevance
+        self.assertEqual(sim.baskets[0].origin, CONTINUER, "ownership never moves back to the trigger")
+        sim.revalidate(lambda src: True)
+        sim.push("other work", 40, TRIGGER, source="other")
+        self.assertEqual(sim.pop().name, "other work")             # another action consumes the turn
+        sim.begin()
+        sim.revalidate(lambda src: False)                          # the trigger is quiet before the chain ran
+        self.assertEqual(sim.names(), ["pull action"])
+        self.assertEqual(sim.dropped, [])
+        # An entry no chain touched is still the trigger's and still dropped.
+        sim = SimQueue()
+        sim.begin()
+        sim.push("pull action", 30, TRIGGER, source="pull start")
+        sim.push("pull action", 30, TRIGGER, source="pull start")
+        sim.begin()
+        sim.revalidate(lambda src: False)
         self.assertEqual(sim.names(), [])
 
     def test_stale_trigger_only_entry_is_still_dropped(self):
