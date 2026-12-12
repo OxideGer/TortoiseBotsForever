@@ -3926,6 +3926,7 @@ struct Run
     std::size_t rescuePlanRows = 0;
     std::uint32_t rescueClockMs = 0;
     std::vector<RescueAsk> rescueAskLog;
+    std::uint32_t rescueAskOpenedMs = 0; // rescueClockMs when the open ask was opened (RescueScanOpen)
     // The off-floor teleport's proof (OffFloorConfirmTick): where the lead bot first stood off the floor and how long it
     // has stood within kOffFloorConfirmYd of that spot since. Any other state of the lead bot forgets it.
     bool offFloorSeen = false;
@@ -5697,6 +5698,7 @@ inline bool RescueScanOpen(Run& r, float x, float y, float z)
     ask.y = y;
     ask.z = z;
     ask.atMs = r.rescueClockMs;
+    r.rescueAskOpenedMs = r.rescueClockMs;
     r.rescueAskLog.push_back(ask);
     return true;
 }
@@ -13774,6 +13776,16 @@ inline void RescueLifeTick(Run& r, const Facts& f, std::uint32_t dt)
                                       : OffFloorCallOffNote(f));
     else if (planGone)
         RescueLifeDisarm(r);
+    else if (r.strandOffFloor && r.rescueScanWanted && r.rescueClockMs > r.rescueAskOpenedMs &&
+        !(f.rescueRead && ai::PlanDistance(r.rescueScanX, r.rescueScanY, r.rescueScanZ, f.rescueReadX, f.rescueReadY, f.rescueReadZ) <=
+              kArriveYd))
+    {
+        // The ask was open for a whole tick, so the glue made its one attempt (it scans a point only while an ask is open) and
+        // came back without a read (a grid still unloaded): that attempt is spent, complete or not. A retry is a new ask, and
+        // goes through RescueScanOpen's gap and budget like any other.
+        r.rescueScanWanted = false;
+        r.rescueJoinScanWanted = false;
+    }
 }
 
 inline bool OffFloorRescue(Run& r, const Facts& f)

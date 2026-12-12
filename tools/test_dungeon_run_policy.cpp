@@ -68276,6 +68276,53 @@ static void TestOffFloorRescueScansOnTheOneClock()
     CHECK(r.state == State::Paused && !r.rescueScanWanted && !r.rescueArmed);
 }
 
+// A landing read that comes back incomplete (a grid still unloaded: the glue answers nothing) is still an attempt: it is
+// spent with the ask, and a retry goes through the one clock's gap and budget, never one host scan a tick.
+static void TestIncompleteRescueReadSpendsTheScanBudget()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0.0f), PullStep(40.0f, {1})};
+    Facts f = HangingLeadFacts();
+    f.members = {Mem("Tanky", 0.0f), Mem("Rhan", 68.0f)};
+    f.members[1].x = 68.0f;
+    Run r = ArmedOffFloorRun(plan, f);
+    CHECK(r.strandDue && r.strandOffFloor);
+    std::map<std::string, int> lastAttempt;
+    int attempts = 0;
+    for (int tick = 0; tick < 120 && r.rescueArmed; ++tick)
+    {
+        if (r.rescueScanWanted) // the glue's attempt for this tick: it never answers
+        {
+            ++attempts;
+            char key[64];
+            std::snprintf(key, sizeof key, "%.1f/%.1f", r.rescueScanX, r.rescueScanY);
+            auto const it = lastAttempt.find(key);
+            if (it != lastAttempt.end())
+                CHECK(tick - it->second >= static_cast<int>(kRescueScanGapMs / kTickMs));
+            lastAttempt[key] = tick;
+        }
+        Tick(r, f);
+    }
+    CHECK(attempts >= 1 && attempts <= static_cast<int>(kRescueScanBudget));
+    // A read that did come back keeps the open ask until it is used.
+    Run r2 = ArmedOffFloorRun(plan, f);
+    r2.rescueScanWanted = true;
+    r2.rescueScanX = 1.0f;
+    r2.rescueScanY = 2.0f;
+    r2.rescueScanZ = 3.0f;
+    r2.rescueAskOpenedMs = 0;
+    r2.rescueClockMs = 0;
+    Facts h = f;
+    h.rescueRead = true;
+    h.rescueReadX = 1.0f;
+    h.rescueReadY = 2.0f;
+    h.rescueReadZ = 3.0f;
+    RescueLifeTick(r2, h, kTickMs);
+    CHECK(r2.rescueScanWanted);
+    RescueLifeTick(r2, f, kTickMs); // the next tick with no read: spent
+    CHECK(!r2.rescueScanWanted);
+}
+
 // The throttle itself, every branch: an open ask for the spot continues; the same spot is not asked again inside the gap (whatever
 // was asked in between) or after the budget; another spot is a new ask; and a rescue that is not the off-floor one keeps its
 // own cadence.
@@ -69096,6 +69143,7 @@ int main()
     TestRescueLifecycleEveryExitDisarms();
     TestOffFloorRescueLandsDisarms();
     TestOffFloorRescueScansOnTheOneClock();
+    TestIncompleteRescueReadSpendsTheScanBudget();
     TestRescueScanOpenTable();
     TestPartyJoinAskRefusedByTheClockReadsUnread();
     TestLeadOnAGameObjectFloor();
