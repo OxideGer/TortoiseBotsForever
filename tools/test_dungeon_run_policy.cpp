@@ -103,6 +103,18 @@ static MemberFact Mem(const std::string& name, float yd, float dz = 0.0f)
     return m;
 }
 
+// A member at a world position (MemberFact::x/y/z are absolute, unlike Mem's lead-relative x): the corpse reach reads them.
+static MemberFact MemberAt(const std::string& name, float x, float y, float z, float fromLeadYd)
+{
+    MemberFact m;
+    m.name = name;
+    m.yd = fromLeadYd;
+    m.x = x;
+    m.y = y;
+    m.z = z;
+    return m;
+}
+
 // The glue's clear answer for the run's rescue point (StrandedTeleportTick reads that point before it sends): no
 // live hostile within its aggro reach of it.
 static void RescueReadClear(Facts& f, const Run& r)
@@ -66424,8 +66436,8 @@ static void TestOtherPartWaitSummonsTheLivingToTheLead()
 
 // A loot row of a trash unit (Blackrock Depths' Flame Keepers, entry 9956, torch 11885): the row's point is the unit's
 // spawn; when the facts read that spawn's creature dead (it walked into another group's fight), the order names its corpse
-// by guid wherever it lies, as long as the body is within kLootCorpsePartyYd of the party. Farther, alive, body gone, or
-// no read: the row's entry@point search stands.
+// by guid wherever it lies, as long as the body is within kLootCorpsePartyYd of the party and within the reach of the bot
+// the order names. Farther, out of that bot's reach, alive, body gone, or no read: the row's entry@point search stands.
 static void TestLootCorpseByGuid()
 {
     PlanStep s = Step(PlanStepKind::Loot, 1331.28f, -462.23f, -91.935f);
@@ -66436,10 +66448,12 @@ static void TestLootCorpseByGuid()
     Facts f = Party(s.x);
     f.leadY = s.y;
     f.leadZ = s.z;
+    f.moveReachYd = 150.0f; // AiPlayerbot.ReactDistance's shipped value: the looter's own reach limit
+    f.members = {MemberAt("Tanky", s.x, s.y, s.z, 0.0f)};
     std::string const spawnTarget = "loot " + EntryArg(s.entry, s.x, s.y, s.z) + " Tanky 11885";
 
     // Nothing read: the row's entry@point search, as before.
-    CHECK(!LootCorpseByGuid(r, f, s));
+    CHECK(!LootCorpseByGuid(r, f, s, "Tanky"));
     CHECK(LootOrderText(r, s, "Tanky", f) == spawnTarget);
 
     // The unit read dead 40 yd from its spawn: the corpse by guid, the note naming where it fell.
@@ -66448,25 +66462,25 @@ static void TestLootCorpseByGuid()
     f.lootCorpseX = s.x + 40.0f;
     f.lootCorpseY = s.y;
     f.lootCorpseZ = s.z;
-    CHECK(LootCorpseByGuid(r, f, s));
+    CHECK(LootCorpseByGuid(r, f, s, "Tanky"));
     CHECK(LootOrderText(r, s, "Tanky", f) == "loot " + GuidArg(f.lootCorpseGuid) + " Tanky 11885");
     CHECK(r.note == "loot by Tanky: the corpse of 9956 at " + Num(f.lootCorpseX) + " " + Num(f.lootCorpseY) + " " + Num(f.lootCorpseZ));
 
     // Exactly kLootCorpsePartyYd from the party: still used (the body is in the party's part of the instance).
     f.lootCorpseX = s.x + kLootCorpsePartyYd;
-    CHECK(LootCorpseByGuid(r, f, s));
+    CHECK(LootCorpseByGuid(r, f, s, "Tanky"));
     // One yard past it: the walk is not made, the row's spawn search stands.
     f.lootCorpseX = s.x + kLootCorpsePartyYd + 1.0f;
-    CHECK(!LootCorpseByGuid(r, f, s));
+    CHECK(!LootCorpseByGuid(r, f, s, "Tanky"));
     CHECK(LootOrderText(r, s, "Tanky", f) == spawnTarget);
 
     // Alive (guid 0), or an unread fact: the spawn search.
     f.lootCorpseX = s.x + 40.0f;
     f.lootCorpseGuid = 0;
-    CHECK(!LootCorpseByGuid(r, f, s));
+    CHECK(!LootCorpseByGuid(r, f, s, "Tanky"));
     f.lootCorpseGuid = 0xF13000390700C09Eull;
     f.lootCorpseRead = false;
-    CHECK(!LootCorpseByGuid(r, f, s));
+    CHECK(!LootCorpseByGuid(r, f, s, "Tanky"));
 
     // A corpse the run already remembers for the entry (a boss down) stays the target: the row's own read never replaces it.
     f.lootCorpseRead = true;
@@ -66476,7 +66490,57 @@ static void TestLootCorpseByGuid()
     // Another kind of row of the same entry never takes the corpse read's guid.
     PlanStep openStep = Step(PlanStepKind::Open, s.x, s.y, s.z);
     openStep.entry = 9956;
-    CHECK(!LootCorpseByGuid(r, f, openStep));
+    CHECK(!LootCorpseByGuid(r, f, openStep, "Tanky"));
+}
+
+// The corpse is inside the party's kLootCorpsePartyYd but outside the reach of the bot the order names (the host refuses a
+// target farther than AiPlayerbot.ReactDistance of that bot, `too-far`): the guid would pause the row, so the plan point -
+// which that bot can walk to - is searched instead. An unread reach (0) and an unread looter position change nothing that
+// the party distance already decided.
+static void TestLootCorpseByGuidLooterReach()
+{
+    std::uint64_t const guid = 0xF13000390700C09Eull;
+    PlanStep loot = Step(PlanStepKind::Loot, 1331.28f, -462.23f, -91.935f);
+    loot.entry = 9956;
+    loot.item = 11885;
+    ai::NormalizePlanStep(loot);
+    DungeonPlan plan;
+    plan.steps = {loot, Step(PlanStepKind::Move, 1900.0f, -400.0f, -90.0f)};
+    std::string const spawnTarget = "loot " + EntryArg(loot.entry, loot.x, loot.y, loot.z) + " Tanky 11885";
+    std::string const guidTarget = "loot " + GuidArg(guid) + " Tanky 11885";
+
+    // The body died 40 yd from the lead, the carrier stands by the lead: inside a 100 yd reach, the corpse is the order.
+    Facts f = Party(loot.x);
+    f.leadY = loot.y;
+    f.leadZ = loot.z;
+    f.lootCorpseRead = true;
+    f.lootCorpseGuid = guid;
+    f.lootCorpseX = loot.x + 40.0f;
+    f.lootCorpseY = loot.y;
+    f.lootCorpseZ = loot.z;
+    f.moveReachYd = 100.0f;
+    f.members = {MemberAt("Tanky", loot.x, loot.y, loot.z, 0.0f), MemberAt("Healy", loot.x + 5.0f, loot.y, loot.z, 5.0f)};
+    Run r = Start(&plan);
+    CHECK(LootCorpseByGuid(r, f, loot, "Tanky"));
+    CHECK(Tick(r, f) == guidTarget);
+
+    // A reach shorter than the body's distance: the host would refuse that order, the plan point is searched.
+    f.moveReachYd = 30.0f;
+    Run s = Start(&plan);
+    CHECK(!LootCorpseByGuid(s, f, loot, "Tanky"));
+    CHECK(Tick(s, f) == spawnTarget);
+
+    // The named looter is not in the facts: its distance is unknown, so the corpse is not preferred either.
+    f.moveReachYd = 100.0f;
+    f.members.clear();
+    Run n = Start(&plan);
+    CHECK(!LootCorpseByGuid(n, f, loot, "Tanky"));
+    CHECK(Tick(n, f) == spawnTarget);
+
+    // The reach not read (0): no limit, as the facts' other reach rules; the party distance still holds.
+    f.moveReachYd = 0.0f;
+    Run u = Start(&plan);
+    CHECK(LootCorpseByGuid(u, f, loot, "Tanky"));
 }
 
 // The row's own unit's corpse is one corpse of the entry, not the plan's target on its own: when the order answers that the
@@ -66526,7 +66590,7 @@ static void TestLootCorpseByGuidUnusableFallsBackToPoint()
     Tick(e, f);
     CHECK(e.state == State::Running && e.step == 0);
     CHECK(e.lootCorpseRejectedGuid == guid && e.lootOrderCorpseGuid == 0);
-    CHECK(!LootCorpseByGuid(e, f, loot));
+    CHECK(!LootCorpseByGuid(e, f, loot, "Tanky"));
     f.taskReply = 0;
     f.taskText.clear();
     CHECK(Tick(e, f) == skipTarget);
@@ -66555,6 +66619,19 @@ static void TestLootCorpseByGuidUnusableFallsBackToPoint()
     df.taskReply = 0;
     df.taskText.clear();
     CHECK(Tick(d, df) == skipTarget);
+
+    // Out of the looter's reach (the host's own too-far refusal): a body that bot cannot take is no target, and the plan
+    // point - which it can walk to - is searched rather than the row pausing on that answer.
+    Run o = Start(&plan);
+    Facts of = facts();
+    order = Tick(o, of);
+    CHECK(order == guidTarget);
+    OrderRefused(o, order, "too-far: The object is farther from the bot than AiPlayerbot.ReactDistance. Move the group closer first.");
+    CHECK(o.state == State::Running && o.step == 0 && o.lootCorpseRejectedGuid == guid && o.lootOrderCorpseGuid == 0);
+    CHECK(Tick(o, of) == skipTarget);
+    // The plan point beyond that same limit is no second walk either: the run pauses, as before (no loop).
+    OrderRefused(o, skipTarget, "too-far: That point is farther from the bot than AiPlayerbot.ReactDistance. Move the group closer first.");
+    CHECK(o.state == State::Paused);
 
     // Gone on the walk (the task's own "invalid-target: The object is gone."): the body despawned while the bot walked to
     // it. Same fallback as the other two proofs, and never the item counted missing: another corpse of the entry at the
@@ -66605,6 +66682,21 @@ static void TestLootCorpseByGuidUnusableFallsBackToPoint()
     OrderRefused(w, order, rights);
     CHECK(w.state == State::Running && w.lootCorpseRejectedGuid == 0);
     CHECK(Tick(w, wf) == "loot " + GuidArg(guid) + " Healy 11885");
+
+    // The first bot had no loot view of the corpse (BeginLootAct's own rights answer, not the exhausted-corpse one): that says
+    // nothing about the corpse, so it is never rejected for the step - the next bot is asked for the same body.
+    Run nv = Start(&plan);
+    Facts nf = facts();
+    order = Tick(nv, nf);
+    CHECK(order == guidTarget);
+    nf.taskReply = 2;
+    nf.taskText = "failed: This corpse has nothing this bot may loot under the group's loot rules (no loot view for this bot: "
+        "another member's turn, or not tapped by the group).";
+    Tick(nv, nf);
+    CHECK(nv.state == State::Running && nv.lootCorpseRejectedGuid == 0 && nv.lootOrderCorpseGuid == guid);
+    nf.taskReply = 0;
+    nf.taskText.clear();
+    CHECK(Tick(nv, nf) == "loot " + GuidArg(guid) + " Healy 11885");
 
     // A corpse the run remembers for the entry (a boss down) is no row's own read: its answer never rejects the guid the
     // row's read would use.
@@ -68271,6 +68363,7 @@ int main()
     TestSummonWalkBudgetsAndKeepsComing();
     TestSummonTooFarFallsBackToRouteWalk();
     TestLootCorpseByGuid();
+    TestLootCorpseByGuidLooterReach();
     TestLootCorpseByGuidUnusableFallsBackToPoint();
     TestPrekillSelection();
     std::cout << "test_dungeon_run_policy: ok\n";

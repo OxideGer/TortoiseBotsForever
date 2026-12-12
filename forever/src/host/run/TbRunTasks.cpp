@@ -460,7 +460,13 @@ ActResult BeginLootAct(Task& task, Player* bot, PlayerbotAI* ai, Player* lead, T
         if (target.corpse)
         {
             Loot* loot = target.corpse->GetLootForPlayer(bot);
-            if (!loot || loot->isLooted())
+            // No loot view for this bot says nothing about the corpse (another member's turn, the loot not generated for it
+            // this instant): the loot rules' own answer keeps the corpse for the party, and the policy asks the next bot.
+            if (!loot)
+                return ActFailed(RC::kCodeFailed, std::string("This corpse has ") + LootRightsText() +
+                    " under the group's loot rules (no loot view for this bot: another member's turn, or not tapped by the group).");
+            // The loot all taken: the corpse itself is empty for everyone (DungeonRunPolicy.h rejects it for the step then).
+            if (loot->isLooted())
                 return ActFailed(RC::kCodeFailed, std::string(LootEmptyText()) + " on this corpse.");
             return ActFailed(RC::kCodeFailed, std::string("This corpse has ") + LootRightsText() + " under the group's loot rules (another member's turn, already looted, or not tapped by the group).");
         }

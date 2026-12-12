@@ -10694,28 +10694,31 @@ inline void LootRefused(Run& r, const PlanStep& s, const std::string& text)
 }
 
 // The answers of a loot order that named the row's own unit's corpse (read by its spawn, never a remembered corpse) which say
-// that body is not there to loot: the guid no longer resolves (TbRunTasks.cpp's invalid-target refusal), the body despawned
-// while the bot walked to it (the task's own "invalid-target: The object is gone."), the act's own "The object cannot be
-// looted by this bot (...)" when the body went between the walk and the act, or its loot was taken (LootEmptyText). A
-// refusal on the loot rules (another member's turn, not tapped by the group) says nothing about another corpse of the entry
+// that body is not there to loot for anyone: the guid no longer resolves (TbRunTasks.cpp's invalid-target refusal), the body
+// despawned while the bot walked to it (the task's own "invalid-target: The object is gone."), the act's own "The object
+// cannot be looted by this bot (...)" when the body went between the walk and the act, its loot all taken (LootEmptyText:
+// BeginLootAct says it only for a corpse whose loot is looted, never for a bot without a loot view of it), or the order cannot
+// be taken at all because the body lies beyond AiPlayerbot.ReactDistance of the looter (too-far). A refusal on the loot rules
+// (another member's turn, no loot view for this bot, not tapped by the group) says nothing about another corpse of the entry
 // and keeps the guid: the next bot may still take it.
 constexpr const char* kLootGuidGoneText = "with that GUID is on the bot's map";
 constexpr const char* kLootHandleGoneText = "with that handle is on the group's map";
 constexpr const char* kLootActNoCorpseText = "The object cannot be looted by this bot (on its skip list";
 constexpr const char* kLootWalkGoneText = "invalid-target: The object is gone";
+constexpr const char* kLootTooFarText = "farther from the bot than AiPlayerbot.ReactDistance";
 inline bool LootCorpseUnusableText(const std::string& text)
 {
     return text.find(kLootEmptyText) != std::string::npos || text.find(kLootGuidGoneText) != std::string::npos ||
         text.find(kLootHandleGoneText) != std::string::npos || text.find(kLootActNoCorpseText) != std::string::npos ||
-        text.find(kLootWalkGoneText) != std::string::npos;
+        text.find(kLootWalkGoneText) != std::string::npos || text.find(kLootTooFarText) != std::string::npos;
 }
 
-// loot: the order named the row's own unit's corpse (Facts::lootCorpseGuid) and the answer says it is gone or empty. That
-// corpse was one of the entry's, not the plan's target on its own: the guid is dropped for the step and the row's
-// entry@point search (the plan's own target, another corpse of the entry at the point) is tried before the step gives up.
-// The rejected guid rides along as the order's skip token, so a body still lying at the point (its loot taken) is never
-// selected again ahead of another corpse of the entry. The bots tried are forgotten with the old target: another corpse is
-// another walk, and a bot that could not loot the first may take the second. Bounded like the plan's search always was: a
+// loot: the order named the row's own unit's corpse (Facts::lootCorpseGuid) and the answer says it is gone, empty or out of
+// the looter's reach. That corpse was one of the entry's, not the plan's target on its own: the guid is dropped for the step
+// and the row's entry@point search (the plan's own target, another corpse of the entry at the point) is tried before the step
+// gives up. The rejected guid rides along as the order's skip token, so a body still lying at the point (its loot taken) is
+// never selected again ahead of another corpse of the entry. The bots tried are forgotten with the old target: another corpse
+// is another walk, and a bot that could not loot the first may take the second. Bounded like the plan's search always was: a
 // refusal of the new target pauses at the end.
 inline void LootCorpseRejected(Run& r, const PlanStep& s, const std::string& answer)
 {
@@ -10731,8 +10734,8 @@ inline void LootCorpseRejected(Run& r, const PlanStep& s, const std::string& ans
     r.lootTried.clear();
     r.orderSent = false;
     EnterPhase(r, Phase::Begin);
-    r.note = "loot: the corpse of " + std::to_string(s.entry) + " read by its spawn is gone or empty (" + answer +
-        "): the plan's point is searched";
+    r.note = "loot: the corpse of " + std::to_string(s.entry) + " read by its spawn cannot be looted (gone, empty or out "
+        "of the looter's reach: " + answer + "): the plan's point is searched";
 }
 
 // The island escape (Zul'Farrak r3-19z20, kGoodPathMinYd). The glue's reading
@@ -26771,14 +26774,26 @@ inline void LootGivenUp(Run& r, const Facts& f, const PlanStep& s)
 }
 
 // loot: the corpse the row may use by guid, read by the glue from the row's own unit (Facts::lootCorpseGuid): the body is
-// within kLootCorpsePartyYd of the party (the lead bot) and the step is a loot row. False: the row's entry@point search
-// stands, and so it does for a corpse this step already answered gone or empty (lootCorpseRejectedGuid): that body held
-// nothing, another corpse of the entry at the plan's point is the row's to try.
-inline bool LootCorpseByGuid(const Run& r, const Facts& f, const PlanStep& s)
+// within kLootCorpsePartyYd of the party (the lead bot), the bot the order will name can take it (the host refuses a target
+// farther than AiPlayerbot.ReactDistance of that bot, Facts::moveReachYd), and the step is a loot row. False: the row's
+// entry@point search stands - the point the looter can walk to, where another corpse of the entry lies - and so it does for
+// a corpse this step already answered gone or empty (lootCorpseRejectedGuid): that body held nothing, another corpse of the
+// entry at the plan's point is the row's to try.
+inline bool LootCorpseByGuid(const Run& r, const Facts& f, const PlanStep& s, const std::string& bot)
 {
-    return s.kind == PlanStepKind::Loot && f.lootCorpseRead && f.lootCorpseGuid &&
-        f.lootCorpseGuid != r.lootCorpseRejectedGuid &&
-        ai::PlanDistance(f.lootCorpseX, f.lootCorpseY, f.lootCorpseZ, f.leadX, f.leadY, f.leadZ) <= kLootCorpsePartyYd;
+    if (s.kind != PlanStepKind::Loot || !f.lootCorpseRead || !f.lootCorpseGuid ||
+        f.lootCorpseGuid == r.lootCorpseRejectedGuid)
+        return false;
+    if (ai::PlanDistance(f.lootCorpseX, f.lootCorpseY, f.lootCorpseZ, f.leadX, f.leadY, f.leadZ) > kLootCorpsePartyYd)
+        return false;
+    // A body out of the looter's own reach is no target (the host refuses `too-far` and the row would pause): its position is
+    // unread, no limit stands (moveReachYd 0, the facts' other reach rules).
+    if (f.moveReachYd <= 0.0f)
+        return true;
+    for (const MemberFact& m : f.members)
+        if (m.name == bot)
+            return ai::PlanDistance(f.lootCorpseX, f.lootCorpseY, f.lootCorpseZ, m.x, m.y, m.z) <= f.moveReachYd;
+    return false;
 }
 
 // loot: the order for `bot` (and the status note for it). The boss corpse remembered from his step is
@@ -26798,7 +26813,7 @@ inline std::string LootOrderText(Run& r, const PlanStep& s, const std::string& b
         y = corpse->second.y;
         z = corpse->second.z;
     }
-    else if (LootCorpseByGuid(r, f, s))
+    else if (LootCorpseByGuid(r, f, s, bot))
     {
         guid = f.lootCorpseGuid;
         r.lootOrderCorpseGuid = guid; // the row's own read, not a remembered corpse: its answer may reject it
