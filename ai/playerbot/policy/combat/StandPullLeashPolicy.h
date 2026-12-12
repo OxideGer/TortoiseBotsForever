@@ -204,6 +204,7 @@ namespace ai
     // this slack: only a pack near that route holds the core chase; one elsewhere in the 60 yd read does not.
     constexpr float kStandLeashChaseSlackYd = 6.0f;
     constexpr std::uint32_t kStandLeashChaseReadMs = 250; // the supervision reads a running chase's route (a navmesh walk) this often per member
+    constexpr float kStandLeashFollowSlotYd = 1.0f;       // a member this close to its formation slot stands in it: no guarded walk
 
     // dmn-r11 (Codex r11 high 2): a launched guarded route is read again against the live idle packs this often, spline id or not (a
     // patrol walks into a later segment after the launch).
@@ -354,6 +355,10 @@ namespace ai
 
     // The pushes that get a point out of overlapping rings (the rings overlap; the step out and the ring clamp share it).
     constexpr int kStandLeashRingPushes = 6;
+
+    // A ring's step-out point is a point the member will walk to: the pushes give a 2D point only, so the member's own height answers
+    // unless the floor under it is this close; with no floor, no navmesh or no sight of it the member holds where it stands.
+    constexpr float kStandLeashStepOutDropYd = 2.0f;
 
     // Where a point inside a ring goes: pushed out along the ray from each ring's centre to the point, to the ring's clear radius (a
     // hair past the boundary against float rounding), unit by unit, repeated while another ring holds it. False: no clear point within

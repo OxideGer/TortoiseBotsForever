@@ -3362,7 +3362,7 @@ bool MovementAction::Follow(Unit* target, float distance, float angle)
     if (slotKnown && ai::StandLeashHoldsMember(ai, bot))
     {
         if (ai::StandLeashCoreChaseHeld(ai, bot, slotX, slotY, slotZ))
-            return StandLeashGuardedChase(target, distance, StandLeashSource::Follow);
+            return StandLeashGuardedFollow(slotX, slotY, slotZ);
     }
 
     if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE)
@@ -4112,6 +4112,41 @@ bool MovementAction::StandLeashGuardedChase(WorldObject* obj, float distance, St
     leashChaseGoalY = goalY;
     leashChaseGoalZ = goalZ;
     return moved;
+}
+
+// dmn-r10 follow: the native follow plans its own route, so a pack on its line refuses it; the walk that takes its place goes to the
+// formation slot the follow aimed for, never to the point on the member's side of the target (that dropped the slot, and a member
+// already within the follow distance on the wrong side reported arrival on every retry). Arrival is measured at the slot; a refused
+// route holds the member (true: no native follow starts, and the guarded walk is asked again on the next tick).
+bool MovementAction::StandLeashGuardedFollow(float slotX, float slotY, float slotZ)
+{
+    MotionMaster& mm = *bot->GetMotionMaster();
+    auto const generator = mm.GetCurrentMovementGeneratorType();
+    if (generator == CHASE_MOTION_TYPE || generator == FOLLOW_MOTION_TYPE)
+    {
+        mm.Clear();
+        mm.Clear(MOTION_SLOT_DEFAULT);
+        mm.MoveIdle(); // only the generator ends; the guarded walk below starts its own spline
+    }
+    float const dx = bot->GetPositionX() - slotX, dy = bot->GetPositionY() - slotY, dz = bot->GetPositionZ() - slotZ;
+    if (dx * dx + dy * dy + dz * dz <= ai::kStandLeashFollowSlotYd * ai::kStandLeashFollowSlotYd)
+    {
+        leashFollowGoalOn = false;
+        return true; // at its slot: nothing to walk
+    }
+    if (leashFollowGoalOn && !bot->IsStopped())
+    {
+        float const mx = slotX - leashFollowGoalX, my = slotY - leashFollowGoalY, mz = slotZ - leashFollowGoalZ;
+        if (mx * mx + my * my + mz * mz < 4.0f)
+            return true; // the walk to this slot is running and its route is supervised
+    }
+    LeashSourceScope const leashScope(*this, StandLeashSource::Follow);
+    bool const moved = MoveTo(bot->GetMapId(), slotX, slotY, slotZ, false, false, false, false, nullptr, true);
+    leashFollowGoalOn = moved;
+    leashFollowGoalX = slotX;
+    leashFollowGoalY = slotY;
+    leashFollowGoalZ = slotZ;
+    return true; // the slot is this member's goal: a refused route holds it here
 }
 
 bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
