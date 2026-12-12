@@ -16038,16 +16038,19 @@ static void TestFellProvenTable()
     CHECK(!FellRecovered(m));
 }
 
-// Issue #1248 review r5, HIGH: a point-budget-truncated switchback must never authorize the floor-fall teleport. The core
-// keeps a valid corridor it truncated at its point or polygon budget (a long or winding route, a switchback that first
-// leads away) with its real end short of the target and flags it INCOMPLETE. Read as a conclusive no-way, that truncated
-// answer could queue the bring (a summon walk that gained nothing) and a repeat of it could fire the teleport, walking a
-// bot off a usable route. Now that answer is inconclusive: it queues nothing and dispatches nothing.
-static void TestFellThroughTruncatedWayBackIsNoFall()
+// Live Stratholme (2026-12-12): a rogue fell through the road at z 129 -> 45, 82 yd under the lead bot, and stood there
+// dry and out of combat. The floor below the road is meshed, so every read of its way back was no proof of a fall
+// (NavWay::Truncated: the core's corridor cut short, and the host's probe finds the member standing on walkable ground),
+// the floor-fall gate never authorized the teleport, the run's summon of it was a walk that made no way, and the gather
+// paused at step 150 naming it. Now a member more than kFellDeepDzYd below the lead bot, dry and out of combat with no
+// fresh route back is the fall: the summon walk hands it to the far bring, and the bring goes out once the run has
+// watched it there for kFellWayGraceMs. No teleport before that window, and a fresh route back is still walked, never
+// brought.
+static void TestFellDeepBelowMeshedFloorIsBroughtAfterTheWindow()
 {
     namespace facts = TortoiseBots::run::facts;
     // The member stands 65 yd below the lead bot; the core's way back is a corridor it cut short and the host's own probe
-    // finds it on the mesh: no evidence, exactly like an unavailable query.
+    // finds it on the mesh: no off-mesh proof, exactly the live read.
     facts::PathObs truncated;
     truncated.valid = true;
     truncated.calculated = true;
@@ -16059,34 +16062,72 @@ static void TestFellThroughTruncatedWayBackIsNoFall()
     CHECK(kind == NavWay::Truncated && len == 0.0f);
     DungeonPlan plan;
     plan.steps = {PullStep(100.0f, {1})};
-    Facts f = Party(0);
-    f.reviveRouteReturn = true;
-    MemberFact rogue = Mem("Rogue", 66.0f, -65.0f);
-    rogue.x = 0.0f;
-    rogue.y = 66.0f;
-    rogue.pathLeadKind = kind;
-    f.members = {Mem("Tanky", 0.0f), rogue};
-    f.maxMemberYd = 66.0f;
-    // The summon walk that made no way is no floor fall on that read: the far bring never takes it. The walk stays as
-    // the bounded pending route check (the next read may prove the fall or find the switchback's route), and no bring
-    // is queued.
-    Run r = Start(&plan);
-    r.summonWalks["Rogue"] = Run::SummonWalk{SummonWalkBudgetMs(66.0f, kStragglerSettleMs), 66.0f};
-    UpdateSummonWalks(r, f, kTickMs);
-    CHECK(r.summonWalks.count("Rogue") == 1);
-    CHECK(r.summonFallPendingMs.count("Rogue") == 1);
-    CHECK(r.farBringDue.count("Rogue") == 0 && r.farBringFell.count("Rogue") == 0);
-    // A bring already queued (the member's way back read as no-path before it moved onto the switchback) is not fired on
-    // the truncated read either: no teleport off a route it can walk. It waits; the unread bound owns a read that never
-    // turns conclusive.
-    r.farBringDue.insert("Rogue");
-    r.farBringFell.insert("Rogue");
-    std::string order;
-    CHECK(FarBringPending(r, f));
-    CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
-    CHECK(r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1);
-    CHECK(r.farBringUnreadMs.count("Rogue") == 1);
-    CHECK(r.state == State::Running);
+    // The summon walk that made no way, on that read, with the member as the live run had it.
+    auto handoff = [&](Run& r, Facts& f, bool water, bool inCombat)
+    {
+        f = Party(0);
+        f.reviveRouteReturn = true;
+        MemberFact rogue = Mem("Rogue", 66.0f, -65.0f);
+        rogue.x = 0.0f;
+        rogue.y = 66.0f;
+        rogue.pathLeadKind = kind;
+        rogue.inWater = water;
+        rogue.inCombat = inCombat;
+        f.members = {Mem("Tanky", 0.0f), rogue};
+        f.maxMemberYd = 66.0f;
+        f.units = {Unit(7, 1, 50)};
+        r = Start(&plan);
+        r.summonWalks["Rogue"] = Run::SummonWalk{SummonWalkBudgetMs(66.0f, kStragglerSettleMs), 66.0f};
+        UpdateSummonWalks(r, f, kTickMs);
+    };
+    // The live read: dry and out of combat. The walk hands it to the far bring, which waits the window and then brings it.
+    {
+        Run r;
+        Facts f;
+        handoff(r, f, false, false);
+        CHECK(r.summonWalks.empty());
+        CHECK(r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1);
+        std::string order;
+        CHECK(FarBringPending(r, f));
+        CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty()); // the first read: no teleport
+        r.runMs = kFellWayGraceMs - kTickMs;
+        CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty()); // inside the window: still none
+        r.runMs = kFellWayGraceMs;
+        CHECK(FarBringTick(r, f, kTickMs, order));
+        CHECK(order == "bring Rogue");
+        CHECK(r.state == State::Running);
+    }
+    // The whole run: the gather waits for that bring instead of pausing on the member, and nothing pauses before it.
+    {
+        Run r;
+        Facts f;
+        handoff(r, f, false, false);
+        bool brought = false, paused = false;
+        for (int i = 0; i < 400 && !brought && !paused; ++i)
+        {
+            if (Tick(r, f) == "bring Rogue")
+                brought = true;
+            paused = r.state == State::Paused;
+        }
+        CHECK(brought && !paused);
+        CHECK(r.note.find("out of one walk's reach") != std::string::npos);
+    }
+    // In water the member may be diving under the party's floor: no depth rescue, no handoff.
+    {
+        Run r;
+        Facts f;
+        handoff(r, f, true, false);
+        CHECK(!FellDeepBelow(f.members[1]));
+        CHECK(r.farBringDue.count("Rogue") == 0 && r.farBringFell.count("Rogue") == 0);
+    }
+    // In a fight it is no fall to rescue either: no handoff.
+    {
+        Run r;
+        Facts f;
+        handoff(r, f, false, true);
+        CHECK(!FellDeepBelow(f.members[1]));
+        CHECK(r.farBringDue.count("Rogue") == 0 && r.farBringFell.count("Rogue") == 0);
+    }
 }
 
 // Issue #1248 item 2 (live strat-fall-2209 step 97): the rogue fell through the road (z 128 -> 62.9) at a pull's gather
@@ -16097,7 +16138,8 @@ static void TestFellThroughTruncatedWayBackIsNoFall()
 // alone is no fall, and neither is a long path: a member on a ramp or stairs down there (a complete path back, however
 // far round it switchbacks) is only detouring, a failed read taken before the member moved is no evidence, and one the
 // plan's own walk already moves is walking, not fallen. The blocks stay as today: a member merely lower, one above, a
-// raid, a real player in the party, or the revive return key off are no bring.
+// raid, a real player in the party, or the revive return key off are no bring. The depth rescue does not wait for an
+// off-mesh proof: a member this far below with no fresh route back is the fall after its window (FellDeepBelow).
 static void TestFellThroughMemberIsBroughtOutsideARegroup()
 {
     DungeonPlan plan;
@@ -16158,13 +16200,14 @@ static void TestFellThroughMemberIsBroughtOutsideARegroup()
     Outcome const switchback = run(-65.0f, false, false, true, true, 300.0f);
     CHECK(!switchback.brought && switchback.paused);
     CHECK(switchback.note.find("Rogue") != std::string::npos);
-    // A failed read taken before the member moved (past kFellWayFreshMs) is no evidence either: no teleport on it.
+    // A failed read taken before the member moved (past kFellWayFreshMs) is no immediate proof: no teleport on it, but a
+    // member 65 yd below, dry and out of combat with no route back is the depth rescue after its window (FellDeepBelow).
     Outcome const stale = run(-65.0f, false, false, true, false, 0.0f, true, kFellWayFreshMs + 1);
-    CHECK(!stale.brought && stale.paused);
-    // A member whose way back was never read: the height alone decides nothing.
+    CHECK(stale.brought && stale.running && !stale.paused);
+    // A member whose way back was never read: the same depth rescue, after the same window.
     Outcome const unread = run(-65.0f, false, false, true, false, 0.0f, false);
-    CHECK(!unread.brought && unread.paused);
-    // Merely lower than the lead bot (under kFellThroughDzYd): today's ladder and pause, no bring.
+    CHECK(unread.brought && unread.running && !unread.paused);
+    // Merely lower than the lead bot (under kFellDeepDzYd): today's ladder and pause, no bring.
     Outcome const lower = run(-15.0f, false, false, true);
     CHECK(!lower.brought && lower.paused);
     CHECK(lower.note.find("Rogue") != std::string::npos);
@@ -16318,9 +16361,10 @@ static void TestFellThroughHandoffRevalidatedBeforeTheBring()
 
 // Issue #1248 review r4, HIGH: a queued floor-fall bring whose way back the navigation stops answering could stall the
 // gather for ever. FarBringPending keeps the gather's ceiling waiting on the bring, but FarBringTick dispatches only on
-// a fresh conclusive no-way, so an unreadable (or stale) read consumed no retry, reached no cap and paused nothing. Now
-// the wait is bounded (kFellWayGraceMs, counted from the first tick the queued bring stood on such a read) and the run
-// pauses naming the member and the route check that did not answer.
+// a fresh conclusive no-way (or, for a member deep below, dry and out of combat, after the depth window), so an
+// unreadable (or stale) read consumed no retry, reached no cap and paused nothing. Now the wait is bounded
+// (kFellWayGraceMs, counted from the first tick the queued bring stood on such a read) and the run pauses naming the
+// member and the route check that did not answer.
 static void TestFellThroughUnreadWayBackIsBounded()
 {
     DungeonPlan plan;
@@ -16339,9 +16383,11 @@ static void TestFellThroughUnreadWayBackIsBounded()
     UpdateSummonWalks(r, f, kTickMs);
     CHECK(r.summonWalks.empty());
     CHECK(r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1);
-    // The navigation stops answering for the member's own way back (no query, a failed calculation, a fallback): no
-    // teleport can fire on that. Before the fix the gather's ceiling waited on the bring for ever.
+    // The navigation stops answering for the member's own way back (no query, a failed calculation, a fallback) and the
+    // member stands in water, so the depth rescue never takes it: no teleport can fire on that. Before the fix the
+    // gather's ceiling waited on the bring for ever.
     f.members[1].pathLeadKind = NavWay::Truncated;
+    f.members[1].inWater = true;
     std::uint64_t const queuedAt = r.runMs;
     bool paused = false;
     for (int i = 0; i < 400 && !paused; ++i)
@@ -16399,10 +16445,11 @@ static void TestFellThroughAnotherCopyKeepsTheBring()
     CHECK(order == "bring Rogue");
 }
 
-// Issue #1248 r8: through the real handoff and the real dispatch, every way-back kind that is not one of the two proofs
-// queues nothing and teleports nothing, and the fall handoff stays pending (the walk kept, a queued entry kept) until a
-// proof, a route or the grace decides it. A member whose read is a proof is the one that is brought.
-static void TestFellThroughOnlyAProofIsBrought()
+// Issue #1248 r8, and the depth rescue: through the real handoff and the real dispatch, a fresh route ends the walk (the
+// ladder carries on) and every other read of a member this far below the lead bot hands it, tagged, to the far bring. The
+// off-mesh proof fires the bring at once; any other read (the meshed floor under a dungeon's road included) fires it only
+// once the run has watched the member there for kFellWayGraceMs, so no teleport goes out on the first read.
+static void TestFellDeepBelowHandoffAndDispatchTable()
 {
     DungeonPlan plan;
     plan.steps = {PullStep(100.0f, {1})};
@@ -16411,6 +16458,7 @@ static void TestFellThroughOnlyAProofIsBrought()
                             NavWay::Truncated,       NavWay::Reaches,   NavWay::CompleteNoPath, NavWay::MemberOffMesh};
     for (NavWay kind : kinds)
     {
+        bool const route = kind == NavWay::Reaches;
         bool const proof = kind == NavWay::MemberOffMesh;
         Run r = Start(&plan);
         Facts f = Party(0);
@@ -16424,31 +16472,27 @@ static void TestFellThroughOnlyAProofIsBrought()
         f.maxMemberYd = 66.0f;
         r.summonWalks["Rogue"] = Run::SummonWalk{SummonWalkBudgetMs(66.0f, kStragglerSettleMs), 66.0f};
         UpdateSummonWalks(r, f, kTickMs);
-        // The handoff: a proof queues the tagged bring; a route ends the walk (the ladder carries on); anything else keeps
-        // the walk pending and queues nothing.
-        CHECK((r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1) == proof);
-        if (kind == NavWay::Reaches)
+        // The handoff: a route ends the walk (the ladder carries on); every other read hands the member over, tagged.
+        CHECK((r.farBringDue.count("Rogue") == 1 && r.farBringFell.count("Rogue") == 1) == !route);
+        if (route)
+        {
             CHECK(r.summonWalks.empty() && r.summonFallPendingMs.empty());
-        else if (!proof)
-            CHECK(r.summonWalks.count("Rogue") == 1 && r.summonFallPendingMs.count("Rogue") == 1);
-        // The dispatch: a queued fall entry fires only on a proof. Anything else leaves it queued and pending, and no
-        // order goes out.
-        r.farBringDue.insert("Rogue");
-        r.farBringFell.insert("Rogue");
+            continue;
+        }
+        CHECK(r.summonWalks.empty());
         std::string order;
-        bool const fired = FarBringTick(r, f, kTickMs, order);
         if (proof)
         {
-            CHECK(!order.empty());
+            CHECK(FarBringTick(r, f, kTickMs, order) && order == "bring Rogue");
+            continue;
         }
-        else
-        {
-            CHECK(!fired && order.empty());
-            CHECK(r.state == State::Running);
-            // A route to the member is a recovery and drops the entry; every inconclusive kind keeps it pending.
-            CHECK((r.farBringDue.count("Rogue") == 1) == (kind != NavWay::Reaches));
-            CHECK(FarBringPending(r, f) == (kind != NavWay::Reaches));
-        }
+        // No off-mesh proof: nothing inside the window, the bring after it.
+        CHECK(!FarBringTick(r, f, kTickMs, order) && order.empty());
+        CHECK(r.state == State::Running);
+        CHECK(FarBringPending(r, f));
+        r.runMs = kFellWayGraceMs;
+        CHECK(FarBringTick(r, f, kTickMs, order));
+        CHECK(order == "bring Rogue");
     }
 }
 
@@ -16472,6 +16516,7 @@ static void TestFellThroughUnknownReadAtExpiryStaysPending()
         rogue.x = 0.0f;
         rogue.y = 66.0f;
         rogue.pathLeadKind = NavWay::Truncated; // an inconclusive read: no query, a limit hit, a fallback ...
+        rogue.inWater = true; // no depth rescue for a swimming member: the walk stays the pending route check
         f.members = {Mem("Tanky", 0.0f), rogue};
         f.maxMemberYd = 66.0f;
         r.summonWalks["Rogue"] = Run::SummonWalk{SummonWalkBudgetMs(66.0f, kStragglerSettleMs), 66.0f};
@@ -16490,7 +16535,8 @@ static void TestFellThroughUnknownReadAtExpiryStaysPending()
         UpdateSummonWalks(r, f, kTickMs);
         CHECK(r.summonWalks.count("Rogue") == 1);
         CHECK(r.farBringDue.empty() && r.farBringFell.empty());
-        // The next refresh proves the fall: the kept walk is handed over, tagged, and its clock goes.
+        // The next refresh finds it on dry land off the mesh: the kept walk is handed over, tagged, and its clock goes.
+        f.members[1].inWater = false;
         f.members[1].pathLeadKind = NavWay::MemberOffMesh;
         UpdateSummonWalks(r, f, kTickMs);
         CHECK(r.summonWalks.empty());
@@ -70732,13 +70778,13 @@ int main()
     TestConfirmOffMeshTable();
     TestUnreachableRequeueClearsTheFallTag();
     TestWayCacheTable();
-    TestFellThroughTruncatedWayBackIsNoFall();
+    TestFellDeepBelowMeshedFloorIsBroughtAfterTheWindow();
     TestFellThroughMemberIsBroughtOutsideARegroup();
     TestFellThroughHandoffRevalidatedBeforeTheBring();
     TestFellThroughUnreadWayBackIsBounded();
     TestFellThroughAnotherCopyKeepsTheBring();
     TestFellThroughUnknownReadAtExpiryStaysPending();
-    TestFellThroughOnlyAProofIsBrought();
+    TestFellDeepBelowHandoffAndDispatchTable();
     TestNearWipeSurvivorWithAttackersIsBroughtAtOnce();
     TestStandPullWipeReturnsToTheStand_1104();
     TestPlainPullWipeKeepsTodaysWayBack_1104();
