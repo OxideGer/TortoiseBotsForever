@@ -434,11 +434,16 @@ namespace ai
 
     // `recordedSource` is the source of the move whose spline the record holds (Codex r9): a hazard step-out is no guarded walk, and it
     // replaces the walk it interrupts: the record ends with it, the hazard is never stopped by the guard it is exempt from.
+    // `moveAlive` (Codex r15 high): the core's point generator still owns the move. It stops its spline when the member is rooted or casting
+    // and launches a NEW spline to the same destination when that clears, so a finalized spline under a live generator is a pause, not an
+    // end: the record is kept (Keep, nothing to judge while it stands), and the resumed spline is judged like any replacement.
     inline StandLeashRouteCheck StandLeashRouteRecheck(StandLeashPhase phase, bool splineFinalized, bool sameSpline,
-        StandLeashSource recordedSource = StandLeashSource::PointMove)
+        StandLeashSource recordedSource = StandLeashSource::PointMove, bool moveAlive = false)
     {
-        if (phase == StandLeashPhase::Off || splineFinalized || recordedSource == StandLeashSource::Hazard)
+        if (phase == StandLeashPhase::Off || recordedSource == StandLeashSource::Hazard)
             return StandLeashRouteCheck::Forget;
+        if (splineFinalized)
+            return moveAlive ? StandLeashRouteCheck::Keep : StandLeashRouteCheck::Forget;
         return sameSpline ? StandLeashRouteCheck::Keep : StandLeashRouteCheck::Judge;
     }
 

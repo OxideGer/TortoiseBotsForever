@@ -519,6 +519,28 @@ bool ai::StandLeashCoreChaseHeld(PlayerbotAI* ai, Player* bot, WorldObject* targ
     return StandLeashRouteHeld(leash, f);
 }
 
+// Codex r15 high: the host's walk-backs (the stand leash's, the fight tether's) go through the same idle-pack route guard as every other
+// walk of a member under the leash: the navmesh route to the point must not pass an idle pack's aggro radius, or the walk is not made
+// (the member holds where it stands). False with no leash holding the member.
+bool ai::StandLeashWalkBackVetoed(PlayerbotAI* ai, Player* bot, float x, float y, float z)
+{
+    if (!StandLeashHoldsMember(ai, bot))
+        return false;
+    WorldPosition const from(bot);
+    WorldPosition const to(bot->GetMapId(), x, y, z);
+    std::vector<WorldPosition> const route = from.GetPathTo(to, bot);
+    if (route.size() < 2)
+        return StandLeashRouteUnstated(ai, bot, StandLeashSource::LeashWalk);
+    return StandLeashRouteVetoed(ai, bot, StandLeashSource::LeashWalk, route);
+}
+
+// ... and the point move it starts is recorded like a guarded launch: the supervision judges the spline the core's point generator launches
+// (and the one it launches again after a root or a cast), against the live idle packs.
+void ai::StandLeashWalkBackRemember(Player* bot)
+{
+    StandLeashRouteRemember(bot, StandLeashSource::LeashWalk);
+}
+
 bool ai::StandLeashRouteGuardOn(PlayerbotAI* ai, Player* bot, StandLeashSource source)
 {
     return source != StandLeashSource::Hazard && StandLeashHoldsMember(ai, bot);
@@ -694,7 +716,8 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
     if (StandLeashRead(ai, bot, leash, tankFighting, isLead) && !isLead)
         phase = StandLeashPhaseOf(leash, tankFighting);
     uint32 const current = bot->movespline->GetId();
-    switch (StandLeashRouteRecheck(phase, bot->movespline->Finalized(), current == it->second.splineId, it->second.source))
+    bool const moveAlive = bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE;
+    switch (StandLeashRouteRecheck(phase, bot->movespline->Finalized(), current == it->second.splineId, it->second.source, moveAlive))
     {
         case StandLeashRouteCheck::Forget:
             routes.erase(it);
@@ -702,8 +725,8 @@ void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)
         case StandLeashRouteCheck::Keep:
             // dmn-r11 (Codex r11 high 2): the same spline is read again against the live idle packs on a bounded cadence: a patrol that
             // walks into a later segment after the launch is no route the launch approved.
-            if (WorldTimer::getMSTime() - it->second.checkedMs < kStandLeashRouteRecheckMs)
-                return;
+            if (bot->movespline->Finalized() || WorldTimer::getMSTime() - it->second.checkedMs < kStandLeashRouteRecheckMs)
+                return; // a paused move (rooted, casting: the generator resumes with a new spline) has no route to read until it does
             it->second.checkedMs = WorldTimer::getMSTime();
             break;
         case StandLeashRouteCheck::Judge:

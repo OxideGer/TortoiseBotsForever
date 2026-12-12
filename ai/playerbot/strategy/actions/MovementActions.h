@@ -83,6 +83,9 @@ namespace ai
     // any other spline that replaces it with the same guard and stops one that fails it.
     void StandLeashRouteRemember(Player* bot, StandLeashSource source);
     void StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot);
+    // The host's walk-backs (TbOrders.cpp): refused when the route to the point passes an idle pack; the move they start is recorded.
+    bool StandLeashWalkBackVetoed(PlayerbotAI* ai, Player* bot, float x, float y, float z);
+    void StandLeashWalkBackRemember(Player* bot);
     // dmn-r10 (Codex r10): the ONE gate of the core chase (MoveChase: its generator plans and re-plans its own route, which no guard
     // reads). True while a leash holds the member with an idle pack near the straight line to `target` (aggro radius plus
     // kStandLeashChaseSlackYd; no target: any idle unit in the read): no core chase or follow starts or goes on (ChaseTo walks the

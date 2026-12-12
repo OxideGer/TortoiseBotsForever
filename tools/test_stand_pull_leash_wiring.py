@@ -588,7 +588,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("record.source = source;", remember)
         self.assertIn("bot->movespline->GetId()", remember)
         sup = body(REACH, "void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)")
-        self.assertIn("StandLeashRouteRecheck(phase, bot->movespline->Finalized(), current == it->second.splineId, it->second.source)", sup)
+        self.assertIn("StandLeashRouteRecheck(phase, bot->movespline->Finalized(), current == it->second.splineId, it->second.source, moveAlive)", sup)
         self.assertIn("case StandLeashRouteCheck::Judge:", sup)
         self.assertIn("StandLeashRouteVetoed(ai, bot, StandLeashSource::PointMove, route)", sup)   # the same guard
         self.assertIn("route.emplace_back(bot);", sup)                       # the member's own start first
@@ -746,6 +746,24 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         fn = body(self.MOVE, "bool MovementAction::StepDownOffLedge(Unit* target)", "\n}\n")
         launch = fn.index("init.Launch();")
         self.assertIn("if (ai::StandLeashRouteGuardOn(ai, bot, leashSource))\n        ai::StandLeashRouteRemember(bot, leashSource);", fn[launch:launch + 600])
+
+    def test_host_walk_backs_take_the_idle_pack_guard(self):
+        # Codex r15 high 1: the leash's and the tether's walk backs are guarded walks.
+        for start in ("bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)", "void SuperviseFightTether(Player* bot, PlayerbotAI* ai, bool leashWalked)"):
+            fn = body(ORDERS, start, "\n}\n")
+            veto = fn.index("ai::StandLeashWalkBackVetoed(ai, bot, wx, wy, wz)")
+            self.assertLess(veto, fn.index("MovePointCompat("))
+            self.assertLess(fn.index("MovePointCompat("), fn.index("ai::StandLeashWalkBackRemember(bot);"))
+        glue = body(REACH, "bool ai::StandLeashWalkBackVetoed(PlayerbotAI* ai, Player* bot, float x, float y, float z)", "\n}\n")
+        self.assertIn("from.GetPathTo(to, bot)", glue)
+        self.assertIn("StandLeashRouteVetoed(ai, bot, StandLeashSource::LeashWalk, route)", glue)
+
+    def test_paused_point_move_keeps_its_guard_record(self):
+        # Codex r15 high 2: a rooted / casting member's point generator resumes with a new spline: the record outlives the finalized one.
+        sup = body(REACH, "void ai::StandLeashRouteSupervise(PlayerbotAI* ai, Player* bot)")
+        self.assertIn("GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE;", sup)
+        self.assertIn("bot->movespline->Finalized() || WorldTimer::getMSTime() - it->second.checkedMs < kStandLeashRouteRecheckMs", sup)
+        self.assertIn("return moveAlive ? StandLeashRouteCheck::Keep : StandLeashRouteCheck::Forget;", POLICY)
 
 
 if __name__ == "__main__":

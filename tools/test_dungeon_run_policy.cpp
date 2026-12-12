@@ -45865,6 +45865,19 @@ static void TestStandLeashGuardedRouteObject()
             CHECK(ai::StandLeashRouteRecheck(phase, false, false, source) == StandLeashRouteCheck::Judge);
         }
     }
+    // Codex r15 high: a finalized spline under a live point generator is a pause (rooted, casting), not an end: the record is kept, and the
+    // spline the generator launches on resume is judged like any replacement. A finished move (no generator) and a hazard step-out end it.
+    for (StandLeashPhase phase : { StandLeashPhase::Window, StandLeashPhase::Fight })
+    {
+        for (bool same : { true, false })
+        {
+            CHECK(ai::StandLeashRouteRecheck(phase, true, same, ai::StandLeashSource::PointMove, true) == StandLeashRouteCheck::Keep);
+            CHECK(ai::StandLeashRouteRecheck(phase, true, same, ai::StandLeashSource::PointMove, false) == StandLeashRouteCheck::Forget);
+            CHECK(ai::StandLeashRouteRecheck(phase, true, same, ai::StandLeashSource::Hazard, true) == StandLeashRouteCheck::Forget);
+        }
+        CHECK(ai::StandLeashRouteRecheck(phase, false, false, ai::StandLeashSource::LeashWalk, true) == StandLeashRouteCheck::Judge);  // the resumed spline
+    }
+    CHECK(ai::StandLeashRouteRecheck(StandLeashPhase::Off, true, true, ai::StandLeashSource::PointMove, true) == StandLeashRouteCheck::Forget);
     CHECK(ai::StandLeashRouteRecheck(StandLeashPhase::Off, false, true) == StandLeashRouteCheck::Forget);
     CHECK(ai::StandLeashRouteRecheck(StandLeashPhase::Off, false, false) == StandLeashRouteCheck::Forget);
     // Codex r8 medium: the swim hand-off's first leg starts at the swimmer's actual 3D position; a first waypoint on the same ground spot is
