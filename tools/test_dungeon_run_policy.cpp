@@ -44034,7 +44034,7 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         CHECK(Resume(r));
         bool pulled = true;
         lap(r, f, 300, pulled); // #1248: the gate is back: the patroller out of shot is waited for, never pulled plain
-        CHECK(!pulled && r.state == State::Running);
+        CHECK(!pulled && r.state == State::Paused && r.note.find("cannot be shot from the stand") != std::string::npos); // its lap ran out: paused again
         std::uint32_t waited = 0;
         DungeonPlan plain = PatrolPullPlan();
         Run p = Start(&plain, 1);
