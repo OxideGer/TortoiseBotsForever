@@ -29895,7 +29895,7 @@ inline const UnitFact* GuardTarget(const Run& r, const Facts& f)
     // held do not stay on the healers (ZG walk 22 test2 r4 step 99: the Mad Voidwalkers went to nobody once the
     // main tank died). Nobody's stand: no guard return; the engage on arrival is the acting off-tank's (EngageTarget).
     if (!f.leadAlive)
-        return RaidTrashOffTanks(r, f) ? GuardPick(f, 0.0f, &r, &r, true) : nullptr;
+        return RaidTrashOffTanks(r, f) ? GuardPick(f, 0.0f, &r, &r, true, false, RestWatch(r, f)) : nullptr;
     // Watching: fightOrders too, so a refill (guardOrders and engageOrders back
     // to 0) does not end the watch the earlier orders started.
     if (!f.leadIsTank ||
@@ -30983,14 +30983,11 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
     // healer guard adds only healer adds on top: the pick is narrowed to healer adds only while the lead bot lives (ZG
     // walk 22: a mob on a dps went to nobody once the lead bot died).
     bool const trashGuardOn = !hold && RaidHealerGuardOn(r, f, true);
-    // On the rest row's own watch the replacements keep its leash and pack rule, and a replacement the rule refuses leaves the safe pick.
+    // On the rest row's own watch the replacements keep its leash and pack rule. The healer guard's veto stands as on any row:
+    // an add the ranged dps cover or the run holds yields no pick (never the original one back, which would double-assign it).
     bool const restWatchOn = RestWatch(r, f);
     if (trashGuardOn && u && f.leadAlive)
-    {
-        const UnitFact* const healerAdd = GuardPickHealerAdd(r, f, restWatchOn);
-        if (healerAdd || !restWatchOn)
-            u = healerAdd;
-    }
+        u = GuardPickHealerAdd(r, f, restWatchOn);
     else if (trashGuardOn && u && u->victimHealer)
         if (const UnitFact* const loose = GuardPick(f, 0.0f, &r, &r, true, true, restWatchOn))
             u = loose;

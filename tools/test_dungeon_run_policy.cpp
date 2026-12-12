@@ -63117,6 +63117,24 @@ static void TestRestRowUnvisitedEarlierPackAndHealerFallbackLeash()
     }
 }
 
+// A raid's trash fight on a rest row with the lead bot dead: the off-tanks' pick keeps the rest watch's 25 yd leash too.
+static void TestRestRowDeadLeadRaidPickKeepsTheLeash()
+{
+    DungeonPlan plan = RestFullPlan();
+    Run r = Start(&plan);
+    Facts f = RestFightParty();
+    f.raid.on = true;
+    f.raid.offTanksAlive = {"Offtank"};
+    f.leadAlive = false;
+    f.anyInCombat = true;
+    UnitFact mob = Hitter(6, 11794, 30.0f, false);
+    f.partyAttackers = {mob};
+    CHECK(RaidTrashOffTanks(r, f));
+    CHECK(GuardTarget(r, f) == nullptr);
+    f.partyAttackers[0].distLead = 20.0f;
+    CHECK(GuardTarget(r, f) == &f.partyAttackers[0]);
+}
+
 // Phase::Rest is also entered on pull and boss rows (a pre-pull rest, the healer-mana hold): only a rest/wait row's own kind
 // puts the tank on the guard, so those rows keep their guard (a tank not on stay is not drawn off by a mob on the party).
 static void TestRestPhaseOnAPullOrBossRowDoesNotDrawTheTank()
@@ -68363,6 +68381,7 @@ int main()
     TestRestRowFightTankTakesTheMobOnTheParty();
     TestRestPhaseOnAPullOrBossRowDoesNotDrawTheTank();
     TestRestRowLeashIsOnlyTheRestWatch();
+    TestRestRowDeadLeadRaidPickKeepsTheLeash();
     TestRestRowUnvisitedEarlierPackAndHealerFallbackLeash();
     TestRestRowFightLeavesAnIdlePackAlone();
     TestRestRowFightNoChaseOfARunnerIntoItsPack();
