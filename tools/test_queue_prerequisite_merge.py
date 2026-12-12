@@ -152,7 +152,7 @@ class QueuePrerequisiteMergeTest(unittest.TestCase):
         engine = ENGINE_CPP.read_text()
         walk = function_body(engine, "bool Engine::DoNextAction(")
         self.assertIn("bool skipPrerequisites = basket->isSkipPrerequisites();", walk)
-        self.assertIn('MultiplyAndPush(actionNode->getPrerequisites(), relevance + 0.02, false, event, "prereq")', walk)
+        self.assertIn('MultiplyAndPush(prerequisites, relevance + 0.02, false, event, "prereq")', walk)
         self.assertIn("PushAgain(actionNode, relevance + 0.01, event);", walk)
         # The prerequisite runs before the possibility check, and a tick ends
         # on the first executed action.

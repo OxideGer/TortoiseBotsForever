@@ -25,7 +25,7 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
         basket->restoreLent();
     // A command or explicit order takes the entry against the chain's own relevance, not the transient loan's, and
     // only when it outranks it: an order that loses leaves this tick's loan standing.
-    bool const order = action->getOrigin() == Origin::Command || action->getOrigin() == Origin::Explicit;
+    bool const order = IsOrderOrigin(action->getOrigin());
     if (basket->isLent() && order && basket->getOwnRelevance() < action->getRelevance())
         basket->restoreLent();
     // A chain, command or explicit request carries its own relevance and event: record them as the entry's own.
@@ -37,7 +37,11 @@ static void MergeIntoEntry(ActionBasket* basket, ActionBasket* action)
         else
             basket->noteOwnRequest(action->getRelevance(), action->getEvent());
     }
-    if (basket->getRelevance() < action->getRelevance())
+    // A borrowed push reaches the entry on the lending entry's rank. That rank is no claim on an order: when the
+    // request behind the loan ranks no higher than the order, the order keeps the entry, its event and its origin.
+    bool const orderKeepsEntry = action->isBorrowed() && IsOrderOrigin(basket->getOrigin()) &&
+                                 action->getFallbackRelevance() <= basket->getRelevance();
+    if (!orderKeepsEntry && basket->getRelevance() < action->getRelevance())
     {
         // A trigger or default request lends its relevance and event to a chain-owned entry only while it keeps
         // re-pushing (a tick without the refresh puts the chain's own back, Engine::RevalidateQueue).
@@ -193,7 +197,14 @@ void Queue::MarkLoan(QueuePushInfo const& info, float pushedRelevance, float own
             entry->markLoan(ownRelevance, ownEvent, tick);
     }
     else if (info.raised)
-        entry->markLoan(info.priorRelevance, info.priorEvent, tick);
+    {
+        // The entry falls back to the stronger of its prior own request and the borrowed push's: a chain that asked
+        // for this action at a higher rank than the pushing chain keeps its rank and event past the loan.
+        if (info.priorRelevance < ownRelevance)
+            entry->markLoan(ownRelevance, ownEvent, tick);
+        else
+            entry->markLoan(info.priorRelevance, info.priorEvent, tick);
+    }
 }
 
 ActionNode* Queue::Pop(ActionBasket* action)

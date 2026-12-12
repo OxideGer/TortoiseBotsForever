@@ -39,7 +39,8 @@ public:
     ActionBasket* Peek();
     // A request pushed from a lent entry (prerequisite, retry) carries the loan, but only into the entry that push created
     // or raised and that is not already on loan: an entry another chain or trigger owns is left alone. The fallback is
-    // the lending entry's own state for a created entry, the entry's prior state for a raised one.
+    // the lending entry's own state for a created entry, the stronger of the entry's prior state and the lending entry's
+    // own for a raised one.
     void MarkLoan(QueuePushInfo const& info, float pushedRelevance, float ownRelevance, const Event& ownEvent, uint32_t tick);
 	int Size();
 	void RemoveExpired();
