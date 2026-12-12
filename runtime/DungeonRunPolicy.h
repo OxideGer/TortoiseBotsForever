@@ -20711,6 +20711,12 @@ inline void StartWalkBack(Run& r, const Facts& f, bool deferRetryAbandoned = fal
     bool const standPending = standLatched || (r.standRefused && standRow != static_cast<std::size_t>(-1));
     if (standPending)
         r.standArrivalOwed = true; // the walk back (or its refusal) may end short of the stand: StandArrivalGate
+    // #1248 follow-up: every recovery walk back (a wipe's, a revive away's, a whole-party stop's, a resume's) owes the
+    // party's arrival at the row's selected stand, whatever the distance: the walk replays move points only, so it ends
+    // at the waypoint before a rest or hold stand, and no pull goes out from there (StandArrivalGate). The latch is set
+    // here rather than at the callers so a walk that schedules nothing (the lead bot already on the waypoint) owes it too.
+    if (standRow != static_cast<std::size_t>(-1))
+        r.standArrivalOwed = true;
     // A stand row with no walk point of the run's own (a rest or hold row right before a pull the run was placed on) can
     // not be walked to: a refusal of it is resolved here, before the no-waypoint exit below hands the pull back.
     bool const noWalkPoint = ReturnStandWalkPoint(r) == static_cast<std::size_t>(-1);
@@ -22835,9 +22841,16 @@ inline bool StandArrivalGate(Run& r, const Facts& f, std::uint32_t dt, std::stri
         r.standArrivalMs = 0;
         return false;
     }
-    if (!f.leadAlive)
-        return false;
     const PlanStep& stand = r.plan->steps[idx];
+    if (!f.leadAlive)
+    {
+        // #1248 follow-up: a dead lead bot can neither walk to the stand nor pull from it. The debt waits for the regroup
+        // that brings it back, and the row never goes on to its pull meanwhile; the walk's own clock is a living lead
+        // bot's, so it does not run down here.
+        r.note = "walk back: the party goes to the stand of step " + std::to_string(idx + 1) +
+            " once the lead bot is up";
+        return true;
+    }
     float const yd = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, stand.x, stand.y, stand.z);
     if (yd <= kHoldReturnYd)
     {
