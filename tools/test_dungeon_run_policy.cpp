@@ -4537,6 +4537,17 @@ static void TestWaterReleaseShallowSwimmerAtTheEdge()
     Facts swimming = f;
     swimming.leadZ = -33.0f;
     CHECK(!UnitOutOfReachInLiquid(swimming, fish));
+    // The shallow margin is a dry-ground party's. A member in the water swims down to the swimmer it would call out of reach,
+    // so with anyone in the water only the deep rule holds.
+    Facts inWater = f;
+    inWater.members[0].inWater = true; // the warrior swims in the fish's own pool, fighting another fish
+    CHECK(!UnitOutOfReachInLiquid(inWater, fish));
+    UnitFact deepFish = fish;
+    deepFish.z = -36.2f; // more than kDeepUnitYd under the lead bot: the old rule still lets it go
+    CHECK(UnitOutOfReachInLiquid(inWater, deepFish));
+    Facts leadSwims = f;
+    leadSwims.leadInWater = true;
+    CHECK(!UnitOutOfReachInLiquid(leadSwims, fish));
     std::uint32_t const graceTicks = kUnattackableGraceMs / kTickMs;
     auto atCeiling = [&](const UnitFact& unit)
     {
@@ -4556,6 +4567,16 @@ static void TestWaterReleaseShallowSwimmerAtTheEdge()
         Tick(released, shallowFight);
     CHECK(released.state == State::Running && released.unattackableFight && !released.fighting &&
           released.waterReleased.count(fish.guid) == 1);
+    // The same fish with a member in the water: no release and no grace, and the ceiling pauses naming the depth.
+    Facts wetFight = f;
+    wetFight.engagedUnits = {fish};
+    wetFight.members[0].engaged = {fish};
+    wetFight.members[0].inWater = true;
+    Run wet = atCeiling(fish);
+    for (int i = 0; i < 20 && wet.state != State::Paused; ++i)
+        Tick(wet, wetFight);
+    CHECK(wet.state == State::Paused && wet.waterReleased.empty());
+    CHECK(wet.note.find("[water release refused: a party member is in the water") != std::string::npos);
     // The unit at the surface is held as before, and the pause names why the release was refused.
     Facts surfaceFight = f; // the same party read, the unit at the surface
     surfaceFight.engagedUnits = {atSurface};

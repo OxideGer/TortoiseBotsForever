@@ -1839,6 +1839,10 @@ struct MemberFact
     // says whether the member is losing the fight it is in. Unread: 100.
     std::uint32_t healthPct = 100;
     float dz = 0.0f;        // signed height difference to the lead bot (below is negative; another floor)
+    // In the water or under it now (Player::IsInWater / IsUnderwater, the lead bot's own read): a member in the water can swim
+    // down to what a party on dry ground cannot reach, so the water release's shallow margin holds only while nobody is in it
+    // (BelowPartyReach, PartyInTheWater). Unread: false.
+    bool inWater = false;
     // It is seated (a meal or drink aura up, or its stand state is not stand): a member revived away from the lead waits
     // for its drink to end before the bring (ReviveBringTick, kReviveBringStandMs at most). Unread: false (standing).
     bool resting = false;
@@ -14582,18 +14586,40 @@ inline bool UnitDeepUnderWater(const Facts& f, const UnitFact& u)
 }
 
 // Where a unit in liquid is under the party: more than kDeepUnitYd below the lead bot, or, with the lead bot above the
-// liquid's surface there (on the edge or a ledge; a lead bot in the water reaches what is within kDeepUnitYd of it), more
-// than kShallowSwimmerYd under that surface: a swimmer that stays that far under the surface is out of reach of a party
-// standing on dry ground, whatever its height against the lead bot (Blackfathom Deeps step 335: the Deep Pool Threshfin 4827
-// held three ceilings at the pool's edge with no loss and no hp lost on it). A unit at the surface (M2) is still a fight.
+// liquid's surface there (on the edge or a ledge; a lead bot in the water reaches what is within kDeepUnitYd of it) and no
+// party member in the water, more than kShallowSwimmerYd under that surface: a swimmer that stays that far under the surface
+// is out of reach of a party standing on dry ground, whatever its height against the lead bot (Blackfathom Deeps step 335:
+// the Deep Pool Threshfin 4827 held three ceilings at the pool's edge with no loss and no hp lost on it). A member in the
+// water swims down to it, so then only the deep rule holds. A unit at the surface (M2) is still a fight.
 constexpr float kShallowSwimmerYd = 2.0f;
+
+// A party member in the water now (the lead bot's own read, every member's): the party the shallow margin above assumes.
+inline bool PartyInTheWater(const Facts& f)
+{
+    if (f.leadInWater)
+        return true;
+    for (const MemberFact& m : f.members)
+        if (m.inWater)
+            return true;
+    return false;
+}
+
+// More than kShallowSwimmerYd under the surface, with the lead bot above it there: the shallow margin alone.
+inline bool UnderTheShallowMargin(const Facts& f, const UnitFact& u, float surface)
+{
+    return f.leadZ >= surface && u.z < surface - kShallowSwimmerYd;
+}
+
 inline bool BelowPartyReach(const Facts& f, const UnitFact& u, float surface)
 {
-    return u.z < f.leadZ - kDeepUnitYd || (f.leadZ >= surface && u.z < surface - kShallowSwimmerYd);
+    if (u.z < f.leadZ - kDeepUnitYd)
+        return true;
+    return UnderTheShallowMargin(f, u, surface) && !PartyInTheWater(f);
 }
 
 // A unit out of the party's reach in the water: under the surface at its own spot (a surface read there, whatever its depth
-// under it), more than kDeepUnitYd below the lead bot, and not hurting a party bot from where it stands. UnitDeepUnderWater
+// under it), below the party's reach (BelowPartyReach: kDeepUnitYd under the lead bot, or the shallow margin under a lead bot
+// on dry ground with nobody in the water), and not hurting a party bot from where it stands. UnitDeepUnderWater
 // asks a further kDeepUnitYd under the surface, which a unit that swims up to it keeps out of: Blackfathom Deeps step 333's
 // Deep Pool Threshfin 4827 stood 4.2 yd under a surface at -31.8 with the lead bot at -29.9 (6 yd above it), stayed
 // attackable at 95 % and held the fight ceiling. Only the ceiling reads this: the walk's pull and the let-go grace keep
@@ -34671,8 +34697,17 @@ inline const char* WaterReleaseWhyNot(const Run& r, const Facts& f, std::vector<
         if (r.waterRevoked.count(u.guid))
             return "its release was revoked in this combat";
         if (!UnitOutOfReachInLiquid(f, u))
-            return u.reachesTarget ? "a unit can hurt the party" : !f.pointLiquidSurfaceZ ? "no liquid surface read"
-                : "a unit is not out of reach in the liquid (depth or surface)";
+        {
+            if (u.reachesTarget)
+                return "a unit can hurt the party";
+            if (!f.pointLiquidSurfaceZ)
+                return "no liquid surface read";
+            float const surface = f.pointLiquidSurfaceZ(u.x, u.y, u.z);
+            // The shallow margin alone would let it go, but a member is in the water to swim after it.
+            if (surface == surface && UnderTheShallowMargin(f, u, surface) && PartyInTheWater(f))
+                return "a party member is in the water";
+            return "a unit is not out of reach in the liquid (depth or surface)";
+        }
         auto const mark = r.fightHp.find(u.guid);
         if (mark == r.fightHp.end())
             return "a unit has no watch mark";
