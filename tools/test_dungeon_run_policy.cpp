@@ -49310,8 +49310,8 @@ static void TestPatrolStandPullWalksBackWhenTheStepOffMovesPastTheBound()
 }
 
 // #1057 r4: the row's wait bounds the step off it never finishes. A tank that stands on the stand while the patrol's point keeps moving
-// spends the gate's 600 s, and the row pauses naming it, instead of holding forever. Fail-before (a959e070a): the walk returned every
-// tick before the clock, so the wait never ran out.
+// spends the gate's 600 s, and the row pauses naming it, instead of holding forever; the walk is the gate's work, so the step's own
+// 300 s idle cap does not end it first. Fail-before (a959e070a): the walk returned every tick before the clock, so the wait never ran out.
 static void TestPatrolStandPullStepOffWalkSpendsTheRowsWait()
 {
     DungeonPlan plan = PatrolPullPlan();

@@ -25298,7 +25298,8 @@ inline float StandPullClearYd(const PlanStep& s)
 // A tank walking to that point stays on that walk while the route bows past the stand's bound (kHoldReturnYd) and never
 // shoots from there: the in-shot pull needs the tank back within the bound, and the walk is only the picked unit's. The
 // point is read again every tick: once it is past the bound itself, no walk of the row's is owed and the tank walks back
-// to the stand. The walk is the attempt's work, so the row's wait ticks while it runs and still ends it.
+// to the stand. The walk is the attempt's work: the row's wait ticks while it runs and the walk is no idle time, so the
+// row's wait still ends the attempt.
 // It times the run leader's own pull only: a patrol that walks into the stand while the party waits fights as before,
 // so the plan must put the stand out of every other lane's aggro reach for the gate to matter.
 // Returns the unit the pull may go out on (standPullShotGuid set); null with `held` true when this tick waits,
@@ -25677,6 +25678,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
             // On to the point itself (it is within the bound, so this ends with the tank back inside it). The walk is the attempt's
             // work: the row's wait bounds it like every other.
             r.standPullMs += dt;
+            r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt; // the walk is the step's work, not idling
             if (!WalkTo(r, f, pick->stepOffX, pick->stepOffY, pick->stepOffZ, false, dt, order, kStandPullStepOffArriveYd) &&
                 r.state == State::Running)
                 r.note = "to " + Num(ai::PlanDistance(pick->stepOffX, pick->stepOffY, pick->stepOffZ, st->x, st->y, st->z)) +
@@ -25718,6 +25720,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
         if (StandPullNoLosCheck(r, f, *pick, false, false, dt, order))
         {
             r.standPullMs += dt; // the walk to the point (or the pause) is the attempt's work: the row's wait bounds it
+            r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt; // ... and not idling, as every gate wait
             if (r.state == State::Paused)
                 MarkStandPullSpent(r); // the pause is the step's answer: a resume pulls it as a plain pull
             return nullptr;
