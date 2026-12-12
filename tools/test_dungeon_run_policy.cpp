@@ -62899,8 +62899,9 @@ static void TestFleeTowardAnUnpulledPackIsNoChase()
 }
 
 // Maraudon orange step 69 (live run maro-s1-0718): a full-rest row's party was jumped, the tank stood out of combat
-// the tank takes the mob that hits a party member within 25 yd (a caster from its camp is left to the party: no unit list is read on a rest row, so the tank is not walked into a pack); a pack that does not hit the party is
-// the tank takes the mob that hits a party member, a caster at range included; a pack that does not hit the party is
+// (no stay, no order) for 110 s while a vine casting from its camp and two Sisters killed four members. On a rest row
+// the tank takes the mob that hits a party member within 25 yd (a caster from its camp is left to the party: no unit list is
+// read on a rest row, so the tank is not walked into a pack); a pack that does not hit the party is
 // no pick, and a runner at 3 % is never chased into its pack.
 static DungeonPlan RestFullPlan()
 {
