@@ -45658,6 +45658,7 @@ static void TestStandLeashEmergencyReleaseFreesOnlyTheTank()
     // The emergency release (the stand hold's lift): the members keep the leash, through the roam grace and past it.
     r.standHoldStep = r.step;
     r.standHoldReleased = true;
+    r.standHoldEmergency = true;
     CHECK(!StandLeashFor(r).membersSuspended);
     for (std::uint32_t ms = 0; ms < ai::kStandPullRoamGraceMs + 5000; ms += kTickMs)
         StandLeashTick(r, fight, kTickMs);
@@ -45691,6 +45692,56 @@ static void TestStandLeashEmergencyReleaseFreesOnlyTheTank()
     // A different step's hold release is no emergency of this leash.
     r.standHoldStep = r.step + 1;
     CHECK(StandLeashFor(r).membersSuspended);
+    // Codex r17: a ROUTINE release (the fight's timeout, the tank too far off, spent or refused walks: no emergency) suspends the members in
+    // the same tick, and the roam still ends the leash after its grace.
+    r.standHoldStep = r.step;
+    r.standHoldEmergency = false;
+    CHECK(StandLeashFor(r).on && StandLeashFor(r).membersSuspended);
+    for (std::uint32_t ms = 0; ms < ai::kStandPullRoamGraceMs + 2000 && StandLeashFor(r).on; ms += kTickMs)
+        StandLeashTick(r, fight, kTickMs);
+    CHECK(!StandLeashFor(r).on);
+}
+
+// Codex r17 (high): a partial combat read (the scan ran out of its budget: engagedRead false) is "unknown", never "the pack is at the stand":
+// an add at the edge in a partial read does not end the window, and the complete read that follows shows the unit still walking in.
+static void TestStandLeashPartialReadNeverEndsTheWindow()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    Facts f = PatrolPullFacts(22.0f);
+    f.members = {StandMember("Tanky", 0.0f), StandMember("Magey", -3.0f)};
+    CHECK(Tick(r, f) == "pullback 9");
+    float const sx = r.standLeashX, sy = r.standLeashY, sz = r.standLeashZ;
+    auto unitG = [&](std::uint64_t guid, float yd)
+    {
+        UnitFact u = Unit(guid, 4511, yd);
+        u.x = sx + yd; u.y = sy; u.z = sz;
+        u.hostile = true; u.attackable = true; u.maxHealth = 100; u.health = 100;
+        return u;
+    };
+    Facts fight = f;
+    fight.anyInCombat = true;
+    fight.leadX = sx; fight.leadY = sy; fight.leadZ = sz;
+    // Partial read: only the fast add, at the edge. Not at the stand, for as long as the reads stay partial (well past kStandPullStoppedMs).
+    fight.engagedRead = false;
+    for (std::uint32_t ms = 0; ms < 5000; ms += kTickMs)
+    {
+        fight.engagedUnits = {unitG(0x800, ai::kStandPullChaseYd)};
+        StandLeashTick(r, fight, kTickMs);
+    }
+    CHECK(StandLeashFor(r).on && !StandLeashFor(r).packArrived);
+    // The complete read: the add at the edge, a second unit still walking in: still the window.
+    fight.engagedRead = true;
+    for (std::uint32_t ms = 0; ms < 3000; ms += kTickMs)
+    {
+        fight.engagedUnits = {unitG(0x800, ai::kStandPullChaseYd), unitG(0x801, 40.0f - 1.5f * static_cast<float>(ms) / 1000.0f)};
+        StandLeashTick(r, fight, kTickMs);
+    }
+    CHECK(!StandLeashFor(r).packArrived);
+    // Both within the edge in a complete read: the window ends.
+    fight.engagedUnits = {unitG(0x800, ai::kStandPullChaseYd), unitG(0x801, 9.0f)};
+    StandLeashTick(r, fight, kTickMs);
+    CHECK(StandLeashFor(r).packArrived);
 }
 
 static void TestStandLeashEveryMovementSourceEveryPhase()
@@ -68278,6 +68329,7 @@ int main()
     TestStandLeashWindowNeverHoldsEmergencyRelease();
     TestStandLeashIdleUnitCcAndChaseSlackAndStoppedPack();
     TestStandLeashEmergencyReleaseFreesOnlyTheTank();
+    TestStandLeashPartialReadNeverEndsTheWindow();
     TestStandLeashEveryMovementSourceEveryPhase();
     TestStandLeashRouteGuardCoversEverySourceThatWalks();
     TestStandLeashDestinationDetails();

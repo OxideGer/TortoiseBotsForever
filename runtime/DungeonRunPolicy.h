@@ -3483,6 +3483,7 @@ struct Run
     std::uint32_t standHoldEngagedMs = 0;
     bool standHoldKeeps = false;
     bool standHoldReleased = false;
+    bool standHoldEmergency = false;       // dmn-r12: the release was an emergency (tank hurt, a member hit or hurt), not the timeout, the distance or spent walks
     bool standHoldWalked = false;
     std::uint32_t standHoldWalkMs = 0;
     float standHoldWalkOrderAwayYd = 0.0f; // the tank's distance from the stand when this tick's walk was built
@@ -5849,6 +5850,7 @@ inline void ResetStep(Run& r)
     r.standHoldEngagedMs = 0;
     r.standHoldKeeps = false;
     r.standHoldReleased = false;
+    r.standHoldEmergency = false;
     r.standHoldWalked = false;
     r.standHoldWalkMs = 0;
     r.standHoldWalkAwayYd = 0.0f;
@@ -15455,13 +15457,13 @@ inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)
         // no engaged unit listed, as before: the nearest hostile of any list).
         r.standLeashAwayMs = 0;
         r.standLeashReleased = false;
-        if (!haveEngaged || allSettled)
+        if (f.engagedRead && (!haveEngaged || allSettled)) // Codex r17: a partial combat read is "unknown": keep waiting (the 20 s cap still ends it)
             r.standLeashArrived = true; // dmn-r10: the pulled pack is at the stand: the leash's pull window is over (latched for the fight)
         return;
     }
     // dmn-r11 (Opus F3): a pack that stopped short of the edge (casters at their range, terrain) is at the stand too: the window ends
     // when every engaged unit is settled, so the join delay and the tank's reach do not wait out the 20 s cap for units that will not come.
-    if (haveEngaged && allSettled && !r.standLeashArrived)
+    if (f.engagedRead && haveEngaged && allSettled && !r.standLeashArrived)
         r.standLeashArrived = true; // the tank's own give-up below (20 s) is a separate clock and still runs
     if (r.standLeashReleased)
         return;
@@ -15518,7 +15520,7 @@ inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)
     {
         r.standLeashRoamMs += dt;
         // A tank freed by an emergency release roams by design: its fight is still the stand's (the members hold the edge) until it ends.
-        if (r.standLeashRoamMs >= ai::kStandPullRoamGraceMs && !(r.standHoldReleased && r.standHoldStep == r.standLeashStep))
+        if (r.standLeashRoamMs >= ai::kStandPullRoamGraceMs && !(r.standHoldReleased && r.standHoldEmergency && r.standHoldStep == r.standLeashStep))
         {
             drop();
             return;
@@ -15621,6 +15623,7 @@ inline void ClearStandTankHold(Run& r)
     r.standHoldEngagedMs = 0;
     r.standHoldKeeps = false;
     r.standHoldReleased = false;
+    r.standHoldEmergency = false;
     r.standHoldWalked = false;
     r.standHoldWalkMs = 0;
     r.standHoldWalkAwayYd = 0.0f;
@@ -15753,6 +15756,9 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
     r.standHoldMemberHitMs = memberHit ? r.standHoldMemberHitMs + dt : 0;
     if (why.empty() && memberHit && r.standHoldMemberHitMs >= kStandHoldMemberHitMs)
         why = hitName + " has had attackers for " + std::to_string(kStandHoldMemberHitMs / 1000) + " s";
+    // Codex r17: only these four are emergencies (the members keep the stand-edge leash while the tank is let go); the timeout and the
+    // tank's distance are routine: the fight leaves the stand, and the members' leash goes with the hold.
+    bool const emergency = !why.empty();
     if (why.empty() && r.standHoldEngagedMs >= kStandHoldFightMaxMs)
         why = "the fight has run " + std::to_string(kStandHoldFightMaxMs / 1000) + " s";
     if (why.empty() && away > kStandHoldBackMaxYd)
@@ -15760,6 +15766,7 @@ inline void StandTankHoldTick(Run& r, const Facts& f, std::uint32_t dt)
     if (!why.empty())
     {
         r.standHoldReleased = true;
+        r.standHoldEmergency = emergency;
         Run::EventNote event;
         event.name = "stand-pull-tank-hold-lifted";
         event.why = "stand pull: the tank is let go of the stand: " + why;
@@ -15886,8 +15893,12 @@ inline ai::StandPullLeash StandLeashFor(const Run& r)
     // stand-edge leash while the tank is let go and roams, so a member being hit fights at the stand and never runs from it (Maraudon
     // orange step 286, 12-12: the healer left heal range for 24 -> 38 yd and the party wiped). The roam and the tank give-up still
     // suspend them when no emergency freed the tank.
-    bool const tankFreedByEmergency = r.standHoldReleased && r.standHoldStep == r.standLeashStep;
-    l.membersSuspended = ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) || LosPullKeepsHold(r);
+    bool const holdReleased = r.standHoldReleased && r.standHoldStep == r.standLeashStep;
+    bool const tankFreedByEmergency = holdReleased && r.standHoldEmergency;
+    // Codex r17: a ROUTINE release (the fight's timeout, the tank too far off the stand, spent or refused walks) means the fight has left the
+    // stand: the members' leash goes with the hold in the same tick, so they follow and fight with the tank.
+    bool const routineRelease = holdReleased && !r.standHoldEmergency;
+    l.membersSuspended = routineRelease || ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) || LosPullKeepsHold(r);
     return l;
 }
 

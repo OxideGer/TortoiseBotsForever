@@ -707,8 +707,8 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("ai::StandLeashPackStoppedTick(moved, p.seen, p.stoppedMs, dt)", fn)   # Codex r14: its own movement, not its distance
         self.assertIn("if (!ai::StandLeashUnitSettled(d, stopped))\n                allSettled = false;", fn)
         # Codex r13: the first arrival does not end the window while another engaged unit is not settled
-        self.assertIn("if (!haveEngaged || allSettled)\n            r.standLeashArrived = true;", fn)
-        stop = fn.index("if (haveEngaged && allSettled && !r.standLeashArrived)")
+        self.assertIn("if (f.engagedRead && (!haveEngaged || allSettled))", fn)
+        stop = fn.index("if (f.engagedRead && haveEngaged && allSettled && !r.standLeashArrived)")
         self.assertGreater(stop, fn.index("if (nearest <= ai::kStandPullChaseYd)"))
         self.assertLess(stop, fn.index("if (r.standLeashReleased)"))
         self.assertIn("r.standLeashArrived = true;", fn[stop:stop + 200])
@@ -736,10 +736,11 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
     def test_emergency_release_frees_only_the_tank(self):
         # Maraudon orange step 286: members keep the stand-edge leash when the tank hold is lifted by an emergency.
         leash = body(RUN_POLICY, "inline ai::StandPullLeash StandLeashFor(const Run& r)")
-        self.assertIn("bool const tankFreedByEmergency = r.standHoldReleased && r.standHoldStep == r.standLeashStep;", leash)
-        self.assertIn("((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) || LosPullKeepsHold(r)", leash)
+        self.assertIn("bool const holdReleased = r.standHoldReleased && r.standHoldStep == r.standLeashStep;", leash)
+        self.assertIn("routineRelease || ((r.standLeashRoamMs > 0 || r.standLeashReleased) && !tankFreedByEmergency) || LosPullKeepsHold(r)", leash)
+        self.assertIn("bool const tankFreedByEmergency = holdReleased && r.standHoldEmergency;", leash)
         tick = body(RUN_POLICY, "inline void StandLeashTick(Run& r, const Facts& f, std::uint32_t dt)")
-        self.assertIn("!(r.standHoldReleased && r.standHoldStep == r.standLeashStep)", tick)
+        self.assertIn("!(r.standHoldReleased && r.standHoldEmergency && r.standHoldStep == r.standLeashStep)", tick)
 
     def test_ledge_step_spline_is_recorded_for_the_patrol_recheck(self):
         # Codex r14 medium
@@ -777,6 +778,16 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         # Codex r16 high: dungeon plan rows belong to the dungeon branches (dungeon/dire_maul_north owns the Dire Maul North plan SQL).
         import glob
         self.assertEqual(glob.glob(str(ROOT / "forever/sql/world/2026_12_*dire_maul_north*")), [])
+
+    def test_only_emergency_releases_keep_the_members_and_a_partial_read_never_latches(self):
+        # Codex r17: the hold's cause is recorded; the timeout and the distance are routine.
+        hold = body(RUN_POLICY, "inline void StandTankHoldTick(", "\n}\n") if "inline void StandTankHoldTick(" in RUN_POLICY else RUN_POLICY
+        em = hold.index("bool const emergency = !why.empty();")
+        self.assertLess(em, hold.index('why = "the fight has run "'))
+        self.assertLess(hold.index('why = "the tank is " + Num(away)'), hold.index("r.standHoldEmergency = emergency;"))
+        away = body(RUN_POLICY, "inline void StandLeashAwayTick(Run& r, const Facts& f, std::uint32_t dt)")
+        self.assertIn("if (f.engagedRead && (!haveEngaged || allSettled))", away)
+        self.assertIn("if (f.engagedRead && haveEngaged && allSettled && !r.standLeashArrived)", away)
 
 
 if __name__ == "__main__":
