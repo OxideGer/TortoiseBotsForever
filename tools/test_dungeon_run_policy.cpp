@@ -37095,7 +37095,6 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
         // 0x101 dies just before its wait ends and 0x202 is lost now (it was dead above only as a test device: revive it)
         r.stepOwnFought.insert(0x202);
         r.stepFightLast[0x202] = Held(0x202, 6234, 9);
-        r.fightShape.killed.erase(0x202); // the device's Dead read recorded a death: the revive takes it back (#1248)
         Facts next = after;
         OwnUnitFact gone2;
         gone2.guid = 0x202;
@@ -37124,10 +37123,10 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
         CHECK(r.step == 1 && r.state == State::Running);
         CHECK(Has(r.note, "6212 0x0000000000000101 last 20% (not found by the map)"));
     }
-    // #1248 (Stratholme step 142): a runner the run has positive proof dead (the fight's death watch recorded its guid in
-    // Run::fightShape.killed: the Crimson Guardsman despawns on death to summon Timmy) is accounted for when the record's lookup
-    // then finds it Gone or Unknown: the row clears, no hold and no flee pause. Without a recorded death it still holds, at 0 %
-    // (a truncated percent proves nothing) and at 40 % alike.
+    // #1248 (Stratholme step 142): a runner the run has positive proof dead (the fight's death watch read its corpse and marked the
+    // step record's last read of that guid Dead: the Crimson Guardsman despawns on death to summon Timmy) is accounted for when the
+    // record's lookup then finds it Gone or Unknown: the row clears, no hold and no flee pause. Without a recorded death it still
+    // holds, at 0 % (a truncated percent proves nothing) and at 40 % alike.
     for (OwnUnitState lost : {OwnUnitState::Gone, OwnUnitState::Unknown})
     {
         OwnUnitFact gone;
@@ -37142,7 +37141,7 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
             Run r = Start(&plan);
             fought(r, 8, true);
             CHECK(r.stepFightFled.count(0x101));
-            r.fightShape.killed.insert(0x101);
+            r.stepFightLast[0x101].state = OwnUnitState::Dead;
             CHECK(!StepFightUnreadHolds(r, gone));
             std::string const order = Tick(r, after);
             CHECK(order.compare(0, 9, "pullback ") != 0);
@@ -37150,6 +37149,27 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
             for (std::uint32_t ms = kTickMs; ms < kFledHoldWaitMs; ms += kTickMs)
                 Tick(r, after);
             CHECK(r.state == State::Running && r.step == 1); // never a "pack left alive" pause
+        }
+        // The proof stays with the step's record across a same-row resume (ResetStep) and a fight's open.
+        {
+            Run r = Start(&plan);
+            fought(r, 8, true);
+            r.stepFightLast[0x101].state = OwnUnitState::Dead;
+            ResetStep(r);
+            CHECK(!StepFightUnreadHolds(r, gone));
+        }
+        // A positive alive read of the same guid (a respawn) takes the proof back: it holds again once it flees out of the lookup.
+        {
+            Run r = Start(&plan);
+            fought(r, 8, true);
+            r.stepFightLast[0x101].state = OwnUnitState::Dead;
+            Facts back = Party(0);
+            back.packClearRepulls = 0;
+            back.stepFightRead = true;
+            back.stepFightUnits = {Held(0x101, 6212, 8)};
+            Tick(r, back);
+            CHECK(r.stepFightLast.count(0x101) && r.stepFightLast[0x101].state == OwnUnitState::Alive);
+            CHECK(StepFightUnreadHolds(r, gone));
         }
         // No death event: held at a 0 % read and at a 40 % read.
         for (std::uint32_t pct : {0u, 40u})
@@ -37161,6 +37181,24 @@ static void TestFledAgentOutOfTheLookupHoldsTheRowAndPausesNamingIt()
             Tick(h, after);
             CHECK(h.step == 0 && h.state == State::Running && h.stepOwnFought.count(0x101));
         }
+    }
+    // The death watch's own read (Facts::ownFightUnits) is what records the proof: a Dead read there while the record's lookup
+    // finds the unit Gone clears the row with no flee pause.
+    {
+        Run r = Start(&plan);
+        fought(r, 8, true);
+        OwnUnitFact gone;
+        gone.guid = 0x101;
+        gone.state = OwnUnitState::Gone;
+        Facts after = Party(0);
+        after.packClearRepulls = 3;
+        after.stepFightRead = true;
+        after.stepFightUnits = {gone};
+        after.ownFightRead = true;
+        after.ownFightUnits = {Held(0x101, 6212, 0, OwnUnitState::Dead)};
+        Tick(r, after);
+        CHECK(r.stepFightLast.count(0x101) && r.stepFightLast[0x101].state == OwnUnitState::Dead);
+        CHECK(r.step == 1 && r.state == State::Running);
     }
     // A fled summon that leaves the map is never held.
     {
@@ -43985,6 +44023,25 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         CHECK(!r.standPullNoWalkAsked && r.standPullMs == 0);
         lap(r, f, 400, pulled);
         CHECK(!pulled && r.stragglerGuid == 0 && r.stragglerPathWanted == 0 && r.state == State::Paused);
+    }
+    // 4c. #1248 (Codex r4): an own formation alive but out of sight with no known unit to pull: the lap that runs out pauses the
+    // no-walk row with the gate spent, and the resume gives one more lap (the timer starts over), never an immediate second pause.
+    {
+        DungeonPlan plan = noWalkPlan();
+        Run r = Start(&plan, 1);
+        Facts f = forever(true);
+        f.units.clear();
+        f.standPatrols.clear();
+        f.seen = false;
+        f.standPullOwnAlive = {100};
+        bool pulled = true;
+        lap(r, f, 1500, pulled);
+        CHECK(!pulled && r.state == State::Paused);
+        CHECK(r.note.find("cannot be shot from the stand (it is alive but did not come within sight of the stand in") != std::string::npos);
+        CHECK(Resume(r));
+        CHECK(!r.standPullNoWalkAsked && r.standPullMs == 0);
+        lap(r, f, 20, pulled);
+        CHECK(!pulled && r.state == State::Running); // one more lap, not an immediate pause
     }
     // 5. A NoWalk row, a unit that walks no patrol out of shot: one pause; a resume judges it again and pauses again.
     {

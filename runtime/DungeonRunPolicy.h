@@ -24048,6 +24048,15 @@ inline bool StandPullAwayWait(Run& r, const Facts& f, std::uint32_t dt, std::str
         r.standPullMs += dt;
         if (!pullOut && r.standPullMs >= StandPullCapMs(r))
         {
+            // A kPlanFlagStandPullNoWalk row pauses like every other lap that ran out: the gate spent, so a resume gives the
+            // row one more lap (StandPullResumeLap) instead of carrying the spent timer forward (#1248).
+            if (s && StandPullNoWalk(*s))
+            {
+                MarkStandPullSpent(r);
+                Pause(r, StandPullCannotShootLine("formation " + GuidArg(away), "it is alive but did not come within sight of the stand in " +
+                    std::to_string(StandPullCapMs(r) / 1000) + " s"));
+                return true;
+            }
             Pause(r, "patrol pull: the pack's formation " + GuidArg(away) + " is alive but did not come within sight of the stand in " +
                 std::to_string(StandPullCapMs(r) / 1000) + " s: pull it, then .bot run resume, or .bot run skip");
             return true;
@@ -24664,14 +24673,16 @@ inline bool StepFightUnreadHolds(Run const& r, OwnUnitFact const& u)
 {
     if (!u.guid || (u.state != OwnUnitState::Gone && u.state != OwnUnitState::Unknown) || r.fledPaused.count(u.guid))
         return false;
+    OwnUnitFact const* const last = StepFightLastRead(r, u.guid);
     // #1248 (Stratholme step 142): a unit the run has positive proof dead is accounted for, never held as fled: the Crimson
     // Guardsman despawns on death to summon Timmy, so the lookup of the step's record says Gone while the fight's own death
-    // watch already read its corpse (Run::fightShape.killed holds the exact guid). Only that evidence counts: a last read at 0 % hp
-    // proves nothing (the percent is truncated: a runner at 0.4 % reads 0), and a unit gone at any health without a recorded
-    // death still holds as before.
-    if (r.fightShape.killed.count(u.guid))
+    // watch already read its corpse, and that read marks the record's last read of the exact guid Dead (the step's fight
+    // record keeps it: a pause and resume on the same row, or a later fight, leave it, and only a step change clears it). A
+    // positive alive read of the same guid (a respawn) writes the last read alive again and takes the proof back. A last
+    // read at 0 % hp proves nothing (the percent is truncated: a runner at 0.4 % reads 0), and a unit gone at any health
+    // without a recorded death still holds as before.
+    if (last && last->state == OwnUnitState::Dead)
         return false;
-    OwnUnitFact const* const last = StepFightLastRead(r, u.guid);
     if (!last || !last->hostile || !last->attackable || last->summon || FightRecordIgnoresEntry(last->entry) ||
         !StepFightUnitRan(r, u.guid))
         return false;
@@ -37884,6 +37895,14 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 // reset) is no death evidence for the kill totals and resets no fruitless round. It still ends a step
                 // (ownFightGuids below), where the missing object is the answer.
                 bool const dead = u.state == OwnUnitState::Dead;
+                if (dead)
+                {
+                    // Positive proof of this guid's death for the step's fight record (StepFightUnreadHolds): the record's own
+                    // lookup may find it Gone or Unknown from here on (a despawn on death).
+                    auto const recorded = r.stepFightLast.find(u.guid);
+                    if (recorded != r.stepFightLast.end())
+                        recorded->second.state = OwnUnitState::Dead;
+                }
                 bool const watched = r.fighting || f.anyInCombat || r.fightGraceOn;
                 bool const graced = r.fightGraceGuids.erase(u.guid) > 0;
                 // A shape unit belongs to the live fight: it counts once (Run::FightShape::killed), and only while the fight goes
@@ -38127,11 +38146,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 r.fightFought = false;
                 r.fightFullRead = f.engagedRead;
                 r.fightStartHealthPct = f.minHealthPct;
-                // The step's recorded deaths outlive the fight shape: StepFightUnreadHolds accounts a gone runner by its guid in
-                // `killed`, and a second fight on the same step must not erase that proof (#1248); ResetStep clears it with the step.
-                std::set<std::uint64_t> keptKilled = std::move(r.fightShape.killed);
                 r.fightShape = Run::FightShape();
-                r.fightShape.killed = std::move(keptKilled);
                 r.fightShapeReady = false;
                 r.fightAliveAtStart.clear();
                 if (f.stepFightRead)
