@@ -346,6 +346,9 @@ struct ReplanPreflight
 {
     std::string code;
     std::string detail;
+    // The leader of another live run (`.tb plan reload`'s unit table is shared): the swap must install the rows already in place, or that run's
+    // packs and wait guards change under it. Empty = no other run is live.
+    std::string unitKeeper;
 };
 ReplanPreflight PreflightReplan(RunRec* rec);
 

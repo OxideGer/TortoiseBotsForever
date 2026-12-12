@@ -65,14 +65,36 @@ int64 UnitsKnown(std::string const& plan)
 {
     return LastStepUnitLoad().read ? int64(UnitsOfPlan(plan).size()) : -1;
 }
+
+// The staged unit rows against the installed ones, plan by plan: "" when every plan's rows are the same, else why, naming the leader whose run must
+// keep reading them. Every plan of the table now in use is compared, so a plan the edit drops rows from counts as the same change as one it adds to.
+std::string UnitsUnchangedFor(std::unordered_map<std::string, std::vector<StepUnit>> const& staged, std::string const& keepUnitsFor)
+{
+    std::vector<StepUnit> const none;
+    auto const changed = [&keepUnitsFor](std::string const& plan)
+    {
+        return "the reload changes the unit rows of " + plan + " and another run (" + keepUnitsFor +
+            ") is live: every run reads the one unit table, so stop that run, then replan again (its packs and wait guards would change under it)";
+    };
+    for (ai::DungeonPlan const* plan : ai::GetDungeonPlans().All())
+    {
+        auto const rows = staged.find(plan->name);
+        if (!SameUnitRows(UnitsOfPlan(plan->name), rows == staged.end() ? none : rows->second))
+            return changed(plan->name);
+    }
+    return std::string();
+}
 }
 
-PlanSwap ReloadPlansNow()
+PlanSwap ReloadPlansNow(std::string const& keepUnitsFor)
 {
     // All or nothing: the plan tables, the boss tactics AND the unit rows are read and checked first (the unit rows against the NEW plan table); only when
     // every one passes are they installed together (and the check cache cleared by the unit install). Otherwise nothing changes and `why` says why.
     ai::PlanReloadHost host;
-    FillUnitReloadHost(host);
+    UnitVeto veto;
+    if (!keepUnitsFor.empty())
+        veto = [keepUnitsFor](std::unordered_map<std::string, std::vector<StepUnit>> const& staged) { return UnitsUnchangedFor(staged, keepUnitsFor); };
+    FillUnitReloadHost(host, veto);
     ai::PlanReloadReport const report = ai::ReloadDungeonPlans(PlansInUse(), &host);
     PlanSwap out;
     out.swapped = report.outcome.swapped;

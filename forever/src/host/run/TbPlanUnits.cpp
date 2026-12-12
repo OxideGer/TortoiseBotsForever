@@ -354,7 +354,7 @@ std::vector<SpawnRef> SpawnsOfEntryOnMap(Map const* map, uint32 entry)
     return out;
 }
 
-void FillUnitReloadHost(ai::PlanReloadHost& host)
+void FillUnitReloadHost(ai::PlanReloadHost& host, UnitVeto const& veto)
 {
     // Nothing to read when the table was never read and still does not exist (a world database without the S5 SQL): the plan tables reload alone.
     bool missing = false;
@@ -367,7 +367,7 @@ void FillUnitReloadHost(ai::PlanReloadHost& host)
     host.table = "ai_dungeon_step_unit";
     host.columns = kUnitColumns;
     auto staged = std::make_shared<Installed>();
-    host.prepare = [staged](ai::DungeonPlanTable const& next, std::uint64_t& rowsRead) -> std::string
+    host.prepare = [staged, veto](ai::DungeonPlanTable const& next, std::uint64_t& rowsRead) -> std::string
     {
         std::vector<RawUnitRow> rows;
         bool tableMissing = false;
@@ -385,6 +385,8 @@ void FillUnitReloadHost(ai::PlanReloadHost& host)
             return why + " (the server log names the first ten)";
         }
         staged->index = BuildSpawnIndex(staged->units.store, next);
+        if (veto)
+            return veto(staged->units.store);
         return std::string();
     };
     host.install = [staged]()

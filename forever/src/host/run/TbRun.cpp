@@ -538,6 +538,30 @@ combat::FightRead FightReadOf(Player* unit)
     return read;
 }
 
+// The fight of the party as the group stands now, not as the run bound it: an ended run gave its bindings back and its members are free bots
+// again, so PartyInCombat sees only the leader. A retry must not bind a member that is in a fight of its own: the start resets its role and
+// strategy under it. The read is the skip's (a victim or an attacker), so the bare flag a failed pull leaves holds nothing.
+bool PartyGroupInCombat(Player* leader)
+{
+    if (!leader)
+        return false;
+    auto const fighting = [](Player* unit)
+    {
+        combat::FightRead const read = FightReadOf(unit);
+        return read.alive && (read.hasVictim || read.hasAttackers || read.petHasVictim || read.petHasAttackers);
+    };
+    if (fighting(leader))
+        return true;
+    Group* group = leader->GetGroup();
+    if (!group)
+        return false;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        if (slot.guid != leader->GetGUID())
+            if (fighting(InWorld(slot.guid)))
+                return true;
+    return false;
+}
+
 // A member or its pet in a fight: it has a victim, or something is attacking it. A combat flag with neither is a
 // unit holding the bot on a threat list (the party fights nothing), and it must not refuse a skip: such a flag can
 // stand for minutes after the pull that drew it failed. A fight the run still counts (rec.run.fighting) keeps the
@@ -3126,14 +3150,21 @@ ReplanPreflight PreflightReplan(RunRec* rec)
     if (rec)
     {
         obs.playerLed = IsPlayerLed(*rec);
-        obs.inCombat = PartyInCombat(*rec) || rec->releasePending;
-        // A plan is matched by its name and its rows by (leg, seq): a second live run of the name would read the swapped rows under itself.
+        // The run's own party (its bindings, still in place for a release that waits) AND the group as it stands: a stopped run released its
+        // members, and a retry must see the follower that has picked a fight of its own since.
+        obs.inCombat = PartyInCombat(*rec) || rec->releasePending || PartyGroupInCombat(InWorld(rec->leader));
         for (RunRec const* other : All())
-            if (other != rec && !Ended(*other) && other->planName == rec->planName)
+            if (other != rec && !Ended(*other))
             {
-                obs.planShared = true;
-                peer = other->leaderName;
-                break;
+                // A plan is matched by its name and its rows by (leg, seq): a second live run of the name would read the swapped rows under itself.
+                if (other->planName == rec->planName && !obs.planShared)
+                {
+                    obs.planShared = true;
+                    peer = other->leaderName;
+                }
+                // Any other live run at all reads the one unit table the swap installs.
+                if (other->planName != rec->planName && out.unitKeeper.empty())
+                    out.unitKeeper = other->leaderName;
             }
     }
     replanpolicy::Verdict const verdict = replanpolicy::DecideReplan(obs);

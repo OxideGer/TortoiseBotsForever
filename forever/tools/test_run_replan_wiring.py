@@ -32,12 +32,12 @@ class RunReplanWiring(unittest.TestCase):
     def test_the_reload_is_one_shared_function(self):
         plan_commands = text("forever/src/host/run/TbPlanCommands.cpp")
         header = text("forever/src/host/run/TbPlanCommands.h")
-        self.assertIn("PlanSwap ReloadPlansNow();", header)
-        self.assertIn("PlanSwap ReloadPlansNow()", plan_commands)
-        reload_body = plan_commands[plan_commands.index("PlanSwap ReloadPlansNow()"):]
-        self.assertIn("FillUnitReloadHost(host);", reload_body)
+        self.assertIn("PlanSwap ReloadPlansNow(std::string const& keepUnitsFor = std::string());", header)
+        self.assertIn("PlanSwap ReloadPlansNow(std::string const& keepUnitsFor)", plan_commands)
+        reload_body = plan_commands[plan_commands.index("PlanSwap ReloadPlansNow("):]
+        self.assertIn("FillUnitReloadHost(host, veto);", reload_body)
         self.assertIn("ai::ReloadDungeonPlans(PlansInUse(), &host)", reload_body)
-        # The plan verb calls the shared function instead of reading the tables itself.
+        # The plan verb calls the shared function instead of reading the tables itself, and without a keeper: it swaps for the whole server.
         verb_body = plan_commands[plan_commands.index("if (verb == Verb::Reload)"):plan_commands.index("ai::DungeonPlan const* plan = FindPlan(")]
         self.assertIn("ReloadPlansNow()", verb_body)
         self.assertNotIn("ai::ReloadDungeonPlans(", verb_body)
@@ -45,11 +45,11 @@ class RunReplanWiring(unittest.TestCase):
     def test_the_replan_stops_before_the_reload_and_starts_after_it(self):
         body = replan_path()
         self.assertIn("StopRun(*rec, nowMs, \"replan\")", body)
-        self.assertIn("ReloadPlansNow()", body)
+        self.assertIn("ReloadPlansNow(may.unitKeeper)", body)
         self.assertIn("PreflightStart(handler, leader, rec->leaderName, rec->planName, from, fromValue, untilArgs)", body)
         self.assertIn("StartRun(leader, check.plan, nowMs, check.fromStep, check.untilStep, check.untilText)", body)
-        self.assertLess(body.index("StopRun("), body.index("ReloadPlansNow()"))
-        self.assertLess(body.index("ReloadPlansNow()"), body.index("PreflightStart("))
+        self.assertLess(body.index("StopRun("), body.index("ReloadPlansNow("))
+        self.assertLess(body.index("ReloadPlansNow("), body.index("PreflightStart("))
         self.assertLess(body.index("PreflightStart("), body.index("StartRun("))
 
     def test_the_stop_is_skipped_for_an_ended_run(self):
@@ -57,7 +57,7 @@ class RunReplanWiring(unittest.TestCase):
         self.assertIn("if (!Ended(*rec))", body)
         stopped = body.index("if (!Ended(*rec))")
         self.assertLess(stopped, body.index("StopRun("))
-        self.assertLess(body.index("StopRun("), body.index("ReloadPlansNow()"))
+        self.assertLess(body.index("StopRun("), body.index("ReloadPlansNow("))
 
     def test_the_refusals_come_before_the_stop(self):
         body = replan_path()
@@ -65,6 +65,34 @@ class RunReplanWiring(unittest.TestCase):
         self.assertLess(preflight, body.index("StopRun("))
         self.assertIn("ReplanPreflight const may = PreflightReplan(rec);", body)
         self.assertIn('if (!may.code.empty())', body)
+
+    def test_the_swap_cannot_change_another_runs_unit_rows(self):
+        # One unit table serves every run (its packs and its wait_clear guard spawns): with another live run only the rows already in place may go in.
+        plan_commands = text("forever/src/host/run/TbPlanCommands.cpp")
+        self.assertIn("UnitsUnchangedFor(staged, keepUnitsFor)", plan_commands)
+        self.assertIn("SameUnitRows(UnitsOfPlan(plan->name)", plan_commands)
+        # Every plan of the table now in use is compared, so a plan the edit drops rows from counts as a changed one.
+        self.assertIn("for (ai::DungeonPlan const* plan : ai::GetDungeonPlans().All())", plan_commands)
+        unit_header = text("forever/src/host/run/TbPlanUnits.h")
+        self.assertIn("using UnitVeto = std::function<std::string>(std::unordered_map<std::string, std::vector<StepUnit>> const& staged)>;", unit_header)
+        units = text("forever/src/host/run/TbPlanUnits.cpp")
+        self.assertIn("return veto(staged->units.store);", units)
+        # After every row checked, before the install.
+        self.assertLess(units.index("if (veto)"), units.index("host.install = [staged]"))
+
+    def test_the_keeper_is_another_live_run_of_another_plan(self):
+        run_cpp = text("forever/src/host/run/TbRun.cpp")
+        body = run_cpp[run_cpp.index("ReplanPreflight PreflightReplan("):run_cpp.index("StartOutcome StartRun(")]
+        self.assertIn("if (other->planName != rec->planName && out.unitKeeper.empty())", body)
+        self.assertIn("out.unitKeeper = other->leaderName;", body)
+
+    def test_a_fight_of_the_group_as_it_stands_refuses_it(self):
+        # A stopped run has no bindings left, so a retry must read the group as it stands: a follower that picked its own fight is in it.
+        run_cpp = text("forever/src/host/run/TbRun.cpp")
+        self.assertIn("PartyGroupInCombat(InWorld(rec->leader))", run_cpp)
+        helper = run_cpp[run_cpp.index("bool PartyGroupInCombat(Player* leader)"):run_cpp.index("combat::FightRead FightReadOf(")]
+        self.assertIn("group->GetMemberSlots()", helper)
+        self.assertIn("InCombatWithPet(member)", helper)
 
     def test_the_replies_name_what_happened(self):
         body = replan_path()

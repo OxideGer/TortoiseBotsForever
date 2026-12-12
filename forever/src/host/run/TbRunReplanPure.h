@@ -9,7 +9,10 @@
 //   player-led  a player-led run follows its player and has no placed start to restart from.
 //   in-combat   a fight is going on, or the run's stopped record still owes its party release for a fight: stopping now would defer the release,
 //               and the start that follows removes the record and pays that release in the middle of the fight.
-//   plan-shared another live run (a different leader) holds a plan of the same name, so its unit matches would change under it.
+//   plan-shared another live run (a different leader) holds a plan of the same name, so its plan rows would change under it.
+//
+// A live run of another plan is no refusal by itself: its plan rows stay its own, so only the swap can reach it, and the swap is refused unless the
+// staged unit rows are the installed ones (ReloadPlansNow's keepUnitsFor: one unit table serves every run's packs and wait guards).
 #pragma once
 
 namespace TortoiseBots
@@ -23,7 +26,7 @@ struct Obs
 {
     bool haveRun = false;       // the leader has a run record
     bool playerLed = false;     // IsPlayerLed(rec): a player leads and walks
-    bool inCombat = false;      // PartyInCombat(rec) or rec.releasePending
+    bool inCombat = false;      // PartyInCombat(rec), rec.releasePending, or a fight of the leader's group as it stands (a stopped run's released followers)
     bool planShared = false;    // another NOT ended run, of another leader, has a plan of the same name
 };
 

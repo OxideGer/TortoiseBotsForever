@@ -730,7 +730,8 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
             if (stopped.pending)
                 return Fail(handler, args, "run", "in-combat", "the stop's party release is waiting for the fight: replan again once it is over");
         }
-        PlanSwap const swap = ReloadPlansNow();
+        // The swap installs the one unit table every run reads: with another live run it may only install the rows already in place (`may.unitKeeper`).
+        PlanSwap const swap = ReloadPlansNow(may.unitKeeper);
         if (!swap.swapped)
         {
             // Nothing was swapped: the run stays stopped, the operator fixes the rows and types replan again.
