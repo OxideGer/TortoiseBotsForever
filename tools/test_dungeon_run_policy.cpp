@@ -45881,13 +45881,63 @@ static void TestStandLeashDestinationDetails()
     CHECK(ai::StandLeashJudgeMove(late, melee).move == StandLeashMove::Allow);
     melee.melee = false;
     CHECK(ai::StandLeashJudgeMove(late, melee).move == StandLeashMove::ToEdge);
-    // The creature keep-out ring wins over the stand (#1088 r3): a ringed end point is let through.
+    // Codex r19: a ringed end point no longer frees the walk from the leash. With no ring placed in the read it is held (the walk is
+    // never one into a ring), and an idle pack on the way holds it like any other.
     ai::StandLeashMoveFacts ringed = LeashMove(StandLeashSource::Follow, 30.0f);
     ringed.endPointRinged = true;
-    CHECK(ai::StandLeashJudgeMove(fight, ringed).move == StandLeashMove::Allow);
-    // ... but an idle pack on the way still holds it.
+    CHECK(ai::StandLeashJudgeMove(fight, ringed).move == StandLeashMove::Hold);
     ringed.routeCrossesIdlePack = true;
     CHECK(ai::StandLeashJudgeMove(fight, ringed).move == StandLeashMove::Hold);
+}
+
+// Codex r19 (high): a hazardous end point cancelled the stand leash. The ring only wins as far as its own edge: a walk whose end point
+// stands in a ring ends on the ring's clear edge (keep-out + kStandLeashRingClearYd), and the stand's edge still bounds it; a walk whose
+// edge point would stand in the ring is held. The stand is at the origin, its edge 6 yd, its edge point 5 yd (LeashIn above).
+static void TestStandLeashRingedDestinationIsClampedToTheRingEdge()
+{
+    using ai::StandLeashMove;
+    using ai::StandLeashPhase;
+    using ai::StandLeashSource;
+    ai::StandPullLeash const fight = LeashIn(StandLeashPhase::Fight);
+    // A ring 20 yd down the approach, keep-out 5 yd: its clear edge is 13 yd from the stand. An end point at 24 yd is inside it.
+    ai::StandLeashRingUnit const far[] = { { 20.0f, 0.0f, 0.0f, 5.0f } };
+    ai::StandLeashMoveFacts f = LeashMove(StandLeashSource::SupportWalk, 24.0f);
+    f.endPointRinged = true;
+    f.rings = far;
+    f.ringCount = 1;
+    // Clamped to the ring's clear edge (27 yd: the ray from the ring's centre through the end point), which stands past the leash edge:
+    // the walk is the edge point (5 yd) on the stand's line to the clear point, never the ringed end point, and never free.
+    ai::StandLeashMoveVerdict const v = ai::StandLeashJudgeMove(fight, f);
+    CHECK(v.move == StandLeashMove::ToEdge);
+    CHECK(std::fabs(v.x - 5.0f) < 0.001f && std::fabs(v.y) < 0.001f);
+    // A ring inside the leash (clear edge 3 yd): an end point within it is walked to the clear point itself, inside the edge.
+    ai::StandLeashRingUnit const near[] = { { 2.0f, 0.0f, 0.0f, 1.0f } };
+    ai::StandLeashMoveFacts g = LeashMove(StandLeashSource::PointMove, 3.5f);
+    g.endPointRinged = true;
+    g.rings = near;
+    g.ringCount = 1;
+    ai::StandLeashMoveVerdict const clamped = ai::StandLeashJudgeMove(fight, g);
+    CHECK(clamped.move == StandLeashMove::ToEdge);
+    CHECK(std::fabs(clamped.x - 5.01f) < 0.001f && std::fabs(clamped.y) < 0.001f);
+    // A member already on the clear point does not walk on the spot; it holds.
+    ai::StandLeashMoveFacts h = LeashMove(StandLeashSource::PointMove, 3.5f, 5.01f);
+    h.endPointRinged = true;
+    h.rings = near;
+    h.ringCount = 1;
+    CHECK(ai::StandLeashJudgeMove(fight, h).move == StandLeashMove::Hold);
+    // A ring that straddles the stand's edge (clear edge 5 yd): the edge point itself lies in the ring, so the walk is held instead.
+    ai::StandLeashRingUnit const straddles[] = { { 4.5f, 0.0f, 0.0f, 3.0f } };
+    ai::StandLeashMoveFacts i = LeashMove(StandLeashSource::SupportWalk, 4.9f);
+    i.endPointRinged = true;
+    i.rings = straddles;
+    i.ringCount = 1;
+    CHECK(ai::StandLeashJudgeMove(fight, i).move == StandLeashMove::Hold);
+    // Overlapping rings: the clamp is pushed out of every ring that holds it, to the last one's clear edge.
+    ai::StandLeashRingUnit const two[] = { { 2.0f, 0.0f, 0.0f, 1.0f }, { 3.0f, 0.0f, 0.0f, 1.0f } };
+    float ox = 0.0f, oy = 0.0f;
+    CHECK(ai::StandLeashRingClampPoint(2.2f, 0.0f, two, 2, ox, oy));
+    CHECK(!ai::StandLeashInRing(ox, oy, two, 2));
+    CHECK(std::fabs(oy) < 0.001f && ox > 3.0f);
 }
 
 static void TestStandLeashGuardedRouteObject()
@@ -68413,6 +68463,7 @@ int main()
     TestStandLeashEveryMovementSourceEveryPhase();
     TestStandLeashRouteGuardCoversEverySourceThatWalks();
     TestStandLeashDestinationDetails();
+    TestStandLeashRingedDestinationIsClampedToTheRingEdge();
     TestStandLeashGuardedRouteObject();
     TestStandLeashWindowEndsWhenThePackArrives();
     TestStandPullTankReachHoldsTheStand();

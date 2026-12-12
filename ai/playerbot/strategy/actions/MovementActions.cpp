@@ -3175,6 +3175,23 @@ void MovementAction::UpdateMovementState()
 
 }
 
+// Where the core's follow generator paths to (FollowMovementGenerator::Update): the member's current bearing when it already stands
+// within the requested angle's tolerance, else the nearer bound, at the target's near point (both combat reaches + `distance`). The
+// leash's idle-pack gate asks the route to THIS point: a follow's destination is a formation slot, not the target's own position.
+static void StandLeashFollowDestination(WorldObject* target, Player* bot, float distance, float angle, float& x, float& y, float& z)
+{
+    ChaseAngle const chaseAngle(angle);
+    float const curAngle = target->GetRelativeAngle(bot);
+    float tAngle = curAngle;
+    if (!chaseAngle.IsAngleOkay(curAngle))
+    {
+        float const diffUpper = Position::NormalizeOrientation(curAngle - chaseAngle.UpperBound());
+        float const diffLower = Position::NormalizeOrientation(chaseAngle.LowerBound() - curAngle);
+        tAngle = diffUpper < diffLower ? chaseAngle.UpperBound() : chaseAngle.LowerBound();
+    }
+    target->GetNearPoint(bot, x, y, z, distance, target->ToAbsoluteAngle(tAngle));
+}
+
 bool MovementAction::Follow(Unit* target, float distance, float angle)
 {
     LeashSourceScope const leashScope(*this, ai::StandLeashSource::Follow);
@@ -3337,8 +3354,13 @@ bool MovementAction::Follow(Unit* target, float distance, float angle)
         if (followVerdict.move == StandLeashMove::ToEdge)
             return MoveTo(bot->GetMapId(), followVerdict.x, followVerdict.y, followVerdict.z);
     }
-    if (ai::StandLeashCoreChaseHeld(ai, bot, target))
-        return StandLeashGuardedChase(target, distance, StandLeashSource::Follow);
+    if (ai::StandLeashHoldsMember(ai, bot))
+    {
+        float slotX, slotY, slotZ;
+        StandLeashFollowDestination(target, bot, distance, angle, slotX, slotY, slotZ);
+        if (ai::StandLeashCoreChaseHeld(ai, bot, slotX, slotY, slotZ))
+            return StandLeashGuardedChase(target, distance, StandLeashSource::Follow);
+    }
 
     if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE)
     {
@@ -4172,8 +4194,16 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
     // behind it: a chase plans and re-plans its own route, which no idle-pack guard reads, so while the leash holds this member with an
     // idle unit in its read no core chase exists here. The goal is walked by the guarded route instead (StandLeashGuardedChase: the
     // same MoveTo2 judge and route object as the hostile reach), and StandLeashRouteSupervise ends any chase started elsewhere.
-    if (ai::StandLeashCoreChaseHeld(ai, bot, obj))
-        return StandLeashGuardedChase(obj, distance);
+    // Codex r19: the route checked is the one the generator walks: its offset near point (distance at the final angle), not the
+    // target's own position.
+    if (ai::StandLeashHoldsMember(ai, bot))
+    {
+        float chaseX = obj->GetPositionX(), chaseY = obj->GetPositionY(), chaseZ = obj->GetPositionZ();
+        if (distance > 0.0f)
+            obj->GetNearPoint(bot, chaseX, chaseY, chaseZ, distance, obj->ToAbsoluteAngle(angle));
+        if (ai::StandLeashCoreChaseHeld(ai, bot, chaseX, chaseY, chaseZ))
+            return StandLeashGuardedChase(obj, distance);
+    }
 
     // Magma hold (MagmaHazardPolicy.h, RFC first-bridge deaths 2026-11-13):
     // the chase goal comes off the navmesh unsampled, so a melee chase could
