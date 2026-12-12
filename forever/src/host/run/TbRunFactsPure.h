@@ -2346,6 +2346,14 @@ inline bool LootPathReaches(PathObs const& p, float x, float y, float z)
     return !p.incomplete || ai::PlanDistance(p.endX, p.endY, p.endZ, x, y, z) <= kLootPathEndYd;
 }
 
+// One member's reach of a loot candidate: a member already within the loot task's own range of the body (tasks::kCorpseRangeYd) can
+// loot it from where it stands whatever a path to the body's centre reads (a body just off the navmesh); otherwise the path toward
+// the task's stand point (the point the task's walk is sent to, short of the body on the member's side) must read as a way there.
+inline bool LootMemberReaches(bool withinRange, PathObs const& toStand, float standX, float standY, float standZ)
+{
+    return withinRange || LootPathReaches(toStand, standX, standY, standZ);
+}
+
 inline void ReadStepFacts(Facts& f, DungeonRun::Run const& run, LeadView const& lead, DungeonRun::MoveProbeCache& probe, StepWorld& w)
 {
     using namespace DungeonRun;

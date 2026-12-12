@@ -118,6 +118,14 @@ class LootCorpseGuidWiring(unittest.TestCase):
         self.assertNotIn("lootDeferred", POLICY)
         self.assertNotIn("lootExhausted", POLICY)
 
+    def test_a_walk_timeout_and_the_stand_point_probe(self):
+        self.assertIn('"did not reach the object in time"', POLICY[POLICY.index("kLootWalkFailedTexts[]"):][:400])
+        body = FACTS_GLUE[FACTS_GLUE.index("bool LootCorpses("):]
+        body = body[:body.index("out.push_back(c);")]
+        self.assertIn("tasks::kCorpseRangeYd", body, "a member in the task's own range needs no path")
+        self.assertIn("RemoteCommander::StandingPoint(", body, "the path goes toward the stand point the task walks to")
+        self.assertIn("fx::LootMemberReaches(withinRange, path, sx, sy, sz)", body)
+
     def test_a_corpse_beyond_one_bots_reach_stays_a_candidate(self):
         body = function_body(POLICY, r"inline std::vector<LootCandidate> LootCandidatesOf\(const Run& r, const Facts& f, const std::string& bot\)")
         self.assertIn("k.reachable = inReach &&", body, "the reach is a per-bot reachability, not a drop from the list")
@@ -220,7 +228,7 @@ class LootCorpseGuidWiring(unittest.TestCase):
         self.assertIn("loot->isLooted()", body)
         self.assertIn("item.itemid == step.item && !item.is_looted", body)
         self.assertIn("listed", body, "a corpse at the point that is also the unit's is listed once")
-        self.assertIn("QueryPath(_c, member, c.x, c.y, c.z)", body, "each member's own path")
+        self.assertIn("QueryPath(_c, member, sx, sy, sz)", body, "each member's own path, toward its stand point")
         self.assertIn("c.unreachableFor.push_back", body)
         self.assertNotIn("GetRespawnTime", body, "no despawn estimate excludes a corpse")
 

@@ -2305,6 +2305,11 @@ void LootCorpseChecks(std::vector<std::string>& failures)
         fx::LootPathReaches(farShort, step.x, step.y, step.z) || !fx::LootPathReaches(nearEnd, step.x, step.y, step.z) ||
         !fx::LootPathReaches(fx::PathObs(), step.x, step.y, step.z))
         failures.push_back("a member's path must read: full reaches, none and a partial ending 30 yd short do not, one ending 3 yd short does, unread is no verdict");
+    // r9: a body just off the navmesh (no path to its centre) is still looted from where a member stands within the task's range, and
+    // from a member whose path to the task's stand point reads; only a member with neither is unreachable
+    if (!fx::LootMemberReaches(true, none, step.x, step.y, step.z) || !fx::LootMemberReaches(false, full, step.x - 1.5f, step.y, step.z) ||
+        fx::LootMemberReaches(false, none, step.x - 1.5f, step.y, step.z) || fx::LootMemberReaches(false, farShort, step.x - 1.5f, step.y, step.z))
+        failures.push_back("a member in range reaches whatever the path reads; one out of range needs its path to the stand point");
     if (failures.size() == before)
         std::printf("loot row candidate corpses: list copied with the members that have no path, unread world, order out and remembered corpse read nothing, path rule: ok\n");
 }

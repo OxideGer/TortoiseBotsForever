@@ -66872,6 +66872,19 @@ static void TestLootRowDecisionThroughTheRun()
         answer(r, f, rights);
         CHECK(nextOrder(r, f).empty() && r.state == State::Paused); // every eligible pair was asked
     }
+    // r9: the walk stage's budget running out is that bot failing that corpse, never a pause: the next bot is asked (the act stage's own
+    // timeout is no walk failure)
+    {
+        Run r = Start(&plan);
+        Facts f = facts();
+        f.lootCands = {unitCand()};
+        CHECK(Tick(r, f) == orderOn(A));
+        answer(r, f, "timeout: The bot did not reach the object in time.");
+        CHECK(r.state == State::Running && r.lootRejected.empty() && r.lootBotRejected.size() == 1 && r.lootBotRejected[0].first == "Tanky");
+        CHECK(nextOrder(r, f) == orderOn(A, "Healy"));
+        CHECK(!LootBotCannotReachText("timeout: Loot timed out: loot-view=yes items-taken=0"));
+        CHECK(LootBotCannotReachText("timeout: The bot did not reach the object in time."));
+    }
     // r8 (2): the displaced corpse is beyond the first bot's reach and it is the only body that holds the item: the bot that stands
     // near it is asked (no plan-point search, no pause)
     {

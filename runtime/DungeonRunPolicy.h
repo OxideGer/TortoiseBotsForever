@@ -10737,7 +10737,10 @@ constexpr const char* kLootHandleGoneText = "with that handle is on the group's 
 constexpr const char* kLootActNoCorpseText = "The object cannot be looted by this bot (on its skip list";
 constexpr const char* kLootWalkGoneText = "invalid-target: The object is gone";
 constexpr const char* kLootTooFarText = "farther from the bot than AiPlayerbot.ReactDistance";
-constexpr const char* kLootWalkFailedTexts[] = {"unreachable", "could not be sent to the object", "not within the object's interaction range"};
+// "timeout: The bot did not reach the object in time." is the walk stage's budget running out (RemoteCommanderTasks kCodeTimeout): that bot did
+// not get there, which says nothing about the corpse. The act stage's own timeouts ("Loot timed out: ...") are not in this list.
+constexpr const char* kLootWalkFailedTexts[] = {"unreachable", "could not be sent to the object", "not within the object's interaction range",
+    "did not reach the object in time"};
 inline bool LootCorpseGoneText(const std::string& text)
 {
     return text.find(kLootGuidGoneText) != std::string::npos || text.find(kLootHandleGoneText) != std::string::npos ||

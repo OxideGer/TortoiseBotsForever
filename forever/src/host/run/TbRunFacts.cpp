@@ -2211,10 +2211,24 @@ public:
             // Each member's OWN path to the body: a bot that can walk there may loot it whatever the lead's path says. A member
             // whose path cannot be read (not in the world) is not named: unread is no verdict. No estimate of the body's
             // removal time is read: only a body gone from the map is gone.
+            // A member within the loot task's range of the body needs no path; a farther one is read toward the stand point the
+            // task walks to (RemoteCommander::StandingPoint on the floor), not the body's centre, which may lie just off the navmesh.
             for (Player* member : members)
             {
-                fx::PathObs const path = QueryPath(_c, member, c.x, c.y, c.z);
-                if (!fx::LootPathReaches(path, c.x, c.y, c.z))
+                bool const withinRange = member->GetDistance(body) <= tasks::kCorpseRangeYd;
+                float sx = c.x, sy = c.y, sz = c.z;
+                fx::PathObs path;
+                if (!withinRange)
+                {
+                    RemoteCommander::Point3 const stand = RemoteCommander::StandingPoint(
+                        member->GetPositionX(), member->GetPositionY(), c.x, c.y, c.z);
+                    sx = stand.x;
+                    sy = stand.y;
+                    float const ground = GetHeightCompat(_c.map, sx, sy, std::max(c.z, member->GetPositionZ()) + 1.0f, true, 12.0f);
+                    sz = ground > INVALID_HEIGHT ? ground : member->GetPositionZ();
+                    path = QueryPath(_c, member, sx, sy, sz);
+                }
+                if (!fx::LootMemberReaches(withinRange, path, sx, sy, sz))
                     c.unreachableFor.push_back(std::string(member->GetName()));
             }
             out.push_back(c);
