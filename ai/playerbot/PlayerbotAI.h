@@ -1385,7 +1385,8 @@ protected:
     std::vector<std::string> sightHoldTaken_[2];        // the movement modes the hold took out of the reaction [0] and non-combat [1] engines
     float sightHoldX_ = 0.0f, sightHoldY_ = 0.0f, sightHoldZ_ = 0.0f;   // the hold's own anchor (no position entry: nothing saves it)
     uint32 sightHoldMap_ = 0;
-    uint32 sightHoldOwedEpoch_ = 0;                     // the movement epoch when the hold turned Owed
+    uint32 sightHoldOwedEpoch_ = 0;                     // sightHoldEdits_ when the hold turned Owed
+    uint32 sightHoldEdits_ = 0;                         // movement edits of the non-combat or reaction engine (or all): they take an owed hold's debt
     uint32 movementEpoch_ = 0;                          // one more with every strategy edit that names a movement mode: see MovementEpoch
     bool sightHoldWriting_ = false;                     // the overlay's own engine writes: they are not an edit that yields the hold
     void StripSightHoldStay();

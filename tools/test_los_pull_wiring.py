@@ -601,13 +601,29 @@ class SightHoldOverlayTest(unittest.TestCase):
         self.assertIn("hold.epoch != ai->MovementEpoch()", resume)         # the ordinary lifted hold reads the generation too
         # the straggler's owed debt follows the same rule: a movement edit after the stay went owns the bot
         resolve = body(AI_CPP, "bool PlayerbotAI::ResolveOwedSightHold()")
-        self.assertIn("sightHoldOwedEpoch_ == movementEpoch_", resolve)
+        self.assertIn("sightHoldOwedEpoch_ == sightHoldEdits_", resolve)
         self.assertIn("ForgetSightHold();", resolve)
         rel = body(AI_CPP, "void PlayerbotAI::ReleaseSightHold(bool restoreNow)")
-        self.assertIn("sightHoldOwedEpoch_ != movementEpoch_", rel)
-        self.assertIn("sightHoldOwedEpoch_ = movementEpoch_;", rel)
+        self.assertIn("sightHoldOwedEpoch_ != sightHoldEdits_", rel)
+        self.assertIn("sightHoldOwedEpoch_ = sightHoldEdits_;", rel)
         install = body(AI_CPP, "bool PlayerbotAI::InstallSightHold(float x, float y, float z, uint32 map)")
-        self.assertIn("sightHold_ == SightHoldState::Owed && sightHoldOwedEpoch_ != movementEpoch_", install)
+        self.assertIn("sightHold_ == SightHoldState::Owed && sightHoldOwedEpoch_ != sightHoldEdits_", install)
+
+    def test_a_combat_only_edit_leaves_the_owed_follow_standing(self):
+        # Opus review MEDIUM: a pull that ended in a fight owes the straggler's follow to the fight's end; a player's `co +stay` / `co -stay` (or a
+        # place order's combat-engine stay) during the fight is no word on that follow, so the debt must not be dropped by it. Only an edit of the
+        # non-combat or reaction engine (or all) is the newer owner; the combat edit never touches the debt's own count.
+        change = body(AI_CPP, "void PlayerbotAI::ChangeStrategy(const std::string& names, BotState type)")
+        head = change[:change.index("bool const yieldsHold")]
+        self.assertIn("if (type != BotState::BOT_STATE_COMBAT && type != BotState::BOT_STATE_DEAD)\n            ++sightHoldEdits_;", head)
+        self.assertIn("++movementEpoch_;", head)                           # the tank record's generation still sees every edit
+        self.assertEqual(AI_CPP.count("++sightHoldEdits_;"), 1)
+        # every place that reads or notes the debt's generation uses that count, none the all-engines epoch
+        for fn in ("bool PlayerbotAI::ResolveOwedSightHold()", "void PlayerbotAI::ReleaseSightHold(bool restoreNow)",
+                   "bool PlayerbotAI::InstallSightHold(float x, float y, float z, uint32 map)"):
+            self.assertNotIn("movementEpoch_", body(AI_CPP, fn), fn)
+            self.assertIn("sightHoldEdits_", body(AI_CPP, fn), fn)
+        self.assertIn("uint32 sightHoldEdits_ = 0;", AI_H)
 
     def test_a_follow_removal_or_toggle_sees_the_modes_the_bot_really_has(self):
         # Row 2 (Codex r9 medium): `nc -follow` / `nc ~follow` with the hold installed and follow captured in both engines: the follow goes back first, the

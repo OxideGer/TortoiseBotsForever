@@ -4423,6 +4423,10 @@ void PlayerbotAI::ChangeStrategy(const std::string& names, BotState type)
     {
         runHoldActive_ = false;
         ++movementEpoch_;   // a newer owner of the bot's movement: a deferred cleanup that read an older epoch is not its to run (MovementEpoch)
+        // The engines a hold's owed movement lives in: an edit of the combat engine alone leaves that debt standing (a player's `co +stay` is no word on
+        // the follow the straggler was walking on), so the debt has its own count.
+        if (type != BotState::BOT_STATE_COMBAT && type != BotState::BOT_STATE_DEAD)
+            ++sightHoldEdits_;
     }
 
     // #1248: an installed sight hold yields to every edit of a movement mode, the combat engine's included, and the edit is applied ONCE, to the bot's
@@ -4523,7 +4527,7 @@ bool PlayerbotAI::InstallSightHold(float x, float y, float z, uint32 map)
         if (HasStrategy(mode, BotState::BOT_STATE_NON_COMBAT))
             now[1].push_back(mode);
     }
-    if (sightHold_ == SightHoldState::Owed && sightHoldOwedEpoch_ != movementEpoch_)
+    if (sightHold_ == SightHoldState::Owed && sightHoldOwedEpoch_ != sightHoldEdits_)
     {
         // A movement edit since the stay went owns the bot: the debt it carried is dropped, never re-owed by the new hold.
         sightHoldTaken_[0].clear();
@@ -4572,7 +4576,7 @@ void PlayerbotAI::ReleaseSightHold(bool restoreNow)
         return;
     // Owed already: the debt is paid or dropped by the generation rule below; the epoch it noted is not renewed by a second release.
     bool const wasInstalled = sightHold_ == SightHoldState::Installed;
-    bool const edited = !wasInstalled && sightHoldOwedEpoch_ != movementEpoch_;
+    bool const edited = !wasInstalled && sightHoldOwedEpoch_ != sightHoldEdits_;
     if (wasInstalled)
         StripSightHoldStay();
     if (restoreNow)
@@ -4586,7 +4590,7 @@ void PlayerbotAI::ReleaseSightHold(bool restoreNow)
     else if (wasInstalled)
     {
         sightHold_ = SightHoldState::Owed;
-        sightHoldOwedEpoch_ = movementEpoch_;   // after the strip's own write: only a later edit takes the debt away
+        sightHoldOwedEpoch_ = sightHoldEdits_;   // after the strip's own write: only a later edit takes the debt away
     }
 }
 
@@ -4596,7 +4600,7 @@ bool PlayerbotAI::ResolveOwedSightHold()
         return false;
     // An edit of a movement mode since the release (a player's `-follow`, a newer order) is the newer owner of the bot's movement: the debt is dropped,
     // never paid over it (a bot left with no mode by that edit stays as the edit left it).
-    bool const untouched = sightHoldOwedEpoch_ == movementEpoch_;
+    bool const untouched = sightHoldOwedEpoch_ == sightHoldEdits_;
     sightHold_ = SightHoldState::None;
     if (untouched)
         RestoreSightHoldModes();
