@@ -49702,6 +49702,9 @@ static void TestStandPullPausesInsteadOfAPlainPull()
         Facts off = f;
         off.leadY += 70.0f; // off the stand, the patroller out of shot
         off.units.front().distLead = 70.0f;
+        // #1248 follow-up: the resume's walk back owes the party's arrival at the stand and reads it before it walks
+        // (StandReplayReadGate); the glue answers clear here, as it does for a stand nobody holds.
+        RescueReadAt(off, plan.steps[0].x, plan.steps[0].y, plan.steps[0].z);
         bool pulled = true;
         lap(r, off, 30, pulled);
         CHECK(!pulled && r.state == State::Running);
