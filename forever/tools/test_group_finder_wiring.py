@@ -114,7 +114,7 @@ class Wiring(unittest.TestCase):
         # #1029 f3: the takeover branch releases a member that left the group before it keeps the listing.
         branch = self.taken_over_pass()
         departed = branch.index("DepartedMembers(listing.members")
-        released = branch.index("ReleaseMember(owner, gone)")
+        released = branch.index("ReleaseMember(owner, gone,")
         queued = branch.index("QueueRelease(owner, gone)")
         erased = branch.index("listing.members.erase(")
         self.assertLess(departed, released)
@@ -150,7 +150,7 @@ class Wiring(unittest.TestCase):
         self.assertRegex(body[raid:raid + 90], r"isBFGroup\(\)\)\)\s+return false;")
         bots_start = self.hooks.index("void ReleaseBots(Listing& listing)")
         bots = self.hooks[bots_start:self.hooks.index("void EndListing(", bots_start)]
-        self.assertIn("!ReleaseMember(owner, member)", bots)
+        self.assertIn("!ReleaseMember(owner, member,", bots)
         self.assertIn("QueueRelease(owner, member);", bots)
         queue = self.hooks.index("void RetryPendingReleases()")
         self.assertIn("TryPendingRelease(itr->second)", self.hooks[queue:])
@@ -177,8 +177,10 @@ class Wiring(unittest.TestCase):
         self.assertIn("return !BotMgr::Instance().IsBot(member);", body)
         retry = self.hooks.index("bool TryPendingRelease(PendingRelease const& pending)")
         retry_body = self.hooks[retry:self.hooks.index("void RetryPendingReleases()")]
-        self.assertIn("facts.loggedIn = BotMgr::Instance().IsBot(pending.member);", retry_body)
-        self.assertIn("facts.inWorld = inWorld;", retry_body)
+        self.assertIn("FactsFor(pending.owner, pending.member)", retry_body)
+        shared = self.hooks[self.hooks.index("ReleaseFacts FactsFor("):self.hooks.index("void DropForcedRole(")]
+        self.assertIn("facts.loggedIn = BotMgr::Instance().IsBot(member);", shared)
+        self.assertIn("facts.inWorld = inWorld;", shared)
 
     def test_release_keeps_another_masters_binding(self):
         # A commander bind can change the master without changing the party, and BotMgr::Ungroup clears the master with
@@ -243,7 +245,7 @@ class Wiring(unittest.TestCase):
         # After a takeover every listed bot is mastered to the player, so the release must accept him as the owner:
         # otherwise a bot the player removes stays mastered and never returns to the free pool.
         start = self.hooks.index("bool HandBackMember(Owner const& owner, ObjectGuid member)")
-        end = self.hooks.index("void ReleaseBots(", start)
+        end = self.hooks.index("ReleaseFacts FactsFor(", start)
         body = self.hooks[start:end]
         owns = self.hooks.index("bool OwnsMaster(Owner const& owner, ObjectGuid master)")
         self.assertIn("(master == owner.leader || (!owner.player.IsEmpty() && master == owner.player))",
@@ -292,8 +294,9 @@ class Wiring(unittest.TestCase):
     def test_a_pending_release_a_player_took_back_is_forgotten(self):
         retry = self.hooks.index("bool TryPendingRelease(PendingRelease const& pending)")
         body = self.hooks[retry:self.hooks.index("void RetryPendingReleases()")]
-        self.assertIn("facts.rejoined = listingGroup && TracksParty(pending.owner.group);", body)
-        self.assertIn("facts.partyKept = facts.rejoined && !tracked;", body)
+        facts = self.hooks[self.hooks.index("ReleaseFacts FactsFor("):self.hooks.index("void DropForcedRole(")]
+        self.assertIn("facts.rejoined = listingGroup && TracksParty(owner.group);", facts)
+        self.assertIn("facts.partyKept = facts.rejoined && !tracked;", facts)
         # A bot taken back into a party still tracked goes back on its roster, so the party's later cleanup frees it.
         reclaim = body[body.index("if (step == ReleaseStep::Reclaim)"):]
         self.assertIn("tracked->members.push_back(pending.member);", reclaim)
@@ -334,6 +337,20 @@ class Wiring(unittest.TestCase):
         listed = self.listed_pass()
         self.assertIn("auto const next = std::next(itr);", listed)
         self.assertIn("itr = next;", listed)
+
+    def test_ownership_is_checked_before_the_kit_is_touched(self):
+        # r9: ReleaseMember asks the pure ListingOwns before DropForcedRole, so a bot another master or party holds keeps its
+        # role and movement; a reclaimed bot (role already put back) is cleaned up without a second role write and holds no role.
+        start = self.hooks.index("bool ReleaseMember(Owner const& owner, ObjectGuid member, bool roleHeld)")
+        body = self.hooks[start:self.hooks.index("bool RoleReclaimed(", start)]
+        self.assertLess(body.index("ListingOwns(FactsFor(owner, member))"), body.index("DropForcedRole(owner, member);"))
+        self.assertIn("if (roleHeld)", body)
+        self.assertIn("!RoleReclaimed(listing, member)", self.hooks)
+        self.assertIn("tracked->reclaimed.push_back(pending.member);", self.hooks)
+        holds = self.hooks[self.hooks.index("bool ListingHoldsBot("):]
+        self.assertIn("!RoleReclaimed(listing, guid)", holds)
+        keep = self.hooks[self.hooks.index("void EndByTable("):self.hooks.index("// A player leads the bot-led party now")]
+        self.assertIn("DropForcedRole(owner, member);", keep)   # fill switched off: the party stays, the roles go back
 
     def test_the_join_hook_checks_the_listings_group(self):
         self.assertIn("group->GetGUID() == listing.group && group->IsLeader(leaderGuid)", self.hooks)

@@ -478,6 +478,13 @@ inline Event ClassifyTakenOver(TakenFacts const& f)
     return f.botLeft ? Event::BotLeftParty : Event::PartyIntact;
 }
 
+// Whether a listing may touch a bot at all, its kit included: neither another party nor another master holds it. The ownership check comes BEFORE any role or movement is changed, so a stale cleanup never rewrites a bot a
+// commander or another party has taken over; a raid or a transfer does not take ownership away (the bot is still the listing's).
+inline bool ListingOwns(ReleaseFacts const& facts)
+{
+    return !facts.otherGroup && !facts.otherMaster;
+}
+
 enum class JoinRefusal : std::uint8_t
 {
     None,

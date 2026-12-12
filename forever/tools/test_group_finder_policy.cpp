@@ -156,6 +156,24 @@ int main()
         CHECK(gf::ReleaseStepFor(both) == gf::ReleaseStep::Forget);
     }
 
+    // ---- a listing touches nothing (kit included) of a bot another party or master holds ----
+    {
+        gf::ReleaseFacts mine;
+        CHECK(gf::ListingOwns(mine));
+        gf::ReleaseFacts raid = mine;
+        raid.raidGroup = true;     // a match holds it: still the listing's, the release waits
+        CHECK(gf::ListingOwns(raid));
+        gf::ReleaseFacts transfer = mine;
+        transfer.inWorld = false;  // between worlds: still the listing's
+        CHECK(gf::ListingOwns(transfer));
+        gf::ReleaseFacts commanded = mine;
+        commanded.otherMaster = true;   // a commander rebound it: nothing of its kit or movement is rewritten
+        CHECK(!gf::ListingOwns(commanded));
+        gf::ReleaseFacts elsewhere = mine;
+        elsewhere.otherGroup = true;
+        CHECK(!gf::ListingOwns(elsewhere));
+    }
+
     // ---- a pending release the player took back is his again ----
     {
         gf::ReleaseFacts rejoined;

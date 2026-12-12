@@ -56,7 +56,9 @@ struct Listing
     std::uint8_t size = 5;
     std::uint8_t team = 0;
     bool live = true;
-    std::vector<ObjectGuid> members;   // the four bots, the leader first
+    std::vector<ObjectGuid> members;   // the four bots, the leader first: the roster the party's cleanup walks
+    std::vector<ObjectGuid> reclaimed; // roster members whose forced role was already put back (a bot the player took back
+                                       // after a deferred release): they are cleaned up, but no longer hold a role
 };
 
 // Who may hand a bot back: the listing's own party, its bot leader and the player who took the party over.
@@ -239,10 +241,29 @@ bool HandBackMember(Owner const& owner, ObjectGuid member)
     return true;
 }
 
-// Returns one bot of an ended listing to the free pool: the role this listing forced is put back, then the bot is handed
-// back. The listed bots are mastered to the player once he took the group over, so he owns them too. False when the
-// release cannot run yet; the caller keeps it for a later pass, which hands the bot back without touching its role again.
-bool ReleaseMember(Owner const& owner, ObjectGuid member)
+// What the listing can see of one bot it may have to hand back: the facts the pure rules judge.
+ReleaseFacts FactsFor(Owner const& owner, ObjectGuid member)
+{
+    Player* bot = ObjectAccessor::FindPlayer(member);
+    bool const inWorld = bot && bot->IsInWorld();
+    Group* group = inWorld ? bot->GetGroup() : nullptr;
+    bool const raidGroup = group && (group->isBGGroup() || group->isBFGroup());
+    bool const listingGroup = !raidGroup && group && group->GetGUID() == owner.group;
+    ObjectGuid const master = BotMgr::Instance().MasterOf(member);
+    ReleaseFacts facts;
+    facts.loggedIn = BotMgr::Instance().IsBot(member);
+    facts.inWorld = inWorld;
+    facts.raidGroup = raidGroup;
+    facts.otherGroup = group && !raidGroup && !listingGroup;
+    facts.otherMaster = !master.IsEmpty() && !OwnsMaster(owner, master);
+    Listing* tracked = TrackedListing(owner.group);
+    facts.rejoined = listingGroup && TracksParty(owner.group);   // the player took it back into his party
+    facts.partyKept = facts.rejoined && !tracked;
+    return facts;
+}
+
+// Puts back the role this listing forced on a bot it owns (nothing for a bot another party or master holds).
+void DropForcedRole(Owner const& owner, ObjectGuid member)
 {
     Player* bot = ObjectAccessor::FindPlayer(member);
     Group* botGroup = bot && bot->IsInWorld() ? bot->GetGroup() : nullptr;
@@ -256,7 +277,24 @@ bool ReleaseMember(Owner const& owner, ObjectGuid member)
         std::string how;
         h3::RestoreBotRole(member, 0, how);
     }
+}
+
+// Returns one bot of an ended listing to the free pool: ownership is checked first and a bot another party or master holds is
+// left entirely alone (kit included); then the role this listing forced is put back (unless it already was), then the bot is
+// handed back. The listed bots are mastered to the player once he took the group over, so he owns them too. False when the
+// release cannot run yet; the caller keeps it for a later pass, which hands the bot back without touching its role again.
+bool ReleaseMember(Owner const& owner, ObjectGuid member, bool roleHeld)
+{
+    if (!ListingOwns(FactsFor(owner, member)))
+        return true;
+    if (roleHeld)
+        DropForcedRole(owner, member);
     return HandBackMember(owner, member);
+}
+
+bool RoleReclaimed(Listing const& listing, ObjectGuid member)
+{
+    return std::find(listing.reclaimed.begin(), listing.reclaimed.end(), member) != listing.reclaimed.end();
 }
 
 // Keeps a release for a later pass. A bot a battleground raid holds cannot be taken out of it now, and dropping the record
@@ -269,29 +307,20 @@ void QueueRelease(Owner const& owner, ObjectGuid member)
 // One pass over a kept release: the pure rule says whether the bot may go back now, must wait or is none of ours any more.
 bool TryPendingRelease(PendingRelease const& pending)
 {
-    Player* bot = ObjectAccessor::FindPlayer(pending.member);
-    bool const inWorld = bot && bot->IsInWorld();
-    Group* group = inWorld ? bot->GetGroup() : nullptr;
-    bool const raidGroup = group && (group->isBGGroup() || group->isBFGroup());
-    bool const listingGroup = !raidGroup && group && group->GetGUID() == pending.owner.group;
-    ObjectGuid const master = BotMgr::Instance().MasterOf(pending.member);
-    ReleaseFacts facts;
-    facts.loggedIn = BotMgr::Instance().IsBot(pending.member);
-    facts.inWorld = inWorld;
-    facts.raidGroup = raidGroup;
-    facts.otherGroup = group && !raidGroup && !listingGroup;
-    facts.otherMaster = !master.IsEmpty() && !OwnsMaster(pending.owner, master);
+    ReleaseFacts const facts = FactsFor(pending.owner, pending.member);
     Listing* tracked = TrackedListing(pending.owner.group);
-    facts.rejoined = listingGroup && TracksParty(pending.owner.group);   // the player took it back into his party
-    facts.partyKept = facts.rejoined && !tracked;
     ReleaseStep const step = ReleaseStepFor(facts);
     if (step == ReleaseStep::Forget)
         return true;
     if (step == ReleaseStep::Reclaim)
     {
         // Back on the roster, so the party's later cleanup (the player leaving it) hands this bot back with the others.
+        // Its forced role was put back when the release first ran, so it joins the roster without holding a role: a spec
+        // change on it stays allowed, and the cleanup does not rewrite its kit a second time.
         if (std::find(tracked->members.begin(), tracked->members.end(), pending.member) == tracked->members.end())
             tracked->members.push_back(pending.member);
+        if (!RoleReclaimed(*tracked, pending.member))
+            tracked->reclaimed.push_back(pending.member);
         return true;
     }
     if (step == ReleaseStep::Wait)
@@ -330,7 +359,7 @@ void ReleaseBots(Listing& listing)
     Owner const owner = OwnerOf(listing);
     for (bool leaderPass : { false, true })
         for (ObjectGuid const& member : listing.members)
-            if ((member == listing.leader) == leaderPass && !ReleaseMember(owner, member))
+            if ((member == listing.leader) == leaderPass && !ReleaseMember(owner, member, !RoleReclaimed(listing, member)))
                 QueueRelease(owner, member);
     listing.members.clear();
 }
@@ -407,7 +436,14 @@ void EndByTable(Listing& listing, Phase phase, Event event)
 {
     Transition const step = Step(phase, event);
     if (step.act == Act::EndKeep)
+    {
         S().keptParties.insert(listing.group.GetCounter());   // its pending releases must still know the party is whole
+        // The party stays whole but the listing's hold on its bots ends: the roles it forced go back, for bots it still owns.
+        Owner const owner = OwnerOf(listing);
+        for (ObjectGuid const& member : listing.members)
+            if (!RoleReclaimed(listing, member) && ListingOwns(FactsFor(owner, member)))
+                DropForcedRole(owner, member);
+    }
     EndListing(listing, EndReason(event), step.act == Act::EndRelease, TakesBoardDown(phase, step));
 }
 
@@ -529,11 +565,12 @@ void PruneTakenOver(std::map<std::uint64_t, Listing>::iterator& itr)
         for (ObjectGuid const& gone : departed)
         {
             // Not in the listing's group: its forced role is put back, nothing else. A battleground raid may hold it.
-            if (ReleaseMember(owner, gone))
+            if (ReleaseMember(owner, gone, !RoleReclaimed(listing, gone)))
                 LogLine("released " + BotName(gone) + " from the taken-over listing: it left the group");
             else
                 QueueRelease(owner, gone);
             listing.members.erase(std::remove(listing.members.begin(), listing.members.end(), gone), listing.members.end());
+            listing.reclaimed.erase(std::remove(listing.reclaimed.begin(), listing.reclaimed.end(), gone), listing.reclaimed.end());
         }
     }
     if (step.next == Phase::Ended)
@@ -899,7 +936,8 @@ bool ListingHoldsBot(ObjectGuid const& guid)
 {
     auto const holds = [&guid](Listing const& listing)
     {
-        return std::find(listing.members.begin(), listing.members.end(), guid) != listing.members.end();
+        return std::find(listing.members.begin(), listing.members.end(), guid) != listing.members.end() &&
+            !RoleReclaimed(listing, guid);
     };
     for (auto const& [key, listing] : S().listings)
         if (holds(listing))
