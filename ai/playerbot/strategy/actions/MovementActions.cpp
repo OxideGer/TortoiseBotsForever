@@ -1385,6 +1385,10 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
                 (moveOptions & MOVE_PATHFINDING) != 0, {}, {},
                 (moveOptions & MOVE_WALK_MODE) ? MovementWalkRunSpeedSelectionMode::ForceWalk : MovementWalkRunSpeedSelectionMode::ForceRun);
             WaitForReach(botPos.distance(movePosition));
+            // Codex r16: a single-point walk is a guarded route too: recorded, so the supervision reads it against the live idle packs
+            // (a patrol entering its route after the launch) and judges the spline the point generator launches again after an interruption.
+            if (supportWalkRouteGuard)
+                ai::StandLeashRouteRemember(bot, exactRoute ? ai::StandLeashSource::Hazard : leashSource);
             return true;
         }
         if (!WalkChecked(movePosition, moveMode == FORCED_MOVEMENT_WALK))
@@ -1392,6 +1396,8 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             dispatchMove.setPath(TravelPath());
             return false;
         }
+        if (supportWalkRouteGuard)
+            ai::StandLeashRouteRemember(bot, exactRoute ? ai::StandLeashSource::Hazard : leashSource);
         return true;
     }
 

@@ -765,6 +765,19 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("bot->movespline->Finalized() || WorldTimer::getMSTime() - it->second.checkedMs < kStandLeashRouteRecheckMs", sup)
         self.assertIn("return moveAlive ? StandLeashRouteCheck::Keep : StandLeashRouteCheck::Forget;", POLICY)
 
+    def test_single_point_walks_are_recorded_like_splines(self):
+        # Codex r16 medium: both successful launches of a single-point walk are recorded for the supervision.
+        dispatch = body(self.MOVE, "bool MovementAction::DispatchMovement(", "\n}\n")
+        single = dispatch[dispatch.index("if (singlePointMove)\n    {"):dispatch.index("bool const hazardRewrote")]
+        self.assertEqual(single.count("ai::StandLeashRouteRemember(bot, exactRoute ? ai::StandLeashSource::Hazard : leashSource);"), 2)
+        self.assertLess(single.index("mm.MovePoint("), single.index("StandLeashRouteRemember"))
+        self.assertLess(single.index("WalkChecked(movePosition"), single.rindex("StandLeashRouteRemember"))
+
+    def test_run_code_branch_carries_no_plan_sql(self):
+        # Codex r16 high: dungeon plan rows belong to the dungeon branches (dungeon/dire_maul_north owns the Dire Maul North plan SQL).
+        import glob
+        self.assertEqual(glob.glob(str(ROOT / "forever/sql/world/2026_12_*dire_maul_north*")), [])
+
 
 if __name__ == "__main__":
     unittest.main()
