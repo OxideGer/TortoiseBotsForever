@@ -181,15 +181,28 @@ namespace ai
         return !hasRealPlayerMaster;
     }
 
+    // The bot stands in the run's own instance: on the plan's map and in the
+    // copy of it the run started in. A party member still grouped while back
+    // outside the entrance, or in another copy of the map, is in an ordinary
+    // fight there (the run's fight rules leave it out too). planMap 0 = no
+    // plan: never inside.
+    inline bool InRunInstance(std::uint32_t botMap, std::uint32_t botInstance,
+        std::uint32_t planMap, std::uint32_t runInstance)
+    {
+        return planMap != 0 && botMap == planMap && botInstance == runInstance;
+    }
+
     // A dungeon run's tank holds its ground at critical health instead of
     // running: the flee takes the pack's only tank out of the party's reach
     // and out of the healer's line, and the run then has neither a victim to
     // hold the mobs nor a target to pull them off. It keeps its defensive
-    // cooldowns (Last Stand, Shield Wall) as outside a run. Every other role
-    // and every bot outside a running run keep the old flee.
-    inline bool ShouldHoldGroundAtCriticalHealth(bool inRunningDungeonRun, bool isTank)
+    // cooldowns (Last Stand, Shield Wall) as outside a run. The hold needs
+    // InRunInstance: out of the run's instance the tank is in an ordinary
+    // fight. Every other role and every bot outside a running run keep the
+    // old flee.
+    inline bool ShouldHoldGroundAtCriticalHealth(bool inRunInstance, bool isTank)
     {
-        return inRunningDungeonRun && isTank;
+        return inRunInstance && isTank;
     }
 
     // Pool melee hold ground (AiPlayerbot.PoolMeleeHoldGround, off by

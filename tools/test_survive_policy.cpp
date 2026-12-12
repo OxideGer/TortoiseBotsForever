@@ -24,6 +24,7 @@ using ai::SelfDefenceOrderCarriesWalk;
 using ai::ShouldDrinkAtManaPct;
 using ai::ShouldResumeDrink;
 using ai::ShouldFleeAtCriticalHealth;
+using ai::InRunInstance;
 using ai::ShouldHoldGroundAtCriticalHealth;
 using ai::ShouldGrantPoolFlee;
 using ai::ShouldGrantPoolMeleeFlee;
@@ -66,6 +67,16 @@ int main()
     CHECK(!ShouldHoldGroundAtCriticalHealth(false, true));
     CHECK(!ShouldHoldGroundAtCriticalHealth(true, false));
     CHECK(!ShouldHoldGroundAtCriticalHealth(false, false));
+
+    // The hold needs the run's own instance: the tank that is back outside
+    // the entrance (map 0), still on the plan's map but in another copy of it,
+    // or past a map read that is no instance, keeps its flee.
+    CHECK(InRunInstance(36, 7, 36, 7));
+    CHECK(!InRunInstance(0, 0, 36, 7));
+    CHECK(!InRunInstance(36, 8, 36, 7));
+    CHECK(!InRunInstance(36, 0, 36, 7));
+    CHECK(!InRunInstance(36, 7, 0, 7));
+    CHECK(!ShouldHoldGroundAtCriticalHealth(InRunInstance(36, 8, 36, 7), true));
 
     // Hopeless single fight: a lone mob +6 or more above the bot counts as
     // outnumbered (lost fight however it started); players never do, and +5
