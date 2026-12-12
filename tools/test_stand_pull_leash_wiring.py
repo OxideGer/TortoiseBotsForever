@@ -475,8 +475,11 @@ class PullWindowWiringTest(unittest.TestCase):
                         swim.index("init.MovebyPath(pointPath);"))
         self.assertLess(swim.index("SwimHandoffSupportWalkVetoed(ai, bot, supportWalkRouteGuard, linePoints, leashSource)"),
                         swim.index("mm.MovePoint(endPos.GetMapId()"))
-        # The core's own re-path (0x81/0x11 MovePoint) has no route to check yet, so a guarded hand-off keeps the old behaviour.
+        # The core's own re-path (0x81/0x11 MovePoint) has no route to check, so it takes the unstated-route rule: a guarded hand-off is
+        # refused only while an idle pack stands in the member's read (test_dungeon_run_policy.cpp covers both read states). An empty read
+        # is nothing to wake, and refusing it stranded a leashed healer in the water with the nearby packs long cleared.
         self.assertIn("if (kind == ai::SwimHandoff::CoreLine && f.coreType != ai::kPathTypeNormal)", swim)
+        self.assertIn("if (supportWalkRouteGuard && ai::StandLeashRouteUnstated(ai, bot, leashSource))", swim)
         self.assertIn('"support walk route not checked"', swim)
         self.assertEqual(swim.count("lastMove.moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;"), 3)
         # Both launches record the spline they launched as the guarded route object.

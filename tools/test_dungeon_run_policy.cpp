@@ -48545,6 +48545,18 @@ static void TestStandPullSupportWalkStaysClearOfIdlePacks()
     CHECK(!ai::StandPullSupportWalkEntersIdlePack(stepAway, 3, &own, 1));    // stepping away, leg by leg
     ai::StandPullWalkPoint const nearerOutside[2] = {{0.0f, 12.0f}, {0.0f, 11.0f}};
     CHECK(!ai::StandPullSupportWalkEntersIdlePack(nearerOutside, 2, &own, 1)); // closer, still outside the radius
+    // Codex r2 high: the escape allowance ends where the walk leaves the circle. The member starts 10 yd from a pack with a 20 yd range
+    // (inside it), walks out to 25 and comes back to 15: never closer than its start, yet the return leg is inside a range the pack never
+    // woke it in (a wall between them at the start, a sight line the returning leg rounds). The way out stands, the way back does not.
+    ai::StandPullIdlePack const wide{0.0f, 0.0f, 20.0f};
+    ai::StandPullWalkPoint const stepOut[2] = {{0.0f, 10.0f}, {0.0f, 25.0f}};
+    CHECK(!ai::StandPullSupportWalkPassesIdlePack(stepOut, 2, wide));
+    ai::StandPullWalkPoint const outAndBack[3] = {{0.0f, 10.0f}, {0.0f, 25.0f}, {0.0f, 15.0f}};
+    CHECK(ai::StandPullSupportWalkPassesIdlePack(outAndBack, 3, wide));
+    ai::StandPullWalkPoint const outAndBackOutside[3] = {{0.0f, 10.0f}, {0.0f, 25.0f}, {0.0f, 21.0f}};
+    CHECK(!ai::StandPullSupportWalkPassesIdlePack(outAndBackOutside, 3, wide));  // back to 21 yd: still outside the range
+    ai::StandPullWalkPoint const backInside[3] = {{0.0f, 8.0f}, {0.0f, 18.0f}, {0.0f, 12.0f}};
+    CHECK(!ai::StandPullSupportWalkPassesIdlePack(backInside, 3, wide));         // never left the range: the escape still stands
     // Codex r6: the reach is the core's own, measured in 3D. A healer on a ledge above an idle unit, descending to its floor at
     // the same horizontal separation, never comes closer in XY but does come into the reach: the descent is refused, and the
     // same drop that stays above it is the walk it was.

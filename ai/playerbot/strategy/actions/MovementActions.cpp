@@ -2222,10 +2222,12 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
 
     // dmn-r9c: every route a support walk's hand-off launches passes the same idle-pack guard as a dispatch: the module spline
     // over the validated points and the swim-out line are the routes it swims. The core's own re-path (0x81/0x11 MovePoint) has
-    // no route to check before the launch, so a guarded walk keeps the old behaviour and refuses it.
+    // no route to check, so it takes the unstated-route rule every unstated move takes: refused only while an idle pack stands
+    // in the member's read. An empty read is nothing to wake, and refusing it would strand a leashed healer in the water for the
+    // rest of the fight; the spline the core launches is recorded below and supervised like any other.
     if (kind == ai::SwimHandoff::CoreLine && f.coreType != ai::kPathTypeNormal)
     {
-        if (supportWalkRouteGuard)
+        if (supportWalkRouteGuard && ai::StandLeashRouteUnstated(ai, bot, leashSource))
         {
             lastMove.moveFailReason = MOVE_FAIL_SUPPORT_WALK_PACK;
             lastMove.setPath(TravelPath());
@@ -2279,7 +2281,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         init.Launch();
     }
     if (supportWalkRouteGuard)
-        ai::StandLeashRouteRemember(bot, leashSource); // the guarded hand-off's spline is its checked route (a core re-path was refused above)
+        ai::StandLeashRouteRemember(bot, leashSource); // the guarded hand-off's spline is its checked route (a core re-path with an idle pack in the read was refused above)
     lastMove.setPath(TravelPath()); // not reused: the next try asks again
     lastMove.movePathType = f.coreType;
     lastMove.moveFailReason = MOVE_FAIL_NONE;
