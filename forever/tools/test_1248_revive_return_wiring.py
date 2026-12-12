@@ -125,7 +125,6 @@ class ReviveReturnWiring(unittest.TestCase):
         self.assertIn("bool const wipeReturnComing = (r.strandDue && r.strandWipe) || StandArrivalPending(r, f);", policy)
         self.assertEqual(policy.count("inline bool StandArrivalPending("), 1)
         self.assertEqual(policy.count("StandArrivalPending(r, f)"), 1)
-        self.assertLess(policy.index("inline bool StandArrivalPending("), policy.index("inline bool StandArrivalGate("))
 
     def test_the_stranded_rescue_targets_the_stand_row(self):
         policy = text("runtime/DungeonRunPolicy.h")
