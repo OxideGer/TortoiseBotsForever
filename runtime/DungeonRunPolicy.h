@@ -21322,11 +21322,11 @@ struct MemberGroup
 inline bool MemberGroupPoint(const Facts& f, float px, float py, float pz, MemberGroup& out,
     const std::vector<std::string>* heldBy = nullptr, const std::vector<float>* heldAt = nullptr)
 {
-    auto const free = [&f, heldBy, heldAt](const MemberFact& m)
+    auto const free = [&f, heldBy, heldAt](const MemberFact& m, bool skipHeld)
     {
         // The lead bot itself is the one being teleported; another map (yd 1000) cannot be reached. A member whose own spot
-        // read held is passed over for the next one (`heldBy`).
-        if (heldBy)
+        // read held is passed over for the next one (`heldBy`), while a next one stands.
+        if (skipHeld && heldBy)
             for (std::size_t i = 0; i < heldBy->size(); ++i)
                 if ((*heldBy)[i] == m.name && heldAt && heldAt->size() >= 3 * (i + 1) &&
                     ai::PlanDistance(m.x, m.y, m.z, (*heldAt)[3 * i], (*heldAt)[3 * i + 1], (*heldAt)[3 * i + 2]) <= kArriveYd)
@@ -21334,31 +21334,37 @@ inline bool MemberGroupPoint(const Facts& f, float px, float py, float pz, Membe
         return !m.name.empty() && m.name != f.carrier && m.yd > kArriveYd && !m.inCombat && m.attackers == 0 &&
             m.yd < 1000.0f;
     };
-    out = MemberGroup();
-    bool found = false;
-    for (const MemberFact& a : f.members)
+    auto const choose = [&](bool skipHeld)
     {
-        if (!free(a))
-            continue;
-        std::uint32_t count = 0;
-        for (const MemberFact& b : f.members)
-            if (free(b) && ai::PlanDistance(a.x, a.y, a.z, b.x, b.y, b.z) <= kGatherYd)
-                ++count;
-        float const toPoint = ai::PlanDistance(a.x, a.y, a.z, px, py, pz);
-        bool const better = !found || count > out.count ||
-            (count == out.count &&
-                (toPoint < out.toPoint || (toPoint == out.toPoint && a.name < out.nearest)));
-        if (!better)
-            continue;
-        found = true;
-        out.x = a.x;
-        out.y = a.y;
-        out.z = a.z;
-        out.toPoint = toPoint;
-        out.count = count;
-        out.nearest = a.name;
-    }
-    return found;
+        out = MemberGroup();
+        bool found = false;
+        for (const MemberFact& a : f.members)
+        {
+            if (!free(a, skipHeld))
+                continue;
+            std::uint32_t count = 0;
+            for (const MemberFact& b : f.members)
+                if (free(b, skipHeld) && ai::PlanDistance(a.x, a.y, a.z, b.x, b.y, b.z) <= kGatherYd)
+                    ++count;
+            float const toPoint = ai::PlanDistance(a.x, a.y, a.z, px, py, pz);
+            bool const better = !found || count > out.count ||
+                (count == out.count &&
+                    (toPoint < out.toPoint || (toPoint == out.toPoint && a.name < out.nearest)));
+            if (!better)
+                continue;
+            found = true;
+            out.x = a.x;
+            out.y = a.y;
+            out.z = a.z;
+            out.toPoint = toPoint;
+            out.count = count;
+            out.nearest = a.name;
+        }
+        return found;
+    };
+    // Every member's spot is passed over: the held ones are candidates again, so their spot keeps its own re-read
+    // cadence (and the hold's clock pauses the run when none clears) instead of the join giving up unseen.
+    return choose(heldBy != nullptr) || choose(false);
 }
 
 // The glue's live-hostile read for exactly this point (Facts::rescueReach): another point's read is no answer for it,

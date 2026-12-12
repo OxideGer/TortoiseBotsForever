@@ -27421,10 +27421,11 @@ static void TestStrandedJoinPassesOverAWetMember()
     CHECK(r.rescueScanWanted && r.rescueScanX == -385.0f && r.rescueScanY == 135.0f);
     RescueReadAt(f, -385.0f, 135.0f, -172.9f);
     CHECK(ReadPartyJoin(r, f, group, kTickMs) == PartyJoinRead::Clear);
-    // Nobody else: with the dry member also held, no member is left to join.
+    // Nobody else: with the dry member also held, the held spots are candidates again, so each keeps its own re-read
+    // cadence (and the hold clock pauses the run when none clears) instead of the join giving up unseen.
     r.rescueJoinHeldBy.push_back("Bbb");
     r.rescueJoinHeldAt.insert(r.rescueJoinHeldAt.end(), {-385.0f, 135.0f, -172.9f});
-    CHECK(!MemberGroupPoint(f, -422.4f, 82.4f, -172.9f, group, &r.rescueJoinHeldBy, &r.rescueJoinHeldAt));
+    CHECK(MemberGroupPoint(f, -422.4f, 82.4f, -172.9f, group, &r.rescueJoinHeldBy, &r.rescueJoinHeldAt) && group.nearest == "Aaa");
 }
 
 // Codex r7 12-12: a member's spot whose landing scan never answers (grids unloaded) is passed over for the next member, which is
