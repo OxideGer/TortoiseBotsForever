@@ -28775,9 +28775,10 @@ inline bool RestGuardLeavesAlone(const Run& r, const Facts& f, const UnitFact& u
             continue;
         if (i == r.step)
             continue;
-        if (i < r.step && !r.notCleared.count(i) && std::find(r.deferredPulls.begin(), r.deferredPulls.end(), i) == r.deferredPulls.end() &&
+        // A row before the run's start step was never visited (a run started mid-plan, a placed run): its pack may stand alive.
+        if (i < r.step && i >= r.startStep && !r.notCleared.count(i) && std::find(r.deferredPulls.begin(), r.deferredPulls.end(), i) == r.deferredPulls.end() &&
             std::find(r.deferGivenUp.begin(), r.deferGivenUp.end(), i) == r.deferGivenUp.end())
-            continue; // an earlier row the run cleared: a dead pack
+            continue; // an earlier row the run walked and cleared: a dead pack
         float const reach = std::max(kGuardCampYd, s.radius);
         // A row the tank itself stands in is no camp it would walk into (the rest spot overlaps an unrelated row's point).
         if (f.leadAlive && ai::PlanDistance(f.leadX, f.leadY, f.leadZ, s.x, s.y, s.z) <= reach)
@@ -29834,7 +29835,7 @@ inline const UnitFact* GuardPick(const Facts& f, float holdRadius, const Run* ca
 // the ones the healer guard already covers (a ranged dps on it, or a free one in reach) and the ones the run caps or
 // holds (its order budget, its cc, the kill_first focus), and never a mob on the main tank itself or one an off-tank
 // holds. Null when every add on a healer is covered.
-inline const UnitFact* GuardPickHealerAdd(const Run& r, const Facts& f)
+inline const UnitFact* GuardPickHealerAdd(const Run& r, const Facts& f, bool restWatch = false)
 {
     std::unordered_set<std::string> const taken = HealerGuardTaken(r);
     const UnitFact* best = nullptr;
@@ -29843,7 +29844,7 @@ inline const UnitFact* GuardPickHealerAdd(const Run& r, const Facts& f)
         // A tank_ignore unit is the off-tanks' fallback only: with none alive the pick would be the main tank's last
         // resort, so it is skipped and another healer add gets that resort.
         bool const skip = f.raid.offTanksAlive.empty() ? TankSkipsUnit(r.plan, f, u) : OffTankSkipsUnit(r.plan, f, u);
-        if (!u.victimHealer || u.victimLead || skip || !GuardEligible(u, 0.0f, &r, &r, true, &f))
+        if (!u.victimHealer || u.victimLead || skip || !GuardEligible(u, 0.0f, &r, &r, true, &f, restWatch))
             continue;
         if (GuardHeldByRun(r, u.guid) || r.healerGuardDps.count(u.guid) || HealerGuardHasFreeDps(r, f, u, taken))
             continue;
@@ -30982,10 +30983,16 @@ inline bool CheckGuard(Run& r, const Facts& f, std::uint32_t dt, std::string& or
     // healer guard adds only healer adds on top: the pick is narrowed to healer adds only while the lead bot lives (ZG
     // walk 22: a mob on a dps went to nobody once the lead bot died).
     bool const trashGuardOn = !hold && RaidHealerGuardOn(r, f, true);
+    // On the rest row's own watch the replacements keep its leash and pack rule, and a replacement the rule refuses leaves the safe pick.
+    bool const restWatchOn = RestWatch(r, f);
     if (trashGuardOn && u && f.leadAlive)
-        u = GuardPickHealerAdd(r, f);
+    {
+        const UnitFact* const healerAdd = GuardPickHealerAdd(r, f, restWatchOn);
+        if (healerAdd || !restWatchOn)
+            u = healerAdd;
+    }
     else if (trashGuardOn && u && u->victimHealer)
-        if (const UnitFact* const loose = GuardPick(f, 0.0f, &r, &r, true, true))
+        if (const UnitFact* const loose = GuardPick(f, 0.0f, &r, &r, true, true, restWatchOn))
             u = loose;
     // A hold's pick-ups have their own budget (guardPicks): with it spent, a unit on a party member is no pick for the hold,
     // and the engage (its own budget, guardOrders) still goes on.

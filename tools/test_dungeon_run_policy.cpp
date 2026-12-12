@@ -63085,6 +63085,38 @@ static void TestRestRowLeashIsOnlyTheRestWatch()
     }
 }
 
+// A run started mid-plan never visited the rows before its start step: their packs may stand alive, so a roaming caster beside one
+// is left alone (a row the run walked and cleared is dead). The raid healer fallback keeps the rest watch's leash too.
+static void TestRestRowUnvisitedEarlierPackAndHealerFallbackLeash()
+{
+    for (bool placed : {true, false})
+    {
+        DungeonPlan done;
+        done.steps = {PullStep(12, {9999}), RestFullPlan().steps[0]};
+        Run r = Start(&done);
+        r.step = 1;
+        r.startStep = placed ? 1 : 0; // placed at the rest row: row 0 was never visited
+        Facts f = RestFightParty();
+        UnitFact caster = Hitter(8, 12220, 16.0f, true);
+        caster.castingAtRange = true;
+        caster.x = 10.0f;
+        f.anyInCombat = true;
+        f.partyAttackers = {caster};
+        CHECK((GuardTarget(r, f) == nullptr) == placed);
+    }
+    {
+        DungeonPlan plan = RestFullPlan();
+        Run r = Start(&plan);
+        Facts f = RestFightParty();
+        UnitFact add = Hitter(9, 11794, 30.0f, true);
+        f.partyAttackers = {add};
+        CHECK(GuardPickHealerAdd(r, f, true) == nullptr);   // the rest watch's leash holds for the fallback
+        CHECK(GuardPickHealerAdd(r, f, false) == &f.partyAttackers[0]); // outside the rest watch: the old 40 yd reach
+        f.partyAttackers[0].distLead = 20.0f;
+        CHECK(GuardPickHealerAdd(r, f, true) == &f.partyAttackers[0]);
+    }
+}
+
 // Phase::Rest is also entered on pull and boss rows (a pre-pull rest, the healer-mana hold): only a rest/wait row's own kind
 // puts the tank on the guard, so those rows keep their guard (a tank not on stay is not drawn off by a mob on the party).
 static void TestRestPhaseOnAPullOrBossRowDoesNotDrawTheTank()
@@ -68331,6 +68363,7 @@ int main()
     TestRestRowFightTankTakesTheMobOnTheParty();
     TestRestPhaseOnAPullOrBossRowDoesNotDrawTheTank();
     TestRestRowLeashIsOnlyTheRestWatch();
+    TestRestRowUnvisitedEarlierPackAndHealerFallbackLeash();
     TestRestRowFightLeavesAnIdlePackAlone();
     TestRestRowFightNoChaseOfARunnerIntoItsPack();
     TestFleeReadThatNeverAnswersFallsThrough();
