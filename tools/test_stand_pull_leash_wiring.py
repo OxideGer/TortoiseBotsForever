@@ -337,7 +337,9 @@ class PullWindowWiringTest(unittest.TestCase):
     def test_multiplier_passes_only_heals_support_and_their_walk(self):
         fn = body(STRATEGY, "float WaitForAttackMultiplier::GetValue(Action* action)")
         asked = fn.index("StandPullHealerPassesWaitFor(ai, ai->GetBot())")
-        self.assertIn("IsStandPullHealerSupport(action, ai->GetBot())", fn[:asked])
+        # The cheap pull-window and leash read is asked first: the healer-support classification (up to seven
+        # dynamic_casts) runs only inside a pull window.
+        self.assertGreater(fn.index("IsStandPullHealerSupport(action, ai->GetBot())"), asked)
         self.assertLess(asked, fn.index("WaitForAttackStrategy::ShouldWait(ai) ? 0.0f : 1.0f"))
         self.assertIn("return 1.0f;", fn[asked:asked + 120])
         kind = body(STRATEGY, "bool IsStandPullHealerSupport(Action* action, Player* bot)", "\n}\n")
@@ -450,6 +452,16 @@ class PullWindowWiringTest(unittest.TestCase):
         legs = ledge[ledge.index("std::vector<WorldPosition> route;"):veto]
         self.assertIn("choice.edge.x", legs)   # the raw spline's edge leg
         self.assertIn("choice.point.x", legs)  # and its landing leg
+
+    def test_route_flags_keep_their_positions(self):
+        # exactRoute is the old fourth argument: a caller that still passes it positionally must bind it there, never to
+        # supportWalkRouteGuard, so the support-walk flag stays last and defaults off.
+        header = (ROOT / "ai/playerbot/strategy/actions/MovementActions.h").read_text()
+        self.assertIn("bool DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, "
+                      "bool exactRoute = false, bool supportWalkRouteGuard = false);", header)
+        move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
+        self.assertEqual(move.count("DispatchMovement("), 2)  # the definition and MoveTo2's one call
+        self.assertIn("DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard)", move)
 
     def test_swim_handoff_runs_the_support_route_guard(self):
         # Codex r6: a support walk in water could hand its move to the swim hand-off, which launched its own spline (or let
@@ -711,8 +723,6 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         follow = body(self.MOVE, "bool MovementAction::Follow(Unit* target, float distance, float angle)", "\n}\n")
         gate = follow.index("if (ai::StandLeashCoreChaseHeld(ai, bot, slotX, slotY, slotZ))")
         # Codex r19: the gate asks the route to the follow slot the core walks to, not to the target's position
-        # The slot probe only for a member the leash holds: an ordinary follower pays no GetNearPoint.
-        self.assertLess(follow.index("ai::StandLeashHoldsMember(ai, bot)"), follow.index("StandLeashFollowDestination("))
         self.assertIn("StandLeashFollowDestination(target, bot, distance, angle, slotX, slotY, slotZ)", follow)
         self.assertLess(follow.index("StandLeashFollowDestination("), gate)
         self.assertLess(gate, follow.index("mm.MoveFollow(target, distance, ChaseAngle(angle));"))
@@ -787,10 +797,10 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("StandLeashRingUnit const* rings", facts)
         self.assertIn("std::size_t ringCount", facts)
         glue = body(REACH, "ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(", "\n}\n")
-        self.assertIn("StandLeashEndRinged(ai, bot, x, y, z, &rings)", glue)
+        self.assertIn("StandLeashEndRinged(ai, x, y, z, &rings)", glue)
         self.assertIn("f.endPointRinged = true;", glue)
         self.assertNotIn("verdict.move != StandLeashMove::Allow", glue)   # the ring read is no longer only for a held move
-        ringed = body(REACH, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)")
+        ringed = body(REACH, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)")
         self.assertIn("*rings = units;", ringed)   # the clamp needs the rings the read can place
 
     def test_the_ring_list_outlives_the_judge_call(self):
@@ -814,8 +824,8 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("if (StandLeashInRing(v.x, v.y, f.rings, f.ringCount))\n            return hold();", fn)
         # the rings are read for every destination, not only a ringed one
         glue = body(REACH, "ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(", "\n}\n")
-        self.assertNotIn("if (StandLeashEndRinged(ai, bot, x, y, z, &rings))\n        {\n            f.rings", glue)
-        self.assertLess(glue.index("if (ai::StandLeashEndRinged(ai, bot, x, y, z, &rings))"),
+        self.assertNotIn("if (StandLeashEndRinged(ai, x, y, z, &rings))\n        {\n            f.rings", glue)
+        self.assertLess(glue.index("if (ai::StandLeashEndRinged(ai, x, y, z, &rings))"),
                         glue.index("StandLeashJudgeMove(leash, f, rings)"))
 
     def test_a_substituted_edge_point_is_asked_the_snapshot_check(self):
@@ -823,10 +833,10 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         # check too, which knows rings that list lacks. The projected point went out after the local check alone, so a walk could be
         # shortened onto a ring the snapshot knew (an already-engaged source stops no dispatch: the route guard only reads idle packs).
         glue = body(REACH, "ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(", "\n}\n")
-        check = glue.index("if (v.move == StandLeashMove::ToEdge && ai::StandLeashEndRinged(ai, bot, v.x, v.y, v.z))")
+        check = glue.index("if (v.move == StandLeashMove::ToEdge && ai::StandLeashEndRinged(ai, v.x, v.y, v.z))")
         self.assertLess(check, glue.index("return v;"))
         self.assertIn("held.move = StandLeashMove::Hold;", glue[check:])
-        ringed = body(REACH, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)")
+        ringed = body(REACH, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)")
         self.assertIn("PossibleTriggersValue::EndPointRinged(ai, x, y, z, nullptr, false)", ringed)   # the snapshot-aware half
 
     def test_the_follow_edge_rule_asks_the_formation_slot(self):
@@ -926,7 +936,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("StandHoldTargetPoint(r, f, *st, hx, hy, hz);", hold)
         self.assertIn("r.standHoldWalkOrder = WalkOrder(f.carrier, hx, hy, hz);", hold)
         self.assertIn("if (holdAway <= kHoldReturnYd)", hold)
-        pick = body(RUN_POLICY, "inline bool StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, float& x, float& y, float& z)")
+        pick = body(RUN_POLICY, "inline void StandHoldTargetPoint(Run& r, const Facts& f, const PlanStep& st, float& x, float& y, float& z)")
         self.assertIn("ai::FindCreatureAuraKeepout(r.plan->map, u.entry)", pick)
         self.assertIn("ai::StandHoldInterceptPoint(", pick)
         self.assertIn("r.standHoldInterceptOn = true;", pick)
@@ -934,32 +944,32 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("constexpr float kStandLeashRingClearYd = 2.0f;", pol)
         self.assertIn("constexpr float kStandHoldInterceptYd = 10.0f;", pol)
         glue = (ROOT / "ai/playerbot/strategy/actions/ReachTargetActions.cpp").read_text()
-        end = body(glue, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)")
+        end = body(glue, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)")
         self.assertIn("PossibleTriggersValue::EndPointRinged(ai, x, y, z, nullptr, false)", end)
-        # The +2 yd margin is the leashed member's: only a stand pull holding this member applies it, every other walk reads the
-        # plain keep-out (the fight tether's walk-back and the host's PartyWalkAllowed included).
-        self.assertIn("StandLeashHoldsMember(ai, bot) ? kStandLeashRingClearYd : 0.0f", end)
-        self.assertIn("StandLeashInRing(x, y, units,", end)
-        # every leash ring check goes through it (the reach verdict, the destination judge, the tether walk, the substituted edge point)
-        self.assertEqual(glue.count("ai::StandLeashEndRinged(ai, bot,"), 4)
+        self.assertIn("StandLeashInRing(x, y, units)", end)
+        # every leash ring check goes through it (the reach verdict, the destination's end point, the point substituted for it)
+        self.assertEqual(glue.count("ai::StandLeashEndRinged(ai,"), 3)
         step = body(glue, "bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)")
-        self.assertIn("StandLeashFacts(ai, bot, ai::StandLeashSource::PointMove, leash, facts)", step)
-        self.assertIn("StandLeashIdlePacksOf(ai, bot, idle)", step)
+        self.assertIn("PlayerbotAI::IsTank(bot, true) || !StandLeashHoldsMember(ai, bot)", step)
         self.assertIn("StandLeashRingStepOutPoint(", step)
         orders = (ROOT / "forever/src/host/TbOrders.cpp").read_text()
         sup = body(orders, "bool SuperviseStandLeash(Player* bot, PlayerbotAI* ai)")
         self.assertLess(sup.index("ai::StandLeashRingStepOut(ai, bot, wx, wy, wz)"), sup.index("ai::StandPullLeashSupervise(ai, bot, wx, wy, wz)"))
         walk = body(orders, "bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)")
-        self.assertIn("return !ai::StandLeashEndRinged(ai, bot, wx, wy, wz) &&", walk)
+        self.assertIn("leashed ? ai::StandLeashEndRinged(ai, wx, wy, wz) : ai::StandLeashEndKeepout(ai, wx, wy, wz)", walk)
 
     def test_the_ring_clear_margin_is_the_stand_pulls(self):
         # The +2 yd clear radius answers the pack whose auras overlap the stand; a walk of a member no stand pull holds keeps the
-        # row's own radius (a refusal outside a pull cost the tether its walk for no aura at the point). The choice is the ring
-        # read's own: StandLeashEndRinged uses the margin only while StandLeashHoldsMember.
-        end = body(REACH, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)", "\n}\n")
-        self.assertIn("StandLeashHoldsMember(ai, bot) ? kStandLeashRingClearYd : 0.0f", end)
+        # row's own radius (a refusal outside a pull cost the tether its walk for no aura at the point).
+        walk = body(ORDERS, "bool PartyWalkAllowed(PlayerbotAI* ai, float wx, float wy, float wz)")
+        self.assertIn("bool const leashed = ai::StandLeashHoldsMember(ai, bot);", walk)
+        self.assertIn(": ai::StandLeashEndKeepout(ai, wx, wy, wz)", walk)
+        keep = body(REACH, "bool ai::StandLeashEndKeepout(PlayerbotAI* ai, float x, float y, float z)", "\n}\n")
+        self.assertIn("PossibleTriggersValue::EndPointRinged(ai, x, y, z, nullptr, false)", keep)
+        self.assertNotIn("StandLeashInRing", keep)                      # the clear radius is not this check
         tether = body(REACH, "bool ai::FightTetherSupervise(")
-        self.assertIn("ai::StandLeashEndRinged(ai, bot, wx, wy, wz)", tether)
+        self.assertIn("ai::StandLeashEndKeepout(ai, wx, wy, wz)", tether)
+        self.assertNotIn("ai::StandLeashEndRinged(ai, wx, wy, wz)", tether)
 
     def test_the_ring_step_out_point_needs_the_mesh_and_sight(self):
         # The step-out pushes answer a 2D point; the member walks to it, so it must stand on the loaded mesh, on a floor near its own

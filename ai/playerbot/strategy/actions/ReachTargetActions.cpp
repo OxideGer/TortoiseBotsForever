@@ -236,7 +236,7 @@ int ai::StandPullLeashVerdict(PlayerbotAI* ai, Player* bot, Unit* target, float 
     if (verdict != StandPullReach::Free && sPlayerbotAIConfig.avoidCreatureAuras)
     {
         bool const here = verdict == StandPullReach::Hold;
-        bool const endRinged = ai::StandLeashEndRinged(ai, bot, here ? facts.bx : wx, here ? facts.by : wy, here ? facts.bz : wz);
+        bool const endRinged = ai::StandLeashEndRinged(ai, here ? facts.bx : wx, here ? facts.by : wy, here ? facts.bz : wz);
         verdict = StandPullRingVerdict(verdict, sPlayerbotAIConfig.avoidCreatureAuras, endRinged);
         if (verdict == StandPullReach::Free)
             return 0;
@@ -516,12 +516,12 @@ static void StandLeashRingUnitsOf(PlayerbotAI* ai, std::vector<ai::StandLeashRin
     }
 }
 
-bool ai::StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z)
+bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z)
 {
-    return StandLeashEndRinged(ai, bot, x, y, z, nullptr);
+    return StandLeashEndRinged(ai, x, y, z, nullptr);
 }
 
-bool ai::StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)
+bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)
 {
     if (!sPlayerbotAIConfig.avoidCreatureAuras || !ai)
         return false;
@@ -532,46 +532,26 @@ bool ai::StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, flo
         *rings = units;
     if (PossibleTriggersValue::EndPointRinged(ai, x, y, z, nullptr, false))
         return true;
-    // The extra clear margin is the leashed member's own: with no stand pull holding this member the point is refused only inside
-    // the row's keep-out, the plain ring every walk check read before the margin.
-    return StandLeashInRing(x, y, units, StandLeashHoldsMember(ai, bot) ? kStandLeashRingClearYd : 0.0f);
+    return StandLeashInRing(x, y, units);
 }
 
-// The living hostiles nobody has pulled in the member's read, with their aggro radius and their spot (the idle-pack read the path
-// walks ask, kept whole here: the ring step-out refuses a point nearer to any of them). False when the read cannot be made: the
-// step-out is then not taken at all (the member keeps its place).
-static bool StandLeashIdlePacksOf(PlayerbotAI* ai, Player* bot, std::vector<ai::StandPullIdlePack>& out)
+// The plain keep-out check (no clear radius): the walks of a member no stand pull holds (the fight tether, any party walk outside a
+// pull) keep the row's own radius; the wider clear radius is the stand pull's, where the pack's auras overlap the stand.
+bool ai::StandLeashEndKeepout(PlayerbotAI* ai, float x, float y, float z)
 {
-    if (!ai || !bot || !ai->GetAiObjectContext())
+    if (!sPlayerbotAIConfig.avoidCreatureAuras || !ai)
         return false;
-    for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible targets no los")->Get())
-    {
-        float const radius = StandPullIdlePackRadius(ai, bot, guid);
-        if (radius <= 0.0f)
-            continue;
-        Unit* const unit = ai->GetUnit(guid);
-        if (!unit || !unit->IsInWorld())
-            continue;
-        out.push_back(ai::StandPullIdlePack{unit->GetPositionX(), unit->GetPositionY(), radius, unit->GetPositionZ()});
-    }
-    return true;
+    return PossibleTriggersValue::EndPointRinged(ai, x, y, z, nullptr, false);
 }
 
 bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)
 {
     if (!sPlayerbotAIConfig.avoidCreatureAuras || !ai || !bot || !bot->IsAlive() || !bot->IsInWorld() || !bot->IsInCombat() ||
-        PlayerbotAI::IsTank(bot, true))
-        return false;
-    StandPullLeash leash;
-    StandLeashMoveFacts facts;
-    if (!StandLeashFacts(ai, bot, ai::StandLeashSource::PointMove, leash, facts))
+        PlayerbotAI::IsTank(bot, true) || !StandLeashHoldsMember(ai, bot))
         return false;
     std::vector<StandLeashRingUnit> units;
     StandLeashRingUnitsOf(ai, units);
     if (units.empty())
-        return false;
-    std::vector<ai::StandPullIdlePack> idle;
-    if (!StandLeashIdlePacksOf(ai, bot, idle))
         return false;
     // The step clock is read and stamped before the point search and its probes: a member whose point is blind or has no landing
     // under it would otherwise cast the sight ray and read the mmap every engine tick. One attempt per kStandPullWalkBackMs,
@@ -586,7 +566,7 @@ bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& w
         lastStep.clear();
     lastStep[key] = now;
     float ox = 0.0f, oy = 0.0f;
-    if (!StandLeashRingStepOutPoint(bot->GetPositionX(), bot->GetPositionY(), leash.x, leash.y, units, idle, ox, oy))
+    if (!StandLeashRingStepOutPoint(bot->GetPositionX(), bot->GetPositionY(), units, ox, oy))
         return false;
     // The pushes place the point in 2D; the member walks to it, so it needs the walkable mesh under it (a tile the map holds), a floor
     // within step-out reach of its own height, and its own sight of it. None of them: the member holds where it stands, and the ring
@@ -734,14 +714,14 @@ ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(PlayerbotAI* ai, Player
     std::vector<StandLeashRingUnit> rings;
     if (source != StandLeashSource::Hazard && sPlayerbotAIConfig.avoidCreatureAuras)
     {
-        if (ai::StandLeashEndRinged(ai, bot, x, y, z, &rings))
+        if (ai::StandLeashEndRinged(ai, x, y, z, &rings))
             f.endPointRinged = true;
     }
     StandLeashMoveVerdict const v = StandLeashJudgeMove(leash, f, rings);
     // r21: the policy's clamp knows only the rings this read can place; the end point's own verdict came from the snapshot-aware check
     // too, so the point substituted for the walk is asked the same full check before it goes out. One the snapshot knows and the nearby
     // list does not is otherwise walked into.
-    if (v.move == StandLeashMove::ToEdge && ai::StandLeashEndRinged(ai, bot, v.x, v.y, v.z))
+    if (v.move == StandLeashMove::ToEdge && ai::StandLeashEndRinged(ai, v.x, v.y, v.z))
     {
         StandLeashMoveVerdict held;
         held.move = StandLeashMove::Hold;
@@ -1237,7 +1217,7 @@ bool ai::FightTetherSupervise(PlayerbotAI* ai, Player* bot, float& wx, float& wy
     // throttle slot, not one per tick. What it must not do is hold the member's target for a move it did not make: no target hold.
     // #1083 (Gnomeregan's mine rings) is part of the same veto, on the final point and before the hold: a tether walk that crosses
     // into a live mine's ring is refused here as well, so the walk-back never leads the member into the blast.
-    if ((sPlayerbotAIConfig.avoidCreatureAuras && ai::StandLeashEndRinged(ai, bot, wx, wy, wz)) ||
+    if ((sPlayerbotAIConfig.avoidCreatureAuras && ai::StandLeashEndKeepout(ai, wx, wy, wz)) ||
         StandPullWalkEntersMineRing(bot, wx, wy, wz))
         return false;
     // The unit the member fights: no pick and no reach toward it for a while (it was shot from outside the bound).

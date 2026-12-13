@@ -250,11 +250,6 @@ def check_boundaries():
                "ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
                "runtime/DungeonRunPolicy.h", "ai/playerbot/DungeonPlanPolicy.h", "runtime/DecisionCaptureFields.gen.h",
                "ai/playerbot/policy/combat/RunnerFinishPolicy.h",
-               "ai/playerbot/PullAggroEstimatePolicy.h",   # the stand pull's idle-pack guard reads the core's waking range
-               "ai/playerbot/SurvivePolicy.h",   # a run's tank does not panic-flee
-               # The run's own state travels in the decision capture and its tunables live in their own header.
-               "runtime/DecisionCaptureCodec.h", "runtime/DecisionCaptureRecorder.h", "runtime/DungeonRunTuning.h",
-               "runtime/PlayerLedPolicy.h",
                "ai/playerbot/FormationStationPolicy.h", "ai/playerbot/policy/group/LineTargetPolicy.h",
                "ai/playerbot/strategy/actions/FollowActions.cpp", "ai/playerbot/strategy/triggers/RangeTriggers.h",
                "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h",
@@ -382,15 +377,17 @@ def check_boundaries():
                "ai/playerbot/strategy/warlock/WarlockStrategy.cpp",
                "ai/playerbot/strategy/warlock/WarlockTriggers.cpp",
                "ai/playerbot/strategy/warlock/WarlockTriggers.h",
-               "runtime/policy/class/WarlockCurseSlotPolicy.h"}
+               "runtime/policy/class/WarlockCurseSlotPolicy.h",
+               # Files the merged dev tree changed (the merge base of this batch predates them).
+               "ai/playerbot/PullAggroEstimatePolicy.h", "ai/playerbot/SurvivePolicy.h",
+               "ai/playerbot/strategy/Action.h", "ai/playerbot/strategy/Engine.cpp", "ai/playerbot/strategy/Engine.h",
+               "ai/playerbot/strategy/Queue.cpp", "ai/playerbot/strategy/Queue.h",
+               "ai/playerbot/strategy/QueueProvenance.h",
+               "runtime/DecisionCaptureCodec.h", "runtime/DecisionCaptureRecorder.h",
+               "runtime/DungeonRunTuning.h", "runtime/PlayerLedPolicy.h"}
 
     # TbTravelNodeHelpers.h already held its core travel query before #1075; the removal
     # only deletes the unused high-elf compat, so only added lines are checked.
-    # TbPlanCommands.cpp: the plan verb's own two reads (`CountPlanRows`, `ReadPlanSource`) already
-    # escaped their plan name with the world pool before this boundary rule and go through the
-    # TbSqlNames guard; `.tb plan reload`'s body moved into the one shared function `.tb run replan`
-    # also calls, so the file is edited without touching those reads. Only added lines are checked,
-    # so a new direct database touch in it still fails.
     DIFF_ONLY_DB_HOST_FILES = {"forever/src/host/TbUnported.h", "forever/src/host/TbTravelNodeHelpers.h",
                                "forever/src/host/run/TbPlanCommands.cpp"}
 

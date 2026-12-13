@@ -160,9 +160,6 @@ struct Config
     bool linkedDeath = false;
     bool fightForward = true;
     bool lightRest = true;
-    // TortoiseBots.Run.RestCapExtend (default on): a full-flag rest row's cap waits on while the party is safe and
-    // still recovering (DungeonRunPolicy's rest cap extension).
-    bool restCapExtend = true;
     bool reviveRouteReturn = true;
     std::uint32_t routeReturnStallSec = 60;
     float routeReturnFarYd = 30.0f;
@@ -223,7 +220,6 @@ inline void ApplyConfig(Facts& f, Config const& c)
 {
     f.fightForward = c.fightForward;
     f.lightRest = c.lightRest;
-    f.restCapExtend = c.restCapExtend;
     f.reviveRouteReturn = c.reviveRouteReturn;
     f.routeReturnStallMs = c.routeReturnStallSec * 1000u;
     f.routeReturnFarYd = c.routeReturnFarYd;
@@ -1428,6 +1424,11 @@ struct StandPullUnitObs
     bool los = false;
     bool losStandRead = false; // the sight from the stand's point was asked (a stand-pull row's unit within the shot)
     bool losStand = false;
+    // The stand cannot see it: the first point on the way from the stand to the unit that sees it (stepOffRead: looked for;
+    // stepOffKnown: found), on the ground and dry, within DungeonRun::kStandPullStepOffSearchYd of the stand.
+    bool stepOffRead = false;
+    bool stepOffKnown = false;
+    float stepOffX = 0.0f, stepOffY = 0.0f, stepOffZ = 0.0f;
     bool ownWaypoint = false;
     bool followsWaypointLeader = false;
     // One full lap of the patrol it walks, read from its waypoint path (its own, or its formation leader's): see
@@ -1485,6 +1486,10 @@ inline std::size_t FillStandPullUnits(Facts& f, StandPullUnitReadFn const& read)
             u.losLead = wantLos && o.los;
         u.losStandKnown = wantLos && o.losStandRead; // #1016: the sight from the stand's point, asked only with the tank's own
         u.losStand = u.losStandKnown && o.losStand;
+        u.stepOffKnown = u.losStandKnown && !u.losStand && o.stepOffRead && o.stepOffKnown;
+        u.stepOffX = u.stepOffKnown ? o.stepOffX : 0.0f;
+        u.stepOffY = u.stepOffKnown ? o.stepOffY : 0.0f;
+        u.stepOffZ = u.stepOffKnown ? o.stepOffZ : 0.0f;
         if (!left)
         {
             u.patrols = o.ownWaypoint || o.followsWaypointLeader;
@@ -1531,7 +1536,10 @@ inline bool StandPatrolsWanted(const Facts& f, const DungeonRun::Run& r)
 // when that is farther (a patrol 30 yd off the way of a pull at the shot's edge).
 inline float StandPatrolScanYd(const Facts& f)
 {
-    return std::max(DungeonRun::kStandPullClearMaxYd, f.leadShotYd + DungeonRun::kStandPullPathClearYd);
+    // ... plus the step off the stand a tank the stand cannot see its pack from takes (StandPullNoLosCheck): the clearance is read
+    // from that point too, so the list must reach it.
+    return std::max(DungeonRun::kStandPullClearMaxYd, f.leadShotYd + DungeonRun::kStandPullPathClearYd) +
+        DungeonRun::kStandPullStepOffYd;
 }
 
 // Fills Facts::standPatrols from the scan (StandPatrolsWanted only; otherwise it stays empty): hostile, alive, out of

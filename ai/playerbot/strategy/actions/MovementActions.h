@@ -89,14 +89,14 @@ namespace ai
     // it fails; false then). The recheck clock starts after the read.
     bool StandLeashWalkBackRemember(PlayerbotAI* ai, Player* bot);
     // Maraudon orange step 286: a leashed member keeps the row's keep-out + kStandLeashRingClearYd from every ringed unit
-    // (StandPullLeashPolicy.h). StandLeashEndRinged: the point lies in an ordinary keep-out ring OR, while a stand pull holds the
-    // member, in that wider clear radius (every leash walk and hold point asks it); `rings` (when given) receives the ringed units
-    // of the read, the ones a ringed walk's end point is clamped out of. StandLeashRingStepOut: a leashed member inside the clear
-    // radius gets the point to step out to (one per kStandPullWalkBackMs) when that point stays within kStandRingStepOutMaxYd of
-    // the stand and is not nearer to an idle pack than the member's spot; false when it is clear, not leashed, or no such point
-    // exists (the member keeps its place).
-    bool StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z);
-    bool StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z, std::vector<StandLeashRingUnit>* rings);
+    // (StandPullLeashPolicy.h), during the stand pull only. StandLeashEndRinged: the point lies in an ordinary keep-out ring OR in that
+    // wider clear radius (the leash's walks and hold points ask it); `rings` (when given) receives the ringed units of the read, the ones
+    // a ringed walk's end point is clamped out of. StandLeashRingStepOut: a leashed member inside the clear radius gets the point to step
+    // out to (one per kStandPullWalkBackMs), false when it is clear or not leashed.
+    bool StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z);
+    bool StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z, std::vector<StandLeashRingUnit>* rings);
+    // The plain keep-out ring, no clear radius: a walk of a member no stand pull holds (the fight tether outside a pull).
+    bool StandLeashEndKeepout(PlayerbotAI* ai, float x, float y, float z);
     bool StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz);
     // dmn-r10 (Codex r10): the ONE gate of the core chase (MoveChase: its generator plans and re-plans its own route, which no guard
     // reads). True while a leash holds the member with an idle pack near the navmesh route to the move's END POINT (aggro radius plus
@@ -198,11 +198,11 @@ namespace ai
             float maxDist,
             bool isWalking);
 
-        // False when the path leads nowhere (fewer than two points): nothing was launched. `exactRoute`: the caller's points
-        // are the checked route, so the hazard rewrite and the stored-leg replay (which both re-path it) are skipped.
-        // `supportWalkRouteGuard` asks StandLeashRouteVetoed on the points the launch gets (resolved, hazard-rewritten,
-        // air-trimmed, height-clamped), behind the bot's own start, before the launch: a support walk that would cross an idle
-        // pack is no walk at all.
+        // False when the path leads nowhere (fewer than two points): nothing was launched. `supportWalkRouteGuard` asks
+        // StandLeashRouteVetoed on the points the launch gets (resolved, hazard-rewritten, air-trimmed,
+        // height-clamped), behind the bot's own start, before the launch: a support walk that would cross an idle pack is no
+        // walk at all. `exactRoute`: the caller's points are the checked route, so the hazard rewrite and the stored-leg
+        // replay (which both re-path it) are skipped.
         bool DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, bool exactRoute = false, bool supportWalkRouteGuard = false);
         // The navmesh-island unstick (AiPlayerbot.DungeonRunPlaceUnstick, PlaceUnstickPolicy.h): feeds a
         // failed MoveTo2 dispatch into the NOPATH clock and teleports the bot to its master once the
