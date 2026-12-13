@@ -35,7 +35,7 @@ class RunReplanWiring(unittest.TestCase):
         self.assertIn("PlanSwap ReloadPlansNow(std::string const& keepUnitsFor = std::string());", header)
         self.assertIn("PlanSwap ReloadPlansNow(std::string const& keepUnitsFor)", plan_commands)
         reload_body = plan_commands[plan_commands.index("PlanSwap ReloadPlansNow("):]
-        self.assertIn("FillUnitReloadHost(host, veto);", reload_body)
+        self.assertIn("FillUnitReloadHost(host, veto, EntriesOfRunsInProgress());", reload_body)
         self.assertIn("ai::ReloadDungeonPlans(PlansInUse(), &host)", reload_body)
         # The plan verb calls the shared function instead of reading the tables itself, and without a keeper: it swaps for the whole server.
         verb_body = plan_commands[plan_commands.index("if (verb == Verb::Reload)"):plan_commands.index("ai::DungeonPlan const* plan = FindPlan(")]
@@ -75,10 +75,28 @@ class RunReplanWiring(unittest.TestCase):
         self.assertIn("for (ai::DungeonPlan const* plan : ai::GetDungeonPlans().All())", plan_commands)
         unit_header = text("forever/src/host/run/TbPlanUnits.h")
         self.assertIn("using UnitVeto = std::function<std::string(std::unordered_map<std::string, std::vector<StepUnit>> const& staged)>;", unit_header)
+        self.assertIn("void FillUnitReloadHost(ai::PlanReloadHost& host, UnitVeto const& veto = UnitVeto(), std::vector<uint32> const& keepEntries = {});", unit_header)
         units = text("forever/src/host/run/TbPlanUnits.cpp")
         self.assertIn("return veto(staged->units.store);", units)
         # After every row checked, before the install.
         self.assertLess(units.index("if (veto)"), units.index("host.install = [staged]"))
+
+    def test_a_reload_keeps_the_spawns_a_run_in_progress_still_needs(self):
+        # A run keeps the plan table it started on, and its boss and pull steps find their spawns in the index the reload builds: an entry the
+        # incoming table drops must stay indexed, or that run's boss search reads the boss as absent.
+        plan_commands = text("forever/src/host/run/TbPlanCommands.cpp")
+        self.assertIn("FillUnitReloadHost(host, veto, EntriesOfRunsInProgress());", plan_commands)
+        helper = plan_commands[plan_commands.index("std::vector<uint32> EntriesOfRunsInProgress()"):plan_commands.index("PlanSwap ReloadPlansNow(")]
+        self.assertIn("for (ai::DungeonPlan const* plan : PlansInUse())", helper)
+        self.assertIn("if (step.entry && std::find(out.begin(), out.end(), step.entry) == out.end())", helper)
+        units = text("forever/src/host/run/TbPlanUnits.cpp")
+        self.assertIn("staged->index = BuildSpawnIndex(staged->units.store, next, keepEntries);", units)
+        self.assertIn("for (uint32 entry : keepEntries)", units)
+        # The boot load has no run in progress to keep anything for.
+        self.assertIn("staged.index = BuildSpawnIndex(staged.units.store, plans, {});", units)
+        # The kept entries enter the wanted set the one pass indexes, next to the incoming table's own steps.
+        build = units[units.index("SpawnIndex BuildSpawnIndex("):units.index(">> Plan unit spawn index")]
+        self.assertLess(build.index("for (ai::DungeonPlan const* plan : plans.All())"), build.index("for (uint32 entry : keepEntries)"))
 
     def test_the_keeper_is_another_live_run_of_another_plan(self):
         run_cpp = text("forever/src/host/run/TbRun.cpp")

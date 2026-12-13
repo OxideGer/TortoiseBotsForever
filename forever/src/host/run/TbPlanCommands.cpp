@@ -88,6 +88,18 @@ std::string UnitsUnchangedFor(std::unordered_map<std::string, std::vector<StepUn
             return changed(rows.first);
     return std::string();
 }
+
+// The entries the plan snapshots the runs in progress hold still reference: a run keeps the table it started on, so its boss and pull steps find
+// their spawns in the index the reload builds, and one the incoming table drops must stay there (an absent entry reads as a boss that is not there).
+std::vector<uint32> EntriesOfRunsInProgress()
+{
+    std::vector<uint32> out;
+    for (ai::DungeonPlan const* plan : PlansInUse())
+        for (ai::PlanStep const& step : plan->steps)
+            if (step.entry && std::find(out.begin(), out.end(), step.entry) == out.end())
+                out.push_back(step.entry);
+    return out;
+}
 }
 
 PlanSwap ReloadPlansNow(std::string const& keepUnitsFor)
@@ -98,7 +110,7 @@ PlanSwap ReloadPlansNow(std::string const& keepUnitsFor)
     UnitVeto veto;
     if (!keepUnitsFor.empty())
         veto = [keepUnitsFor](std::unordered_map<std::string, std::vector<StepUnit>> const& staged) { return UnitsUnchangedFor(staged, keepUnitsFor); };
-    FillUnitReloadHost(host, veto);
+    FillUnitReloadHost(host, veto, EntriesOfRunsInProgress());
     ai::PlanReloadReport const report = ai::ReloadDungeonPlans(PlansInUse(), &host);
     PlanSwap out;
     out.swapped = report.outcome.swapped;
