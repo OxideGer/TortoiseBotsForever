@@ -9,8 +9,10 @@
 #include "Log.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <string>
+#include <type_traits>
 
 namespace TortoiseBots
 {
@@ -19,6 +21,7 @@ namespace run
 namespace tuning
 {
 
+using DungeonRun::FiniteOr;
 using DungeonRun::ParsedRestLines;
 using DungeonRun::RestLines;
 using DungeonRun::RunTuning;
@@ -27,9 +30,9 @@ using DungeonRun::SetTuning;
 namespace
 {
 
-// One value in its range; a value outside it is clamped to the nearer end and named in the load's one log line.
+// A value outside its range is clamped to the nearer end and named in the load's one log line.
 template <typename T>
-T Bounded(char const* key, T value, T lo, T hi, std::string& clamped)
+T InRange(char const* key, T value, T lo, T hi, std::string& clamped)
 {
     T const bounded = std::clamp(value, lo, hi);
     if (bounded == value)
@@ -38,6 +41,30 @@ T Bounded(char const* key, T value, T lo, T hi, std::string& clamped)
         clamped += ", ";
     clamped += std::string(key) + "=" + std::to_string(value) + " (" + std::to_string(lo) + "-" + std::to_string(hi) + ")";
     return bounded;
+}
+
+// One integer value in its range.
+template <typename T>
+T Bounded(char const* key, T value, T lo, T hi, std::string& clamped)
+{
+    static_assert(std::is_integral_v<T>, "a float key goes through BoundedFloat: a clamp passes nan through");
+    return InRange(key, value, lo, hi, clamped);
+}
+
+// One float value in its range. A key that names no number (nan, inf) is no value to clamp (DungeonRun::FiniteOr: a
+// clamp passes nan through, and `level - depth > nan` is never true): the shipped default stands and the key is named
+// in the log line, so a nan water depth can never make every depth wadeable.
+float BoundedFloat(char const* key, float value, float lo, float hi, float fallback, std::string& clamped)
+{
+    if (!std::isfinite(value))
+    {
+        if (!clamped.empty())
+            clamped += ", ";
+        clamped += std::string(key) + "=" + std::to_string(value) + " (not a number, the default " +
+            std::to_string(fallback) + " stands)";
+        value = FiniteOr(value, fallback);
+    }
+    return InRange(key, value, lo, hi, clamped);
 }
 
 std::string RestLinesText(RestLines const& lines)
@@ -96,10 +123,12 @@ void LoadConfig()
     tuning.walkMovingCapMs = SecondsOf("TortoiseBots.Run.WalkMovingCapSec", defaults.walkMovingCapMs, 30, 1800, clamped);
     tuning.walkFloorHealthPct = std::uint32_t(Bounded<std::int32_t>("TortoiseBots.Run.WalkFloorHealthPct",
         sConfigMgr->GetIntDefault("TortoiseBots.Run.WalkFloorHealthPct", std::int32_t(defaults.walkFloorHealthPct)), 1, 100, clamped));
-    tuning.deepUnitYd = Bounded<float>("TortoiseBots.Run.DeepUnitYd",
-        sConfigMgr->GetFloatDefault("TortoiseBots.Run.DeepUnitYd", defaults.deepUnitYd), 1.0f, 20.0f, clamped);
-    tuning.wadeDepthYd = Bounded<float>("TortoiseBots.Run.WadeDepthYd",
-        sConfigMgr->GetFloatDefault("TortoiseBots.Run.WadeDepthYd", defaults.wadeDepthYd), 0.5f, 5.0f, clamped);
+    tuning.deepUnitYd = BoundedFloat("TortoiseBots.Run.DeepUnitYd",
+        sConfigMgr->GetFloatDefault("TortoiseBots.Run.DeepUnitYd", defaults.deepUnitYd), 1.0f, 20.0f, defaults.deepUnitYd,
+        clamped);
+    tuning.wadeDepthYd = BoundedFloat("TortoiseBots.Run.WadeDepthYd",
+        sConfigMgr->GetFloatDefault("TortoiseBots.Run.WadeDepthYd", defaults.wadeDepthYd), 0.5f, 5.0f, defaults.wadeDepthYd,
+        clamped);
     ReadRestLines("TortoiseBots.Run.RestLines", defaults.restLines, tuning.restLines, clamped);
     ReadRestLines("TortoiseBots.Run.LightRestLines", defaults.lightRestLines, tuning.lightRestLines, clamped);
 

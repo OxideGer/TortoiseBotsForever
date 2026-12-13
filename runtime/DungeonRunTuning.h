@@ -10,6 +10,7 @@
 // value the run ships with; only their uses read this struct.
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <sstream>
 #include <string>
@@ -75,6 +76,14 @@ inline ParsedRestLines ParseRestLines(std::string const& text)
         lines.endHealerMana != static_cast<std::uint32_t>(pct[4]) || lines.endMana != static_cast<std::uint32_t>(pct[5]);
     parsed.lines = lines;
     return parsed;
+}
+
+// A float tuning number read from its key: a key can name no number (nan, inf), and a clamp passes nan through: a nan
+// water depth would make every depth wadeable (`level - depth > nan` is never true). A value that is not finite is no
+// value at all, so the shipped default stands; the host names the key in its one log line.
+inline float FiniteOr(float value, float fallback)
+{
+    return std::isfinite(value) ? value : fallback;
 }
 
 struct RunTuning

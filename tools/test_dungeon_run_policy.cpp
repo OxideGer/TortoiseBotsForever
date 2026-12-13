@@ -70311,6 +70311,19 @@ static void TestRunTuningRestStartHealth()
     CHECK(IsDefault(Tuning()));
 }
 
+// A float key that names no number (nan, inf) is no value to clamp (a clamp passes nan through, and `level - depth >
+// nan` is never true, so a nan water depth would make every depth wadeable): the shipped default stands.
+static void TestRunTuningNonFiniteFloats()
+{
+    float const nan = std::numeric_limits<float>::quiet_NaN();
+    float const inf = std::numeric_limits<float>::infinity();
+    CHECK(FiniteOr(nan, RunTuning{}.deepUnitYd) == RunTuning{}.deepUnitYd);
+    CHECK(FiniteOr(nan, RunTuning{}.wadeDepthYd) == RunTuning{}.wadeDepthYd);
+    CHECK(FiniteOr(inf, RunTuning{}.deepUnitYd) == RunTuning{}.deepUnitYd);
+    CHECK(FiniteOr(-inf, RunTuning{}.wadeDepthYd) == RunTuning{}.wadeDepthYd);
+    CHECK(FiniteOr(3.5f, RunTuning{}.deepUnitYd) == 3.5f); // a number that is one stands as read
+}
+
 // The patrol gate's wait: 30 s instead of the shipped 60 s, and back.
 static void TestRunTuningPatrolWait()
 {
@@ -70466,6 +70479,7 @@ int main()
 {
     TestRunTuningDefaults();
     TestRunTuningRestStartHealth();
+    TestRunTuningNonFiniteFloats();
     TestRunTuningPatrolWait();
     TestRunTuningPatrolWaitCeiling();
     TestStandPullCeilingFollowsTheTuning();
