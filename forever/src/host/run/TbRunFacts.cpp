@@ -2952,11 +2952,13 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
         restStep->kind == ai::PlanStepKind::Rest && (restStep->flags & ai::kPlanFlagRestFull) &&
         rec.run.restRowMs + DungeonRun::kRestCapExtendWindowMs >= DungeonRun::kRestCapMs)
     {
+        // The party's own spread (a member may stand a walk behind) plus one aggro reach, around the lead bot.
+        float const restScanYd = DungeonRun::kSeeYd + 30.0f;
         std::list<Unit*> around;
-        Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(c.lead, c.lead, DungeonRun::kSeeYd);
+        Trinity::AnyUnfriendlyUnitInObjectRangeCheck check(c.lead, c.lead, restScanYd);
         Trinity::UnitListSearcher<Trinity::AnyUnfriendlyUnitInObjectRangeCheck> searcher(c.lead, around, check);
         ++c.R().gridScans;
-        Cell::VisitAllObjects(c.lead, searcher, DungeonRun::kSeeYd);
+        Cell::VisitAllObjects(c.lead, searcher, restScanYd);
         f.restHostileRead = true;
         for (Unit* unit : around)
         {
