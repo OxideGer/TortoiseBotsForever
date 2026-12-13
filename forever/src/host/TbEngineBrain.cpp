@@ -615,6 +615,9 @@ Brain* Create(Player* bot, Player* master, std::string& error, bool free)
     ai::botdiag::BotActionLog::NoteLogin(brain->guidLow);
     PlayerbotAIStorage::Instance().SetAI(bot, pai);
     tbhost::worldpvp::ApplyGrantedRole(bot);
+    // The stance or form the bot already wears is a Cast row of this engine session: the core applied it when the spell
+    // was learned (Battle Stance) or it persisted through login, so neither passed PlayerbotAI::CastSpell.
+    pai->NoteCurrentShapeShift();
 
     if (!Usable(brain.get()))
     {

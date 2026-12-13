@@ -1244,8 +1244,9 @@ Server-side diagnostics:
   percent, target, distance moved).
 * `Cast` rows in `bot_events.csv` — with `AiPlayerbot.CastEvents = 1` and `bot_events.csv` in
   `AiPlayerbot.AllowedLogFiles`, one row per bot, spell, rank, target kind and combat state for each
-  `AiPlayerbot.CastEventWindowSeconds` (default 60), holding the number of casts the core accepted.
-  `tools/cast_coverage.py` counts them per class and spec.
+  `AiPlayerbot.CastEventWindowSeconds` (default 60), holding the number of casts the core accepted. A stance or form
+  the bot already wears when its engine starts, or one the core casts for it, is counted too, so forms show in the
+  report; removing a form is not a cast and is not counted. `tools/cast_coverage.py` counts them per class and spec.
 
 ## Add-on hint (#46)
 
