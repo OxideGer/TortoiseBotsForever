@@ -3744,12 +3744,14 @@ bool BotInRunningRun(Player* bot)
     return rec && rec->run.state == State::Running;
 }
 
-bool BotInRunningRunInstance(Player* bot)
+bool BotRunTankInInstance(Player* bot)
 {
     RunRec* rec = RunOfBot(bot);
     if (!rec || rec->run.state != State::Running || !rec->run.plan || !bot || !bot->IsInWorld())
         return false;
-    return ai::InRunInstance(bot->GetMapId(), bot->GetInstanceId(), rec->run.plan->map, rec->instanceId);
+    // The run's own tank read (IsTankMember, never the stored role bit), and only in the copy of the plan's map the run
+    // started in: back at the entrance the bot is in an ordinary fight and keeps its flee.
+    return ai::InRunInstance(bot->GetMapId(), bot->GetInstanceId(), rec->run.plan->map, rec->instanceId) && IsTankMember(bot);
 }
 
 bool BotRunKillFirst(Player* bot, uint32_t entry)

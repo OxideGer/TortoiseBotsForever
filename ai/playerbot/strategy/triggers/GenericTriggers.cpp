@@ -435,9 +435,10 @@ bool PanicTrigger::IsActive()
         AI_VALUE2(uint8, "mana", "self target") >= sPlayerbotAIConfig.lowMana)
         return false;
     // A run's tank holds its ground; the flee would walk it off the pack.
-    // Only inside the run's own instance: outside it the tank fights alone.
-    if (ShouldHoldGroundAtCriticalHealth(
-            TortoiseBots::BotCommands::IsInRunningDungeonRunInstance(bot), ai->IsTank(bot)))
+    // The run answers for its own tank (a stored tank role on a class that
+    // cannot tank is no tank) and only inside the run's instance; outside it
+    // the bot fights alone and keeps the flee.
+    if (TortoiseBots::BotCommands::IsRunTankInInstance(bot))
         return false;
     return !ai->IsInPvp();
 }
@@ -450,10 +451,9 @@ bool CriticalHealthNoMasterTrigger::IsActive()
         return false;
     if (AI_VALUE2(uint8, "health", "self target") >= sPlayerbotAIConfig.criticalHealth)
         return false;
-    // Same hold as PanicTrigger, before the PvP grid scan: a run's tank does
-    // not run at critical health either, and only inside the run's instance.
-    if (ShouldHoldGroundAtCriticalHealth(
-            TortoiseBots::BotCommands::IsInRunningDungeonRunInstance(bot), ai->IsTank(bot)))
+    // Same hold as PanicTrigger, before the PvP grid scan: the run's own tank
+    // does not run at critical health either, and only inside its instance.
+    if (TortoiseBots::BotCommands::IsRunTankInInstance(bot))
         return false;
     return !ai->IsInPvp();
 }

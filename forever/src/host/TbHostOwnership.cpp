@@ -232,10 +232,10 @@ bool IsInRunningDungeonRun(Player* bot)
     return run::BotInRunningRun(bot);
 }
 
-// The same run, and the bot inside its own instance (the plan's map and the copy the run started in).
-bool IsInRunningDungeonRunInstance(Player* bot)
+// The same run, its own tank, and the bot inside the run's instance (the plan's map and the copy it started in).
+bool IsRunTankInInstance(Player* bot)
 {
-    return run::BotInRunningRunInstance(bot);
+    return run::BotRunTankInInstance(bot);
 }
 
 bool IsRunKillFirst(Player* bot, uint32_t entry)
