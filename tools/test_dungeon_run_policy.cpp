@@ -66054,6 +66054,7 @@ static void TestFleeingUnitIsFinishedWithinTheLeash()
     late.guid = 78;
     late.x = 20.0f;
     late.health = 55; // fought at half health: no finish while it stands
+    late.fleeing = false; // read standing on its one in-combat tick: the fight is then no joiner skirmish
     g.units = {late};
     g.engagedRead = true;
     g.engagedUnits = {late};
