@@ -62,7 +62,7 @@ class CastEventWiringTest(unittest.TestCase):
         begin = scripts.index("void OnSpellCast(Player* player, Spell* spell")
         body = scripts[begin:scripts.index("\n    }\n", begin)]
         self.assertIn("spell->IsTriggered()", body)
-        self.assertIn("NoteCoreShapeShiftCast(spell->GetSpellInfo());", body)
+        self.assertIn("engine::NoteCoreShapeShiftCast(player, spell->GetSpellInfo());", body)
 
     def test_worn_shapeshift_is_counted_when_the_engine_starts(self):
         spells = self.spells

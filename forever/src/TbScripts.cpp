@@ -49,8 +49,6 @@
 #include "host/TbHostRaidTactics.h"
 #include "ai/playerbot/DungeonPlanMgr.h"
 #include "ai/playerbot/BotActionLog.h"
-#include "ai/playerbot/PlayerbotAI.h"
-#include "runtime/PlayerbotAIStorage.h"
 #include "runtime/DecisionCapture.h"
 #include "runtime/RunTrace.h"
 #include "runtime/WhyTrace.h"
@@ -790,8 +788,7 @@ public:
         // A stance or form the core casts for the bot itself (Player::LearnSpell's Cast-When-Learned cast) never passes
         // PlayerbotAI::CastSpell, so count it here. A non-triggered cast is the engine's own and is counted there.
         if (player && spell && spell->IsTriggered())
-            if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(player))
-                ai->NoteCoreShapeShiftCast(spell->GetSpellInfo());
+            TortoiseBots::engine::NoteCoreShapeShiftCast(player, spell->GetSpellInfo());
         // A shot that executed, for the run leader's participation clock (runtime/RangedShotLedger.h): the hook is past
         // the spell's target checks, so a shot CheckCast refused is not counted. Auto Shot and a wand's Shoot are both
         // auto-repeat spells; the repeating Spell object that fires each shot passes here.
