@@ -250,6 +250,11 @@ def check_boundaries():
                "ai/playerbot/UnportedFeatures.h", "ai/playerbot/BossTacticsFiveManPolicy.h",
                "runtime/DungeonRunPolicy.h", "ai/playerbot/DungeonPlanPolicy.h", "runtime/DecisionCaptureFields.gen.h",
                "ai/playerbot/policy/combat/RunnerFinishPolicy.h",
+               "ai/playerbot/PullAggroEstimatePolicy.h",   # the stand pull's idle-pack guard reads the core's waking range
+               "ai/playerbot/SurvivePolicy.h",   # a run's tank does not panic-flee
+               # The run's own state travels in the decision capture and its tunables live in their own header.
+               "runtime/DecisionCaptureCodec.h", "runtime/DecisionCaptureRecorder.h", "runtime/DungeonRunTuning.h",
+               "runtime/PlayerLedPolicy.h",
                "ai/playerbot/FormationStationPolicy.h", "ai/playerbot/policy/group/LineTargetPolicy.h",
                "ai/playerbot/strategy/actions/FollowActions.cpp", "ai/playerbot/strategy/triggers/RangeTriggers.h",
                "ai/playerbot/strategy/values/Formations.cpp", "ai/playerbot/strategy/values/LastMovementValue.h",

@@ -879,7 +879,7 @@ namespace ai
                 closest = u;
             }
         }
-        if (!have || best <= kStandHoldInterceptYd + 1.0f)
+        if (!have)
             return false;
         float const reach = best - 1.0f < kStandHoldInterceptYd ? best - 1.0f : kStandHoldInterceptYd;
         if (reach < 1.0f)

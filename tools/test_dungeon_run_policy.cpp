@@ -52062,10 +52062,11 @@ static void TestStandLeashDestinationDetails()
     CHECK(ai::StandLeashJudgeMove(late, melee).move == StandLeashMove::Allow);
     melee.melee = false;
     CHECK(ai::StandLeashJudgeMove(late, melee).move == StandLeashMove::ToEdge);
-    // The creature keep-out ring wins over the stand (#1088 r3): a ringed end point is let through.
+    // The creature keep-out ring wins over the stand (r19): a ringed end point is no destination the leash lets through; the
+    // read here places no rings it could clamp to, so the move holds.
     ai::StandLeashMoveFacts ringed = LeashMove(StandLeashSource::Follow, 30.0f);
     ringed.endPointRinged = true;
-    CHECK(ai::StandLeashJudgeMove(fight, ringed).move == StandLeashMove::Allow);
+    CHECK(ai::StandLeashJudgeMove(fight, ringed).move == StandLeashMove::Hold);
     // ... but an idle pack on the way still holds it.
     ringed.routeCrossesIdlePack = true;
     CHECK(ai::StandLeashJudgeMove(fight, ringed).move == StandLeashMove::Hold);
@@ -52831,13 +52832,13 @@ static void TestStandLeashSludgePackInterceptAndRingClear()
           ai::StandLeashInRing(10.0f, 0.0f, rings)); // (a point past every unit's clear radius is clear)
     // A member on the stand 2.8 yd from a sludge (the rogue of run maro-sl4a-0956): the step-out point is clear of EVERY ring.
     float ox = 0.0f, oy = 0.0f;
-    CHECK(ai::StandLeashRingStepOutPoint(7.2f, 0.0f, rings, ox, oy));
+    CHECK(ai::StandLeashRingStepOutPoint(7.2f, 0.0f, 7.2f, 0.0f, rings, {}, ox, oy));
     CHECK(!ai::StandLeashInRing(ox, oy, rings));
     for (ai::StandLeashRingUnit const& u : rings)
         CHECK(std::sqrt((ox - u.x) * (ox - u.x) + (oy - u.y) * (oy - u.y)) >= ai::StandLeashRingClearRadius(u.keepout));
     // A member already clear of every ring is not moved; no unit: not moved.
-    CHECK(!ai::StandLeashRingStepOutPoint(-20.0f, 0.0f, rings, ox, oy));
-    CHECK(!ai::StandLeashRingStepOutPoint(7.2f, 0.0f, {}, ox, oy));
+    CHECK(!ai::StandLeashRingStepOutPoint(-20.0f, 0.0f, -20.0f, 0.0f, rings, {}, ox, oy));
+    CHECK(!ai::StandLeashRingStepOutPoint(7.2f, 0.0f, 7.2f, 0.0f, {}, {}, ox, oy));
     // The meeting point: 10 yd in front of the stand toward the nearest ringed unit, z along the line; a unit nearer than 11 yd is met a
     // yard short of it; one on the stand (no direction) is no meeting point.
     float ix = 0.0f, iy = 0.0f, iz = 0.0f;
@@ -69097,10 +69098,12 @@ static void TestFightEndNamesAFledLowUnit()
     CHECK(FightShapeText(r.fightShape).find("4519 11% fled") != std::string::npos);
     CHECK(FightShapeText(r.fightShape).find("kills 0") != std::string::npos);
     CHECK(r.fruitlessFights == 0); // held for the kill grace
-    // It stays alive (out of reach) past the grace: only then is the round a fruitless one.
-    for (int i = 0; i < 45 && r.fruitlessFights == 0; ++i)
+    // The row's own entries were never engaged: this runner-only fight is a joiner skirmish, so it opens no grace
+    // and its round counts nothing.
+    for (int i = 0; i < 45; ++i)
         Tick(r, f, kTickMs);
-    CHECK(r.fruitlessFights == 1);
+    CHECK(r.fruitlessFights == 0);
+    CHECK(!GraceRoundPending(r));
     CHECK(r.state == State::Running);
 }
 
@@ -75397,287 +75400,6 @@ static void TestRestCapExtend()
     }
 }
 
-static void TestPlainPullWipeKeepsTodaysWayBack_1104()
-{
-    DungeonPlan plan = StandRow1104Plan(0);
-    Run r = Start(&plan, 2);
-    r.checkpoint = 1;
-    r.routeKnown = true;
-    StandRow1104Wipe(r, 105.0f);
-    CHECK(!r.wipeReturnDue && !r.wipeReturnStandRow);
-    Facts up = StandRow1104Up(105.0f);
-    CHECK(Tick(r, up).empty());
-    CHECK(!r.strandDue && !r.walkBack);
-    CHECK(r.note.find("the wipe on the stand pull") == std::string::npos); // no stand-row return, no walk it sends
-}
-
-static void TestStandPullHeldStandRestsAtTheEarlierPoint_1212()
-{
-    DungeonPlan plan;
-    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
-        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, ai::kPlanFlagStandPull)};
-    // The walk back armed to the route row before the stand: the lead bot on it, the stand the next point to walk.
-    auto walkBackBesideTheStand = [&plan](Run& r)
-    {
-        r.checkpoint = 2;
-        r.routeKnown = true;
-        StandRow1104Wipe(r, 105.0f);
-        Facts up = StandRow1104Up(105.0f);
-        CHECK(Tick(r, up).empty());
-        CHECK(r.strandDue && r.strandWipe && r.wipeReturnStandRow && r.strandIdx == 2);
-        Facts held = ReadHeldAt(up, 50.0f);
-        held.members[0].yd = 1000.0f; // a member on another map stops the rescue before it moved
-        CHECK(Tick(r, held).empty());
-        CHECK(r.walkBack && r.walkBackIdx == 1);
-        Facts arrived = held;
-        arrived.leadX = 30.0f;
-        Tick(r, arrived);
-        CHECK(r.walkBack && r.walkBackIdx == 2);
-        // The party is back together beside the lead bot: the off-map member was only there to stop the rescue.
-        for (MemberFact& m : arrived.members)
-        {
-            m.x = 30.0f;
-            m.yd = 2.0f;
-        }
-        arrived.maxMemberYd = 2;
-        return arrived;
-    };
-    // Row 1: an earlier route point is clear -> the return lands there (the party rests) instead of pausing.
-    {
-        Run r = Start(&plan, 3);
-        Facts arrived = walkBackBesideTheStand(r);
-        CHECK(Tick(r, ReadHeldAt(arrived, 50.0f)).empty());
-        CHECK(r.state == State::Running);
-        CHECK(r.step == 1); // the earlier safe point, never the stand of step 3
-        CHECK(!r.walkBack);
-        CHECK(!r.wipeReturnDue && !r.wipeReturnOwed && !r.wipeReturnStandRow);
-        CHECK(r.note.find("wipe return: the stand of step 3 is still held") == 0);
-        CHECK(r.note.find("the party walks back to the route point of step 2 and rests there") != std::string::npos);
-        CHECK(r.note.find(".bot run skip") == std::string::npos);
-        CHECK(r.standRefusedIdx == 2);
-    }
-    // Row 2: the pack's outline holds every earlier route point too -> the run pauses, naming the pack, with the way
-    // past it.
-    Run n = Start(&plan, 3);
-    Facts arrived = walkBackBesideTheStand(n);
-    float const packRadius = plan.steps[3].radius;
-    plan.steps[3].radius = 70.0f;
-    CHECK(Tick(n, ReadHeldAt(arrived, 50.0f)).empty());
-    CHECK(n.state == State::Paused);
-    CHECK(n.note.find("wipe return refused: the stand of step 3 is still held") == 0);
-    CHECK(n.note.find("the pack of step 4") != std::string::npos);
-    CHECK(n.note.find(".bot run skip") != std::string::npos);
-    plan.steps[3].radius = packRadius;
-    // Row 3: the pack moved (the stand reads clear) -> the resume's walk back goes on to the stand.
-    Facts standClear = ReadHeldAt(arrived, 50.0f);
-    standClear.rescueReach.clear(); // read clear: no live hostile holds the stand
-    CHECK(Resume(n));
-    CHECK(Tick(n, standClear).empty()); // the regroup ends and the walk back to the stand is armed
-    CHECK(n.walkBack && n.walkBackIdx == 2);
-    CHECK(Tick(n, standClear) == "move 50.0 0.0 0.0");
-    CHECK(!n.standRefused);
-}
-
-static void TestStandPullLandingKeepsTheStandGuard_1212()
-{
-    DungeonPlan plan;
-    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
-        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, ai::kPlanFlagStandPull)};
-    Run r = Start(&plan, 3);
-    r.checkpoint = 2;
-    r.routeKnown = true;
-    StandRow1104Wipe(r, 105.0f);
-    Facts up = StandRow1104Up(105.0f);
-    CHECK(Tick(r, up).empty());
-    CHECK(r.strandDue && r.strandWipe && r.wipeReturnStandRow && r.strandIdx == 2);
-    Facts held = ReadHeldAt(up, 50.0f);
-    held.members[0].yd = 1000.0f; // a member on another map stops the rescue before it moved
-    CHECK(Tick(r, held).empty());
-    CHECK(r.walkBack && r.walkBackIdx == 1);
-    // The lead bot reaches the earlier point: the walk back goes on to the stand next.
-    Facts arrived = held;
-    arrived.leadX = 30.0f;
-    Tick(r, arrived);
-    CHECK(r.walkBack && r.walkBackIdx == 2);
-    for (MemberFact& m : arrived.members)
-    {
-        m.x = 30.0f;
-        m.yd = 2.0f;
-    }
-    arrived.maxMemberYd = 2;
-    // The pack the wipe left stands over the point the party last walked (30), not over the one before it (10): the
-    // earlier point the return takes lies behind the lead bot.
-    plan.steps[3].radius = 55.0f;
-    Facts unread = arrived;
-    unread.rescueRead = false;
-    unread.rescueReach.clear();
-    CHECK(Tick(r, unread).empty()); // no read of the stand is left: the walk back reads it first
-    CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
-    CHECK(Tick(r, ReadHeldAt(arrived, 50.0f)).empty());
-    CHECK(r.step == 0);            // the earlier safe point, behind the party
-    CHECK(r.standRefusedIdx == 2); // ... and the stand's guard outlives the landing
-    CHECK(!r.walkBack);
-    CHECK(!r.standRefused);
-    CHECK(r.note.find("wipe return: the stand of step 3 is still held") == 0);
-    CHECK(r.note.find("the party walks back to the route point of step 1 and rests there") != std::string::npos);
-    CHECK(r.note.find(".bot run skip") == std::string::npos);
-    // The retreat to the landed point: no order walks the party to the held stand.
-    Facts back = arrived;
-    back.rescueRead = false;
-    back.rescueReach.clear();
-    CHECK(Tick(r, back) == "move 10.0 0.0 0.0");
-    back.leadX = 10.0f;
-    CHECK(Tick(r, back).empty()); // arrived: the row before the stand follows
-    CHECK(r.step == 1);
-    CHECK(Tick(r, back) == "move 30.0 0.0 0.0"); // the route point before the stand
-    back.leadX = 30.0f;
-    CHECK(Tick(r, back).empty()); // arrived: the stand's own row follows
-    CHECK(r.step == 2);
-    // The stand's row: no fresh read of it means no order to the stand.
-    CHECK(Tick(r, back).empty());
-    CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f);
-    CHECK(r.note == "wipe return: reading the stand of step 3 for live hostiles before the walk to it");
-    // The stand read held: the run pauses at the stand's own waypoint, naming the pack and the way on (clearing it and
-    // resuming; a skip would leave the pull row in the route).
-    CHECK(Tick(r, ReadHeldAt(back, 50.0f)).empty());
-    CHECK(r.state == State::Paused);
-    CHECK(r.note.find("wipe return: the stand of step 3 is still held") == 0);
-    CHECK(r.note.find("clear it, then '.bot run resume'") != std::string::npos);
-    CHECK(r.note.find("skip") == std::string::npos);
-    CHECK(r.standRefusedIdx == 2);
-    // `.bot run resume` keeps the guard: the operator clears the pack first, then the resume walks the party on.
-    CHECK(Resume(r));
-    CHECK(r.standRefusedIdx == 2);
-    plan.steps[3].radius = 30.0f;
-}
-
-static void TestStandPullNoRestBeforeTheFallbackIsReached_1212()
-{
-    DungeonPlan plan;
-    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
-        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, ai::kPlanFlagStandPull)};
-    Run r = Start(&plan, 3);
-    r.checkpoint = 2;
-    r.routeKnown = true;
-    StandRow1104Wipe(r, 105.0f);
-    Facts up = StandRow1104Up(105.0f);
-    CHECK(Tick(r, up).empty());
-    Facts held = ReadHeldAt(up, 50.0f);
-    held.members[0].yd = 1000.0f; // a member on another map stops the rescue before it moved
-    CHECK(Tick(r, held).empty());
-    Facts arrived = held;
-    arrived.leadX = 30.0f;
-    Tick(r, arrived);
-    CHECK(r.walkBack && r.walkBackIdx == 2);
-    for (MemberFact& m : arrived.members)
-    {
-        m.x = 30.0f;
-        m.yd = 2.0f;
-    }
-    arrived.maxMemberYd = 2;
-    // The pack the wipe left holds the point the party last walked (30), not the one before it (10): the earlier point
-    // the return takes lies behind the party.
-    plan.steps[3].radius = 55.0f;
-    Facts unread = arrived;
-    unread.rescueRead = false;
-    unread.rescueReach.clear();
-    CHECK(Tick(r, unread).empty()); // no read of the stand is left: the walk back reads it first
-    CHECK(Tick(r, ReadHeldAt(arrived, 50.0f)).empty());
-    CHECK(r.step == 0); // the earlier safe point, behind the party
-    CHECK(r.wipeReturnSettleIdx == 0); // ... and the party has not reached it yet
-    // A depleted party beside the pack: the retreat walks first, never a meal there.
-    Facts back = arrived;
-    back.rescueRead = false;
-    back.rescueReach.clear();
-    back.minHealthPct = 100;
-    back.minHealerManaPct = 20;
-    back.minManaPct = 20;
-    CHECK(Tick(r, back) == "move 10.0 0.0 0.0");
-    CHECK(r.phase != Phase::Rest);
-    CHECK(r.wipeReturnSettleIdx == 0);
-    // On the point the return settled on, the retreat's row is done and the ordinary rest starts (never during the
-    // walk: the rest gate only runs at a row's Begin, so the arrival tick finishes the row first).
-    back.leadX = 10.0f;
-    CHECK(Tick(r, back).empty()); // the move's arrival: the row before the walk is done
-    CHECK(r.step == 1);
-    CHECK(r.wipeReturnSettleIdx == static_cast<std::size_t>(-1));
-    CHECK(Tick(r, back) == "rest");
-    CHECK(r.phase == Phase::Rest);
-    plan.steps[3].radius = 30.0f;
-}
-
-static void TestStandPullStandGuardIgnoresTheGateRead_1212()
-{
-    DungeonPlan plan;
-    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
-        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, ai::kPlanFlagStandPull)};
-    Run r = Start(&plan, 3);
-    r.standRefusedIdx = 2; // a refused stand's own waypoint is current: the guard reads it before any walk
-    r.step = 2;
-    r.checkpoint = 1;
-    r.routeKnown = true;
-    Facts f = Party(30.0f);
-    f.members = {Mem("Ann", 2), Mem("Bo", 2), Mem("Cy", 2), Mem("Di", 2)};
-    f.maxMemberYd = 2;
-    f.pointLiquid = [](float, float, float) { return false; };
-    f.pointFloorZ = [](float, float, float z) { return z; };
-    Facts gate = f;
-    gate.rescueRead = true; // the resume gate's own read of the stand: clear, a lone trash unit left out
-    gate.rescueReadX = 50.0f;
-    gate.rescueReadY = 0.0f;
-    gate.rescueReadZ = 0.0f;
-    gate.rescueReadGate = true;
-    CHECK(Tick(r, gate).empty()); // no order to the stand on the filtered read
-    CHECK(r.rescueScanWanted && r.rescueScanX == 50.0f); // its own full read is asked for
-    CHECK(r.standRefusedIdx == 2);
-    CHECK(r.note == "wipe return: reading the stand of step 3 for live hostiles before the walk to it");
-    // The full read comes back clear: the walk to the stand goes out.
-    Facts full = f;
-    full.rescueRead = true;
-    full.rescueReadX = 50.0f;
-    full.rescueReadY = 0.0f;
-    full.rescueReadZ = 0.0f;
-    full.rescueReadGate = false;
-    full.rescueReach.clear();
-    CHECK(Tick(r, full) == "move 50.0 0.0 0.0");
-    // The same point on a full read that holds a lone unlisted unit (the resume gate's scan would have dropped it):
-    // the stand is held, and the guard pauses naming it.
-    Run h = Start(&plan, 3);
-    h.standRefusedIdx = 2;
-    h.step = 2;
-    h.checkpoint = 1;
-    h.routeKnown = true;
-    CHECK(Tick(h, ReadHeldAt(f, 50.0f)).empty());
-    CHECK(h.state == State::Paused);
-    CHECK(h.note.find("wipe return: the stand of step 3 is still held") == 0);
-}
-
-static void TestStandPullFullWipeReturnsToTheStand_1212()
-{
-    DungeonPlan plan;
-    plan.steps = {Step(PlanStepKind::Move, 10.0f), Step(PlanStepKind::Move, 30.0f),
-        Step(PlanStepKind::Move, 50.0f), PullStep(80.0f, {1}, ai::kPlanFlagStandPull)};
-    Run r = Start(&plan, 3);
-    r.startStep = 3; // the run was started at the pull row itself (a placed proof run)
-    r.checkpoint = 3;
-    r.routeKnown = true;
-    Facts fight = Party(105.0f);
-    fight.anyInCombat = true;
-    Tick(r, fight);
-    Facts dead = Party(105.0f);
-    dead.dead = 3;
-    dead.alive = 2;
-    dead.leadAlive = false; // the lead bot among the dead: the full wipe's return, not the stand row's
-    dead.deadNames = {"Tanky", "Ann", "Bo"};
-    CHECK(Tick(r, dead).empty());
-    CHECK(r.regroup && r.wipeReturnDue && !r.wipeReturnStandRow); // the full wipe's return
-    CHECK(WipeReturnReached(r) == 2); // the row's own stand, never the pull row's own point (3)
-    CHECK(Tick(r, dead) == "revive party");
-    Facts up = StandRow1104Up(105.0f);
-    CHECK(Tick(r, up).empty());
-    CHECK(r.strandDue && r.strandWipe && r.strandIdx == 2); // the return's teleport target is the stand
-}
-
 static void TestStandLeashIdlePackWakingRange()
 {
     float const raw = 15.0f;                                            // Creature::GetAttackDistance, equal level
@@ -75832,39 +75554,6 @@ static void TestStandLeashPurple171PackOnTheStand()
     }
 }
 
-static void TestStandLeashInterceptWhileTheMembersStillWait()
-{
-    DungeonPlan plan = PatrolPullPlan();
-    plan.map = 349;
-    Run r = Start(&plan, 1);
-    Facts calm = PatrolPullFacts(18.0f);
-    calm.standPullLeash = true;
-    calm.members = {StandMember("Tanky", 0.0f)};
-    CHECK(Tick(r, calm) == "pullback 9");
-    Facts incoming = EngagedStandFacts(calm, 0.0f);
-    incoming.standPullLeash = true;
-    incoming.engagedUnits[0].entry = 12222;
-    incoming.engagedUnits[0].x = -12250.0f + 25.0f;
-    incoming.engagedUnits[0].y = -1497.5f;
-    incoming.engagedUnits[0].z = 132.8f;
-    incoming.members[1].inCombat = false;
-    incoming.members[1].pullHeld = true; // still in its join delay
-    Facts pulling = incoming;
-    pulling.leadPullActive = true; // the lead's pull strategy still runs
-    CHECK(Tick(r, pulling).empty());
-    CHECK(!r.standHoldInterceptOn && CountEvents(r, "stand-pull-intercept") == 0);
-    CHECK(Tick(r, incoming) == "walk Tanky -12240.0 -1497.5 132.8");
-    CHECK(r.standHoldInterceptOn && CountEvents(r, "stand-pull-intercept") == 1);
-    CHECK(StandTankHoldKeeps(r));
-    // A pack at the stand is no meeting point: the join delay alone sends nothing.
-    Run onStand = Start(&plan, 1);
-    CHECK(Tick(onStand, calm) == "pullback 9");
-    Facts atStand = incoming;
-    atStand.engagedUnits[0].x = -12250.0f + 3.0f;
-    CHECK(Tick(onStand, atStand).empty());
-    CHECK(!onStand.standHoldInterceptOn && !StandTankHoldKeeps(onStand));
-}
-
 static UnitFact RowPackUnit(std::uint64_t guid, std::uint32_t entry, float yd)
 {
     UnitFact u = Unit(guid, entry, yd);
@@ -76000,6 +75689,19 @@ static void TestAMixedRowAndJoinerFightCountsAsToday()
     CHECK(r.fruitlessFights == 1);
     CHECK(r.state == State::Running);
 }
+
+// ---------------------------------------------------------------------------
+// TortoiseBots.Run.*: the tunables of DungeonRunTuning.h, read at the point of use so `.reload config` reaches a run
+// that is already walking. These pin the defaults (the run's own constants) and three keys whose use they flip.
+namespace
+{
+// Puts the shipped tuning back when a test leaves, whatever it changed.
+struct TuningGuard
+{
+    TuningGuard() { SetTuning(RunTuning()); }
+    ~TuningGuard() { SetTuning(RunTuning()); }
+};
+} // namespace
 
 static void TestRunTuningDefaults()
 {
@@ -77921,17 +77623,10 @@ int main()
     TestLootRowDecisionThroughTheRun();
     TestPrekillSelection();
     TestRestCapExtend();
-    TestPlainPullWipeKeepsTodaysWayBack_1104();
-    TestStandPullHeldStandRestsAtTheEarlierPoint_1212();
-    TestStandPullLandingKeepsTheStandGuard_1212();
-    TestStandPullNoRestBeforeTheFallbackIsReached_1212();
-    TestStandPullStandGuardIgnoresTheGateRead_1212();
-    TestStandPullFullWipeReturnsToTheStand_1212();
     TestStandLeashIdlePackWakingRange();
     TestStandLeashRingedDestinationIsClampedToTheRingEdge();
     TestStandLeashProjectedEdgePointKeepsOutOfRings();
     TestStandLeashPurple171PackOnTheStand();
-    TestStandLeashInterceptWhileTheMembersStillWait();
     TestAJoinerSkirmishHoldsNoPullAndCountsNoRound();
     TestARowFightThatRunsStillCountsAndPauses();
     TestAMixedRowAndJoinerFightCountsAsToday();

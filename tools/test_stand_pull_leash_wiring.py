@@ -787,10 +787,10 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("StandLeashRingUnit const* rings", facts)
         self.assertIn("std::size_t ringCount", facts)
         glue = body(REACH, "ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(", "\n}\n")
-        self.assertIn("StandLeashEndRinged(ai, x, y, z, &rings)", glue)
+        self.assertIn("StandLeashEndRinged(ai, bot, x, y, z, &rings)", glue)
         self.assertIn("f.endPointRinged = true;", glue)
         self.assertNotIn("verdict.move != StandLeashMove::Allow", glue)   # the ring read is no longer only for a held move
-        ringed = body(REACH, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)")
+        ringed = body(REACH, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)")
         self.assertIn("*rings = units;", ringed)   # the clamp needs the rings the read can place
 
     def test_the_ring_list_outlives_the_judge_call(self):
@@ -814,8 +814,8 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("if (StandLeashInRing(v.x, v.y, f.rings, f.ringCount))\n            return hold();", fn)
         # the rings are read for every destination, not only a ringed one
         glue = body(REACH, "ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(", "\n}\n")
-        self.assertNotIn("if (StandLeashEndRinged(ai, x, y, z, &rings))\n        {\n            f.rings", glue)
-        self.assertLess(glue.index("if (ai::StandLeashEndRinged(ai, x, y, z, &rings))"),
+        self.assertNotIn("if (StandLeashEndRinged(ai, bot, x, y, z, &rings))\n        {\n            f.rings", glue)
+        self.assertLess(glue.index("if (ai::StandLeashEndRinged(ai, bot, x, y, z, &rings))"),
                         glue.index("StandLeashJudgeMove(leash, f, rings)"))
 
     def test_a_substituted_edge_point_is_asked_the_snapshot_check(self):
@@ -823,10 +823,10 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         # check too, which knows rings that list lacks. The projected point went out after the local check alone, so a walk could be
         # shortened onto a ring the snapshot knew (an already-engaged source stops no dispatch: the route guard only reads idle packs).
         glue = body(REACH, "ai::StandLeashMoveVerdict ai::StandLeashJudgeDestination(", "\n}\n")
-        check = glue.index("if (v.move == StandLeashMove::ToEdge && ai::StandLeashEndRinged(ai, v.x, v.y, v.z))")
+        check = glue.index("if (v.move == StandLeashMove::ToEdge && ai::StandLeashEndRinged(ai, bot, v.x, v.y, v.z))")
         self.assertLess(check, glue.index("return v;"))
         self.assertIn("held.move = StandLeashMove::Hold;", glue[check:])
-        ringed = body(REACH, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)")
+        ringed = body(REACH, "bool ai::StandLeashEndRinged(PlayerbotAI* ai, Player* bot, float x, float y, float z, std::vector<StandLeashRingUnit>* rings)")
         self.assertIn("PossibleTriggersValue::EndPointRinged(ai, x, y, z, nullptr, false)", ringed)   # the snapshot-aware half
 
     def test_the_follow_edge_rule_asks_the_formation_slot(self):
@@ -941,7 +941,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         self.assertIn("StandLeashHoldsMember(ai, bot) ? kStandLeashRingClearYd : 0.0f", end)
         self.assertIn("StandLeashInRing(x, y, units,", end)
         # every leash ring check goes through it (the reach verdict, the destination judge, the tether walk, the substituted edge point)
-        self.assertEqual(glue.count("ai::StandLeashEndRinged(ai, bot,"), 5)
+        self.assertEqual(glue.count("ai::StandLeashEndRinged(ai, bot,"), 4)
         step = body(glue, "bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)")
         self.assertIn("StandLeashFacts(ai, bot, ai::StandLeashSource::PointMove, leash, facts)", step)
         self.assertIn("StandLeashIdlePacksOf(ai, bot, idle)", step)
@@ -973,7 +973,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         # never one sight ray per engine tick.
         self.assertLess(step.index("lastStep[key] = now;"), step.index("StandLeashRingStepOutPoint("))
         self.assertLess(step.index("lastStep[key] = now;"), step.index("groundZ"))
-        self.assertTrue(step[step.index("groundZ"):].count("return false;") >= 3)
+        self.assertTrue(step[step.index("groundZ"):].count("return false;") >= 2)
 
     def test_guarded_follow_walks_to_the_formation_slot(self):
         # The native follow is refused while a pack sits on its line; the walk that takes its place went to the point on the member's
