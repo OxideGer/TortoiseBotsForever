@@ -415,7 +415,7 @@ class PullWindowWiringTest(unittest.TestCase):
         # segment, so a prefix can skip the bends the walk really takes.
         move = (ROOT / "ai/playerbot/strategy/actions/MovementActions.cpp").read_text()
         dispatch = body(move, "bool MovementAction::DispatchMovement(", "\n}\n")
-        self.assertIn("DispatchMovement(movePath, generatePath, masterWalking, supportWalkRouteGuard, exactPath)", move)
+        self.assertIn("DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard)", move)
         guard = dispatch.rindex("if (supportWalkRouteGuard)\n    {\n        std::vector<WorldPosition> walkedRoute;")
         self.assertGreater(guard, dispatch.index("std::size_t const airAt"))          # after the rewrites
         point_path = dispatch.index("std::vector<G3D::Vector3> pointPath =")
@@ -695,7 +695,7 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         # Codex r10 medium: the guarded walk's cast interrupt waits for the dispatch to launch; a refused walk returns without it.
         fn = body(self.MOVE, "bool MovementAction::MoveTo2(", "\n}\n")
         before = fn.index("if (!supportWalkRouteGuard && bot->IsNonMeleeSpellCast(true, false, true))")
-        dispatch = fn.index("if (!DispatchMovement(movePath, generatePath, masterWalking, supportWalkRouteGuard, exactPath))")
+        dispatch = fn.index("if (!DispatchMovement(movePath, generatePath, masterWalking, exactPath, supportWalkRouteGuard))")
         after = fn.index("if (supportWalkRouteGuard && bot == mover && bot->IsNonMeleeSpellCast(true, false, true))")
         refused = fn.index("return false; // nowhere to go", dispatch)
         self.assertLess(before, dispatch)
@@ -707,6 +707,8 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
         follow = body(self.MOVE, "bool MovementAction::Follow(Unit* target, float distance, float angle)", "\n}\n")
         gate = follow.index("if (ai::StandLeashCoreChaseHeld(ai, bot, slotX, slotY, slotZ))")
         # Codex r19: the gate asks the route to the follow slot the core walks to, not to the target's position
+        # The slot probe only for a member the leash holds: an ordinary follower pays no GetNearPoint.
+        self.assertLess(follow.index("ai::StandLeashHoldsMember(ai, bot)"), follow.index("StandLeashFollowDestination("))
         self.assertIn("StandLeashFollowDestination(target, bot, distance, angle, slotX, slotY, slotZ)", follow)
         self.assertLess(follow.index("StandLeashFollowDestination("), gate)
         self.assertLess(gate, follow.index("mm.MoveFollow(target, distance, ChaseAngle(angle));"))
@@ -958,13 +960,16 @@ class StandLeashPolicyWiringTest(unittest.TestCase):
 
     def test_the_ring_step_out_point_needs_the_mesh_and_sight(self):
         # The step-out pushes answer a 2D point; the member walks to it, so it must stand on the loaded mesh, on a floor near its own
-        # height, and in its sight. None: it holds where it stands (no step clock slot is used).
+        # height, and in its sight. None: it holds where it stands, and the attempt has taken the step clock slot.
         step = body(REACH, "bool ai::StandLeashRingStepOut(PlayerbotAI* ai, Player* bot, float& wx, float& wy, float& wz)", "\n}\n")
         self.assertIn("point.isMmapLoaded(bot->GetInstanceId())", step)
         self.assertIn("std::fabs(groundZ - bot->GetPositionZ()) > kStandLeashStepOutDropYd", step)
         self.assertIn("IsInLineOfSightCompat(bot->GetMap()", step)
         self.assertIn("wz = groundZ;", step)                            # the walk goes to the floor the check found
-        self.assertLess(step.index("groundZ"), step.index("lastStep[key] = now;"))
+        # The clock is stamped before the point search and its probes: a blind or unlandable point costs one attempt per slot,
+        # never one sight ray per engine tick.
+        self.assertLess(step.index("lastStep[key] = now;"), step.index("StandLeashRingStepOutPoint("))
+        self.assertLess(step.index("lastStep[key] = now;"), step.index("groundZ"))
         self.assertTrue(step[step.index("groundZ"):].count("return false;") >= 3)
 
     def test_guarded_follow_walks_to_the_formation_slot(self):
