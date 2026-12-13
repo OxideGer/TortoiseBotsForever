@@ -65998,7 +65998,8 @@ static void TestFleeFinishTakesALowJoinerOfAPullFight()
 // A unit of the step that runs at low health is finished, not left: it is the party's first target (a party-wide
 // `attack`, so the healers keep healing) and the fight is not counted as over while it runs within kFleeFinishLeashYd
 // of where the fight started. The round it kept open is settled, never lost: a proven kill clears the count, a chase
-// that ends without one counts it.
+// that ends without one counts it. A fight every engaged unit of ran is a joiner skirmish and opens no round at all
+// (the first chase below): its chase still goes out, and its failed chase counts nothing.
 static void TestFleeingUnitIsFinishedWithinTheLeash()
 {
     DungeonPlan plan;
@@ -66027,21 +66028,23 @@ static void TestFleeingUnitIsFinishedWithinTheLeash()
     CHECK(Tick(r, f) == "attack 77"); // the running unit is this fight's first target
     CHECK(r.note.find("finish 4442 first, it is running at 3%") != std::string::npos);
     CHECK(Tick(r, f) != "attack 77"); // one order per unit, never repeated
-    // The fight ends with the runner alive at 20 yd: the fight is not over, its round is pending, and no rest starts.
+    // The fight ends with the runner alive at 20 yd: the fight is not over and no rest starts. Every unit the fight
+    // engaged ran, so it is a joiner skirmish: it leaves no flee round to settle and counts no fruitless fight.
     f.anyInCombat = false;
     f.engagedUnits.clear();
     Tick(r, f);
     CHECK(r.fruitlessFights == 0);
-    CHECK(r.fleeRoundPending);
+    CHECK(!r.fleeRoundPending);
     CHECK(!r.restDue);
     CHECK(r.fleeChaseGuid == 77);
     // The chase still holds; the order is not sent again.
     CHECK(Tick(r, f) != "attack 77");
-    // It leaves the leash (here 40 yd out, toward another pack): the chase is over and its round counts as fruitless.
+    // It leaves the leash (here 40 yd out, toward another pack): the chase is over. The skirmish it was opened no
+    // round, so its failed chase counts nothing.
     runner.x = 40.0f;
     f.units = {runner};
     CHECK(Tick(r, f) != "attack 77");
-    CHECK(!r.fleeRoundPending && r.fruitlessFights == 1);
+    CHECK(!r.fleeRoundPending && r.fruitlessFights == 0);
 
     // The chase order goes out of the fight too, when the runner only turns to run as the fight breaks off.
     Run o = Start(&plan);
@@ -66061,7 +66064,8 @@ static void TestFleeingUnitIsFinishedWithinTheLeash()
     g.units = {late};
     g.anyInCombat = false;
     g.engagedUnits.clear();
-    Tick(o, g); // the fight ends: the pack read is asked for and the round stays open
+    // Its one in-combat tick read it standing, so the fight is no joiner skirmish (an all-run fight opens no round):
+    // the fight ends, the pack read is asked for and the round stays open.
     CHECK(o.fleeRoundPending && o.fruitlessFights == 0);
     g.fleeReadGuid = 78;
     g.fleeReach.clear();
@@ -66076,7 +66080,8 @@ static void TestFleeingUnitIsFinishedWithinTheLeash()
 }
 
 // A unit that runs past the leash (here 60 yd from where the fight started, toward another pack) is left alone: no
-// order goes after it and the fight round counts as fruitless, so the row's count reaches its bound.
+// order goes after it. Every unit the fight engaged ran, so it is a joiner skirmish: it opens no round and counts no
+// fruitless fight, whatever the chase did.
 static void TestFleeingUnitPastTheLeashIsNoChase()
 {
     DungeonPlan plan;
@@ -66108,9 +66113,9 @@ static void TestFleeingUnitPastTheLeashIsNoChase()
         f.minHealthPct = 100;
         std::string const out = Tick(r, f);
         CHECK(out.compare(0, 7, "attack ") != 0);
-        CHECK(r.fruitlessFights == static_cast<std::uint32_t>(round + 1));
+        CHECK(r.fruitlessFights == 0); // a joiner skirmish counts no round
     }
-    CHECK(r.fruitlessFights == 4); // the run counted the fight as fruitless
+    CHECK(r.fruitlessFights == 0);
 }
 
 // The leash centre is the step's, not the latest fight's: a chase that re-enters combat 29 yd on must not re-anchor
@@ -66167,7 +66172,8 @@ static void TestFleeLeashStaysAtTheStepPoint()
     f.fleeReach.clear();
     f.anyInCombat = true;
     CHECK(Tick(r, f) == "attack 79");
-    // 31 yd from it is past the leash: left alone and its round counts (the latest re-entry would have called it in).
+    // 31 yd from it is past the leash: left alone (the latest re-entry would have called it in). The fight's only
+    // engaged unit ran, so it is a joiner skirmish and counts no fruitless round.
     DungeonPlan farPlan;
     farPlan.steps = {Step(PlanStepKind::Move, 500), Step(PlanStepKind::Move, 700)};
     Run far = Start(&farPlan);
@@ -66186,11 +66192,11 @@ static void TestFleeLeashStaysAtTheStepPoint()
     g.anyInCombat = false;
     g.engagedUnits.clear();
     Tick(far, g);
-    CHECK(far.fruitlessFights == 1);
+    CHECK(far.fruitlessFights == 0);
 }
 
-// A runner whose way leads by a live unpulled pack is no chase: it is left alone and the fight counts as fruitless,
-// and a chase already out stops on the same read.
+// A runner whose way leads by a live unpulled pack is no chase: it is left alone, and a chase already out stops on the
+// same read. The fight's only engaged unit ran, so it is a joiner skirmish: it counts no fruitless round.
 static void TestFleeTowardAnUnpulledPackIsNoChase()
 {
     DungeonPlan plan;
@@ -66224,9 +66230,9 @@ static void TestFleeTowardAnUnpulledPackIsNoChase()
     f.anyInCombat = false;
     f.engagedUnits.clear();
     Tick(r, f);
-    CHECK(r.fruitlessFights == 1); // the round counts
+    CHECK(r.fruitlessFights == 0); // the skirmish counts no round
     Tick(r, f);
-    CHECK(r.fleeChaseGuid == 0 && r.fruitlessFights == 1); // and the settled chase sends nothing
+    CHECK(r.fleeChaseGuid == 0 && r.fruitlessFights == 0); // and the settled chase sends nothing
 
     // A chase already out is withdrawn when the read later puts a pack by its way: `follow` puts the lead on stay
     // and brings the rest back (their attack order goes with it), and the unit is never ordered again.
@@ -66247,10 +66253,10 @@ static void TestFleeTowardAnUnpulledPackIsNoChase()
     g.engagedUnits.clear();
     CHECK(Tick(o, g) == "follow"); // the read now holds it: the chase is withdrawn, the party comes back
     CHECK(!o.fleeOrderOut && o.fleeChaseGuid == 78);
-    CHECK(o.fruitlessFights == 1); // the round counts
+    CHECK(o.fruitlessFights == 0); // the skirmish counts no round
     std::string const next = Tick(o, g); // one withdrawal, never repeated (the step's own walk may go on)
     CHECK(next != "follow" && next.compare(0, 7, "attack ") != 0);
-    CHECK(o.fruitlessFights == 1);
+    CHECK(o.fruitlessFights == 0);
 
     // The same inside a fight: the bots come back to the lead (the tank keeps its mob) instead of walking into the
     // pack, and the order is not sent again.
