@@ -525,6 +525,7 @@ using BossLookup = std::function<bool(std::uint32_t spawnId, std::uint32_t entry
 struct PrekillSelection
 {
     std::vector<PrekillTarget> targets;
+    std::set<std::uint32_t> later;    // the spawns the rows at or after N list: no encounter holding one of them dies
     std::set<std::uint32_t> kept;     // a spawn of a row before N that a row at or after N also lists: the run still meets it
     std::uint32_t notLoaded = 0;      // rows before N whose spawn the check could not bind exactly
     std::uint32_t encounterLater = 0; // rows before N of an encounter a row at or after N lists: linked deaths would reach it
@@ -536,7 +537,7 @@ inline PrekillSelection SelectPrekillTargets(ai::DungeonPlan const& plan, std::v
     BossLookup const& bossOf = {})
 {
     PrekillSelection out;
-    std::set<std::uint32_t> const later = PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep);
+    out.later = PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep);
     std::set<std::uint64_t> const laterEncounters = PrekillLaterEncounterKeys(plan, units, spawnsOf, encounterOf, beforeStep);
     std::set<std::uint32_t> seen;
     for (StepUnit const& row : PrekillUnitRows(plan, units, beforeStep))
@@ -562,7 +563,7 @@ inline PrekillSelection SelectPrekillTargets(ai::DungeonPlan const& plan, std::v
             ++out.encounterLater;
             continue;
         }
-        if (later.count(unit->spawnId))
+        if (out.later.count(unit->spawnId))
         {
             out.kept.insert(unit->spawnId);
             continue;

@@ -10,7 +10,9 @@ start's own preflight resolves to, so a scripted event's move-back is followed),
 it lists, read from those raw rows and their positions (TbPlanMatch.h SelectPrekillTargets)
 and nothing is expanded from the pack data, (6) a boss encounter goes whole or not at all: a plan boss step's own
 entry and its entries are one encounter, keyed by the step (else by the instance through InstanceScript), and a
-later row of it skips every creature of it (`encounter later`); an encounter is claimed only after a row decided it
+later row of it skips every creature of it (`encounter later`), also when the later boss reads its plan step's key and
+an unlisted member of the same core encounter reads the instance's key: an expanded group is checked against the later
+rows' spawns before any of it dies; an encounter is claimed only after a row decided it
 whole, so a row whose creature is dead or not loaded decides nothing and a later row of the encounter (the living
 twin) still acts, (7) a creature in combat is skipped and counted as
 `skipped: in combat`, (8) it kills through the victim-as-killer form of Unit::Kill, which pays no tapper (no loot,
@@ -192,6 +194,21 @@ class RunPrekillWiring(unittest.TestCase):
         self.assertIn("PrekillUnitRows(plan, units, beforeStep)", fn)
         self.assertIn("unit->result == UnitResult::Matched", fn)
         self.assertIn("out.insert(unit->spawnId)", fn)
+
+    def test_the_whole_encounter_is_checked_against_the_later_spawns(self):
+        body = prekill_body()
+        # The encounter key alone cannot protect a later boss: a plan-named boss reads its plan step's key there and an
+        # unlisted member of the same core encounter reads the instance's own key, so the keys never meet. The expanded
+        # group itself is checked against the spawns of the rows at or after the start before any creature of it dies.
+        check = "if (selection.later.count(uint32(member->GetSpawnId())))"
+        self.assertIn(check, body)
+        self.assertIn("++encounterLater;", body[body.index(check):])
+        self.assertLess(body.index(check), body.index("Unit::Kill(member, member, false)"))
+        match = text("forever/src/host/run/TbPlanMatch.h")
+        self.assertIn("std::set<std::uint32_t> later;", match)
+        self.assertIn("out.later = PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep)", match)
+        # The pure selection carries the set, and the standalone test checks it.
+        self.assertIn("sel.later.count(20)", text("tools/test_forever_plan_match.cpp"))
 
     def test_a_row_that_read_nothing_does_not_claim_its_encounter(self):
         # A row whose creature is not loaded or already dead decides nothing: it must not claim the encounter, or the

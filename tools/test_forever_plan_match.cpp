@@ -189,6 +189,8 @@ static void PrekillSelectsOnlyTheListedEarlierRows()
     PrekillSelection const sel = SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 2);
     CHECK(sel.targets.size() == 2 && sel.targets[0].spawnId == 10 && sel.targets[1].spawnId == 12);
     CHECK(sel.targets[0].entry == 11 && sel.notLoaded == 0 && sel.kept.empty() && sel.encounterLater == 0);
+    // The selection carries the spawns the later rows list: the kill loop checks an encounter's whole group against them.
+    CHECK(sel.later.count(20) == 1 && sel.later.count(30) == 1 && sel.later.count(10) == 0);
     // a start at step 0 kills nothing; past the last step every pull and boss row is killed
     CHECK(SelectPrekillTargets(plan, rows, check, lookup, encounterOf, 0).targets.empty());
     CHECK(SelectPrekillTargets(plan, rows, check, lookup, encounterOf, plan.steps.size()).targets.size() == 4);

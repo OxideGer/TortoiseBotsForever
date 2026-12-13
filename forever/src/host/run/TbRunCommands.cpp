@@ -563,8 +563,17 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                 for (Creature* member : members)
                     if (member->IsAlive() && member->IsInCombat())
                         fight = true;
+                // The encounter key alone cannot say it: a plan-named boss reads its plan step's key there and an unlisted
+                // member of the same core encounter reads the instance's own key, so the two never meet. A member a row
+                // at or after the start lists is the run's, and killing the group would take it.
+                bool held = false;
+                for (Creature* member : members)
+                    if (selection.later.count(uint32(member->GetSpawnId())))
+                        held = true;
                 if (fight)
                     ++skippedCombat;
+                else if (held)
+                    ++encounterLater;
                 else
                 {
                     std::vector<Creature*> alive;
