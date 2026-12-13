@@ -70370,42 +70370,52 @@ static void TestRunTuningPatrolWaitCeiling()
 }
 
 // The stand-pull gate's ceiling is the gate's 600 s or the step's raised lap wait, never past PatrolWaitCapSec: a
-// reload that lowers the ceiling under a wait already running ends it on the next tick (the row approaches the point)
-// instead of holding to the deadline it read before.
+// reload that lowers it ends a wait already running, and the pause names the deadline that actually ran.
 static void TestStandPullCeilingFollowsTheTuning()
 {
-    DungeonPlan plan = PatrolPullPlan();
-    Run r = Start(&plan, 1);
+    Run r;
     CHECK(StandPullCapMs(r) == kStandPullWaitMs);
     r.standPullCapMs = 900000;
     CHECK(StandPullCapMs(r) == 900000); // the shipped 1800 s ceiling leaves the step's own deadline
-    Facts f = PatrolPullFacts(60.0f, false); // the plain-pull key on, the pack out of sight, nothing to pull
-    f.pullStand = false;
-    f.standClearance = false;
-    f.standDiscipline = false;
-    f.stragglerPull = false;
-    f.leadShotYd = 30.0f;
-    f.units.clear();
-    f.standPatrols.clear();
-    f.seen = false;
-    r.standPullStep = r.step;
-    r.standPullMs = 59000;
-    Tick(r, f);
-    CHECK(r.state == State::Running);
-    CHECK(Has(r.note, "waiting at the stand for the pack to come into shot (60 of 900 s"));
     {
         TuningGuard guard;
         RunTuning tuned = Tuning();
         tuned.patrolLapMaxWaitMs = 60000;
         SetTuning(tuned);
         CHECK(StandPullCapMs(r) == 60000);
-        Tick(r, f);
-        CHECK(r.state == State::Running);
-        CHECK(!Has(r.note, "waiting at the stand for the pack to come into shot"));
-        CHECK(Has(r.note, "approaching the pack"));
+        r.standPullCapMs = 0;
+        CHECK(StandPullCapMs(r) == 60000); // the gate's own 600 s is bounded too
     }
     CHECK(IsDefault(Tuning()));
+    r.standPullCapMs = 900000;
     CHECK(StandPullCapMs(r) == 900000); // the shipped ceiling gives the step its own deadline back
+
+    // The gate's own pause, named: a NoWalk row with a unit it could pull reaches its raised 900 s deadline at 60 s once
+    // PatrolWaitCapSec is lowered, and the line says the 60 s that ran.
+    DungeonPlan plan = PatrolPullPlan();
+    plan.steps[1].flags |= ai::kPlanFlagStandPullNoWalk;
+    Run q = Start(&plan, 1);
+    Facts f = PatrolPullFacts(60.0f, false);
+    f.pullStand = false;
+    f.standClearance = false;
+    f.standDiscipline = false;
+    f.stragglerPull = false;
+    f.leadShotYd = 30.0f;
+    f.standPatrols.clear();
+    f.units.front().formation = 0;
+    q.standPullStep = q.step;
+    q.standPullCapMs = 900000;
+    q.standPullMs = 60000;
+    {
+        TuningGuard guard;
+        RunTuning tuned = Tuning();
+        tuned.patrolLapMaxWaitMs = 60000;
+        SetTuning(tuned);
+        Tick(q, f);
+        CHECK(q.state == State::Paused);
+        CHECK(Has(q.note, "the gate's wait of 60 s ended with it not shot"));
+    }
+    CHECK(IsDefault(Tuning()));
 }
 
 // The rest lines' text: six integers, read signed so a negative clamps to 1 and never wraps to 100.
