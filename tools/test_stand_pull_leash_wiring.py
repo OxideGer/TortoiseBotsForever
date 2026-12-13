@@ -337,7 +337,9 @@ class PullWindowWiringTest(unittest.TestCase):
     def test_multiplier_passes_only_heals_support_and_their_walk(self):
         fn = body(STRATEGY, "float WaitForAttackMultiplier::GetValue(Action* action)")
         asked = fn.index("StandPullHealerPassesWaitFor(ai, ai->GetBot())")
-        self.assertIn("IsStandPullHealerSupport(action, ai->GetBot())", fn[:asked])
+        # The cheap pull-window and leash read is asked first: the healer-support classification (up to seven
+        # dynamic_casts) runs only inside a pull window.
+        self.assertGreater(fn.index("IsStandPullHealerSupport(action, ai->GetBot())"), asked)
         self.assertLess(asked, fn.index("WaitForAttackStrategy::ShouldWait(ai) ? 0.0f : 1.0f"))
         self.assertIn("return 1.0f;", fn[asked:asked + 120])
         kind = body(STRATEGY, "bool IsStandPullHealerSupport(Action* action, Player* bot)", "\n}\n")
