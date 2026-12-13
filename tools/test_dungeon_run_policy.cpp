@@ -2188,6 +2188,9 @@ static void TestRestCapExtend()
         f.minHealerManaPct = 40;
         f.minManaPct = 30;
         f.restHostileRead = true;
+        // Facts carry the key as the glue sets it from the config; shortParty is the shipped default (on). The
+        // key-off row below clears it and must keep the old cap.
+        f.restCapExtend = true;
     };
     // Rising mana: the rest keeps waiting past the old cap, and the row finishes once the party is full.
     {
