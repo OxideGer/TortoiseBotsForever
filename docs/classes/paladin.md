@@ -28,10 +28,9 @@ All specs: *Divine Shield*, *Divine Protection* and a self-cast *Lay on Hands* s
 
 ### Holy (Healer)
 - Casts *Lay on Hands* on party members at critical health (20% default), claiming the target to prevent duplicate casts.
-- Uses *Flash of Light* for efficient maintenance and *Holy Light* for heavy damage spikes.
+- Uses *Flash of Light* as the fast heal when a wound is urgent, when *Holy Shock* is on cooldown, and for the 70–90% top-up, and *Holy Light* for the efficient heavy heal (downranked to the wound).
 - Downranks direct heals (*Holy Light*, *Flash of Light*) to match wounds per [shared downranking rules](overview.md#shared-bot-behaviors).
 - Casts *Holy Shock* on allies below 50% health (`LowHealth` default), and on itself through its own low-health band.
-- When a party member has the *Daybreak* buff from a critical heal, heals that member first (*Holy Light*, then *Flash of Light*, then *Holy Shock*) so the boosted heal lands on the buffed ally.
 - On Forever, keeps *Oath of Light* on the group's main tank: while the oath holds, the paladin's *Holy Light* and *Flash of Light* heal that ally harder. It is kept up outside combat too (normal-priority band), so the tank has it before the pull.
 - On Forever, also keeps *Light's Vigil* on the main tank while the tank is in combat, below every real heal: the next *Holy Shock* on that ally costs no cooldown. It only fires when the paladin knows *Holy Shock*.
 - Weaves *Holy Strike* only when already in melee reach, without moving out of healing position.
@@ -48,7 +47,7 @@ All specs: *Divine Shield*, *Divine Protection* and a self-cast *Lay on Hands* s
 - On Forever, presses *Hammer of the Righteous* on cooldown while the target is in melee and mana is at or above the low-mana floor: a class-line holy-damage hit on the target and the enemies around it, the tank's threat button. It shares its client cooldown category with *Holy Strike*: the hammer row is the only one offered once the bot knows it, so the cheap strike can never spend the category cooldown in the hammer's face. *Holy Strike* covers a bot without the hammer (below level 40, or before the class line teaches it).
 - On Forever, adds *Swift Judgement* beside *Judgement* in the same 10-yard band, listed first so it wins the tie: a second judgement on its own cooldown that needs a Seal up but neither shares Judgement's cooldown nor spends the Seal.
 - On Forever, *Templar's Bulwark* replaces *Bulwark of the Righteous*: below the low-health line in combat it casts the self absorb (a share of max health) and stands down while *Forbearance* is up, so the paladin never queues a cast the core will refuse. *Bulwark of the Righteous* is not on Forever.
-- Heals itself in the emergency bands the way Retribution does: *Lay on Hands* first at critical health (the base row), then *Divine Shield* with *Holy Light* behind it, and *Holy Light* through the low band (20–50%). *Divine Shield* gives *Forbearance*, so when *Templar's Bulwark* has just applied it the bubble stands down and the row falls through to the heal. *Templar's Bulwark* keeps its absorb slot above the low-band *Holy Light*, so the absorb still lands before the slow cast.
+- Heals itself in the emergency bands the way Retribution does: *Lay on Hands* first at critical health (the base row), then *Divine Shield* with *Flash of Light* and *Holy Light* behind it, and *Holy Shock*, *Flash of Light*, *Holy Light* through the low band (20–50%). *Divine Shield* gives *Forbearance*, so when *Templar's Bulwark* has just applied it the bubble stands down and the row falls through to the heals. *Templar's Bulwark* keeps its absorb slot above the low-band heals, so the absorb still lands before the cast.
 - Casts *Blessing of Protection* on a non-tank party member in trouble, from the class kit every spec runs: never the tank, never a target under *Forbearance*, and the cached pick is rechecked at cast time.
 - The automated `.tb train` pass does not apply *Templar's Bulwark*, *Hammer of the Righteous* or *Oath of Light*: the class-line pass keys the line by spell family and spell level, and these rows have one or the other missing (*Templar's Bulwark* and *Hammer of the Righteous* carry no paladin spell family, *Templar's Bulwark* and *Oath of Light* no spell level), so a paladin bot needs `.tb learn <bot> 1311015 1328548 407632` (the same way a warrior needs it for *Victory Rush*) before those rows can fire. The class spell lists are not the module's to change.
 - Judges *Seal of Righteousness* on the primary target for sustained threat.
@@ -58,7 +57,7 @@ All specs: *Divine Shield*, *Divine Protection* and a self-cast *Lay on Hands* s
 - Uses *Holy Strike* as its melee strike. *Crusader Strike* is not on Forever (no class can learn the client's 2537), so the strike row and its action node are compiled out; without that node's melee fallback, *Holy Strike* gets the tick.
 - Fires *Exorcism* instantly upon *Art of War* procs (procced Exorcism hits any enemy; unprocced Exorcism only hits Undead and Demon targets).
 - Casts *Hammer of Wrath* as an execute when targets drop below 20% health.
-- Off-heals wounded allies (*Lay on Hands* at critical health, *Holy Light* at low health) per [off-healing rules](overview.md#shared-bot-behaviors) (the `offheal` default kit, `AiPlayerbot.EnableOffSpecStrategies`). *Blessing of Protection* on an attacked ally is in the class kit, so every spec keeps it even with the off-spec kit off.
+- Off-heals wounded allies (*Lay on Hands* at critical health, *Holy Shock* then *Flash of Light* then *Holy Light* at low health) per [off-healing rules](overview.md#shared-bot-behaviors) (the `offheal` default kit, `AiPlayerbot.EnableOffSpecStrategies`). *Blessing of Protection* on an attacked ally is in the class kit, so every spec keeps it even with the off-spec kit off.
 
 <details>
 <summary>Judgement upkeep in groups</summary>
