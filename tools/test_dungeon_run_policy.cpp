@@ -70379,10 +70379,15 @@ static void TestStandPullCeilingFollowsTheTuning()
     CHECK(StandPullCapMs(r) == kStandPullWaitMs);
     r.standPullCapMs = 900000;
     CHECK(StandPullCapMs(r) == 900000); // the shipped 1800 s ceiling leaves the step's own deadline
-    Facts f = forever(true);
-    f.seen = false;
+    Facts f = PatrolPullFacts(60.0f, false); // the plain-pull key on, the pack out of sight, nothing to pull
+    f.pullStand = false;
+    f.standClearance = false;
+    f.standDiscipline = false;
+    f.stragglerPull = false;
+    f.leadShotYd = 30.0f;
     f.units.clear();
     f.standPatrols.clear();
+    f.seen = false;
     r.standPullStep = r.step;
     r.standPullMs = 59000;
     Tick(r, f);
