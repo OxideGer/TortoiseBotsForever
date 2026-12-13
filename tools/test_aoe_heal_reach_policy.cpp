@@ -26,16 +26,16 @@ int main()
     // Chain Heal jump radius: only allies inside the jump reach count.
     {
         AoeAllyReach const allies[] = {
-            {9.9f, 40.0f, true},    // inside, hurt: counts
-            {10.0f, 40.0f, true},   // boundary is inclusive
-            {10.1f, 40.0f, true},   // outside: does not
+            {12.4f, 40.0f, true},   // inside, hurt: counts
+            {12.5f, 40.0f, true},   // boundary is inclusive
+            {12.6f, 40.0f, true},   // outside: does not
             {3.0f, 70.0f, true},    // at the health line: counts
             {3.0f, 70.1f, true},    // just above: does not
             {3.0f, 90.0f, true},
             {3.0f, 10.0f, false},   // dead: does not
         };
-        CHECK(CountHurtAlliesInReach(allies, 7, 10.0f, 70.0f) == 3);
-        std::cout << "  [PASS] chain-heal reach: 10 yd around the target, medium band\n";
+        CHECK(CountHurtAlliesInReach(allies, 7, 12.5f, 70.0f) == 3);
+        std::cout << "  [PASS] chain-heal reach: 12.5 yd around the target, medium band\n";
     }
 
     // Wild Growth radius around the target: a 30 yd planner scan is not it.
