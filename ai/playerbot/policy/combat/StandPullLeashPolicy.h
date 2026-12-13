@@ -863,7 +863,7 @@ namespace ai
     {
         bool have = false;
         float best = 0.0f;
-        StandLeashRingUnit near;
+        StandLeashRingUnit nearest;
         for (StandLeashRingUnit const& u : units)
         {
             float const dx = u.x - sx, dy = u.y - sy;
@@ -872,15 +872,15 @@ namespace ai
             {
                 have = true;
                 best = d;
-                near = u;
+                nearest = u;
             }
         }
         if (!have || best <= kStandHoldInterceptYd + 1.0f)
             return false;
         float const k = kStandHoldInterceptYd / best;
-        ix = sx + (near.x - sx) * k;
-        iy = sy + (near.y - sy) * k;
-        iz = sz + (near.z - sz) * k;
+        ix = sx + (nearest.x - sx) * k;
+        iy = sy + (nearest.y - sy) * k;
+        iz = sz + (nearest.z - sz) * k;
         return true;
     }
 }
