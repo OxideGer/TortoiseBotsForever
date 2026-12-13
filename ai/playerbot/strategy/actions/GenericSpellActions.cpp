@@ -434,11 +434,16 @@ bool CastSpellAction::isPossible()
     }
 
     // Check if the spell can be casted; log the core verdict so a bare
-    // IMPOSSIBLE in the action log names its cause. Probe the id, not the
-    // name: a downrank override must be priced and has-spell-checked as the
-    // rank Execute will cast, not as the line's top rank.
+    // IMPOSSIBLE in the action log names its cause. A downrank override
+    // (SetSpellId) is probed by id, so it is priced and has-spell-checked as
+    // the rank Execute will cast, not as the line's top rank. Every other
+    // action keeps the name probe: it resolves the current top rank on each
+    // call and applies the CC-permission check.
     SpellCastResult result = SPELL_CAST_OK;
-    if (!ai->CanCastSpell(spellId, spellTarget, 0, true, nullptr, true, false, false, &result))
+    bool const castable = spellIdOverride
+        ? ai->CanCastSpell(spellId, spellTarget, 0, true, nullptr, true, false, false, &result)
+        : ai->CanCastSpell(spellName, spellTarget, 0, nullptr, true, false, false, &result);
+    if (!castable)
     {
         // NOT_READY (GCD / cast in flight) is every tick's normal answer
         // between casts; logging it would bury the real refusals.
