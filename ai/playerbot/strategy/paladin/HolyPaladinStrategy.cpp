@@ -19,10 +19,6 @@ void HolyPaladinStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         NextAction::array(0, new NextAction("lay on hands on party", ACTION_CRITICAL_HEAL), NULL)));
 
     triggers.push_back(new TriggerNode(
-        "blessing of protection target",
-        NextAction::array(0, new NextAction("blessing of protection on party", ACTION_CRITICAL_HEAL), NULL)));
-
-    triggers.push_back(new TriggerNode(
         "party member low health",
         NextAction::array(0, new NextAction("holy shock on party", ACTION_MEDIUM_HEAL + 5),
                              new NextAction("holy light on party", ACTION_MEDIUM_HEAL + 4), NULL)));
