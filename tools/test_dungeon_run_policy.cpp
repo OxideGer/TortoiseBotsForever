@@ -66066,6 +66066,7 @@ static void TestFleeingUnitIsFinishedWithinTheLeash()
     g.engagedUnits.clear();
     // Its one in-combat tick read it standing, so the fight is no joiner skirmish (an all-run fight opens no round):
     // the fight ends, the pack read is asked for and the round stays open.
+    Tick(o, g);
     CHECK(o.fleeRoundPending && o.fruitlessFights == 0);
     g.fleeReadGuid = 78;
     g.fleeReach.clear();
