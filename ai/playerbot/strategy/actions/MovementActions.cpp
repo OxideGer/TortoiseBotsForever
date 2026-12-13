@@ -5561,12 +5561,6 @@ bool AvoidAoeAction::isUseful()
         return true;
     if (!AvoidTriggerNpc(radius, center))
         return false;
-    // A stand pull's leash owns a creature keep-out ring for its members: its own step-out is the one that stays within the stand's
-    // leash and clear of idle packs (StandLeashRingStepOut, whose in-combat and non-tank gates are mirrored here; a member with no such
-    // point keeps its place and takes the aura). This dodge knows neither bound, so while it can move such a member it does not: a
-    // ground cloud, a trap, a mine or a spin still does.
-    if (!keepoutSource.IsEmpty() && bot->IsInCombat() && !PlayerbotAI::IsTank(bot, true) && ai::StandLeashHoldsMember(ai, bot))
-        return false;
     // A keep-out step-out that just found no landing spot backs off briefly.
     if (!keepoutSource.IsEmpty() && WorldTimer::getMSTime() < keepoutNoLandingUntilMs)
         return false;
@@ -5590,10 +5584,6 @@ bool AvoidAoeAction::Execute(Event& event)
     // the bot when it stands inside the hazard. Packet only, no stance
     // change (the CC-discipline passive gate in CanPetAttack is untouched).
     RecallPetFromHazard(radius, center);
-    // A creature keep-out ring a stand pull's leash owns (isUseful's rule): the leash's own step-out moves the member or holds it
-    // in place, never this dodge.
-    if (!keepoutSource.IsEmpty() && bot->IsInCombat() && !PlayerbotAI::IsTank(bot, true) && ai::StandLeashHoldsMember(ai, bot))
-        return false;
     AoeStepOutcome outcome = AoeStepOutcome::None;
     bool const moved = StrafeToSafety(center, radius, &outcome);
     if (!moved && !keepoutSource.IsEmpty() && keepoutRow)
@@ -5745,6 +5735,11 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
                 continue;
             // Centre to centre, the same measure as the movement hazard.
             if (!InsideCreatureAuraKeepout(*row, WorldPosition(bot).distance(WorldPosition(unit))))
+                continue;
+            // A stand pull's leash owns this ring for a member in the fight: its own step-out stays within the stand's bound and clear
+            // of idle packs (and holds the member when no such point exists). The scan passes the ring over and keeps looking, so a
+            // ground cloud, a trap, a mine or a spin further down the list still moves the member whatever the order.
+            if (bot->IsInCombat() && !PlayerbotAI::IsTank(bot, true) && ai::StandLeashHoldsMember(ai, bot))
                 continue;
             keepoutSource = guid;
             keepoutRow = row;

@@ -49886,14 +49886,33 @@ static void TestStandLeashSludgePackInterceptAndRingClear()
     for (ai::StandLeashRingUnit const& u : rings)
         CHECK(std::sqrt((ox - u.x) * (ox - u.x) + (oy - u.y) * (oy - u.y)) >= ai::StandLeashRingClearRadius(u.keepout));
     CHECK(std::sqrt(ox * ox + oy * oy) <= ai::kStandRingStepOutMaxYd);
-    // The same rings with the stand 20 yd east of them: every clear point lies past the stand's 10 yd, so the member keeps its place.
-    CHECK(!ai::StandLeashRingStepOutPoint(7.2f, 0.0f, 20.0f, 0.0f, rings, {}, ox, oy));
+    // The same rings with the stand 20 yd east of them: the outward point lies past the stand's 10 yd, so the nearest clear point
+    // inside it is taken on a heading round the member (here south-east of the rings); it meets both bounds.
+    CHECK(ai::StandLeashRingStepOutPoint(7.2f, 0.0f, 20.0f, 0.0f, rings, {}, ox, oy));
+    CHECK(!ai::StandLeashInRing(ox, oy, rings));
+    CHECK(std::sqrt((ox - 20.0f) * (ox - 20.0f) + oy * oy) <= ai::kStandRingStepOutMaxYd);
+    // A ring with no clear point inside the stand's bound at all (its clear radius is wider than the bound): the member keeps its place.
+    std::vector<ai::StandLeashRingUnit> tooWide(1);
+    tooWide[0].x = 0.0f;
+    tooWide[0].y = 0.0f;
+    tooWide[0].keepout = ai::kStandRingStepOutMaxYd; // clear radius past the bound
+    CHECK(!ai::StandLeashRingStepOutPoint(0.0f, 0.5f, 0.0f, 0.0f, tooWide, {}, ox, oy));
+    // A ring a little east of the stand whose outward side lies past the stand's 10 yd: a clear landing inside the bound is found
+    // instead of leaving the member in the aura (no idle pack and no terrain in the way).
+    std::vector<ai::StandLeashRingUnit> eastRing(1);
+    eastRing[0].x = 5.5f;
+    eastRing[0].y = 0.0f;
+    eastRing[0].keepout = 8.0f;
+    CHECK(ai::StandLeashRingStepOutPoint(6.0f, 0.0f, 0.0f, 0.0f, eastRing, {}, ox, oy));
+    CHECK(!ai::StandLeashInRing(ox, oy, eastRing));
+    CHECK(std::sqrt(ox * ox + oy * oy) <= ai::kStandRingStepOutMaxYd);
     // A member already clear of every ring is not moved; no unit: not moved.
     CHECK(!ai::StandLeashRingStepOutPoint(-20.0f, 0.0f, 0.0f, 0.0f, rings, {}, ox, oy));
     CHECK(!ai::StandLeashRingStepOutPoint(7.2f, 0.0f, 0.0f, 0.0f, {}, {}, ox, oy));
-    // (d) One ring east of the purple stand, a member inside it: the clear point lies west, where the lane's lurker stands (its west end
-    // node, 627.4 -96.6). The point is nearer to that unit than the member's own spot, so the member keeps its place; with no idle unit
-    // in the read it steps out.
+    // (d) One ring east of the purple stand, a member inside it: the outward clear point lies west, where the lane's lurker stands (its
+    // west end node, 627.4 -96.6). That point is nearer to the lurker than the member's own spot, so the search takes the nearest
+    // clear point inside the stand's bound that is not nearer to it (south-west of the ring); with no idle unit in the read the
+    // outward point is taken.
     std::vector<ai::StandLeashRingUnit> laneRing(1);
     laneRing[0].x = 645.0f;
     laneRing[0].y = -110.667f;
@@ -49906,7 +49925,14 @@ static void TestStandLeashSludgePackInterceptAndRingClear()
     lurker[0].y = -96.6f;
     lurker[0].radius = 20.0f;
     lurker[0].z = -55.0f;
-    CHECK(!ai::StandLeashRingStepOutPoint(642.0f, -110.667f, 640.0f, -110.667f, laneRing, lurker, ox, oy));
+    CHECK(ai::StandLeashRingStepOutPoint(642.0f, -110.667f, 640.0f, -110.667f, laneRing, lurker, ox, oy));
+    CHECK(!ai::StandLeashInRing(ox, oy, laneRing));
+    CHECK(std::sqrt((ox - 640.0f) * (ox - 640.0f) + (oy + 110.667f) * (oy + 110.667f)) <= ai::kStandRingStepOutMaxYd);
+    {
+        float const toLurker = (ox - lurker[0].x) * (ox - lurker[0].x) + (oy - lurker[0].y) * (oy - lurker[0].y);
+        float const fromBot = (642.0f - lurker[0].x) * (642.0f - lurker[0].x) + (-110.667f - lurker[0].y) * (-110.667f - lurker[0].y);
+        CHECK(toLurker >= fromBot);
+    }
     // A unit standing away from the point does not refuse it.
     std::vector<ai::StandPullIdlePack> away(1);
     away[0].x = 652.0f;
@@ -50004,14 +50030,23 @@ static void TestStandLeashPurple171PackOnTheStand()
             CHECK(!ai::StandLeashInRing(ox, oy, rings));
             CHECK(std::sqrt((ox - standX) * (ox - standX) + (oy - standY) * (oy - standY)) <= ai::kStandRingStepOutMaxYd);
         }
-    // The only points out of the on-stand ring lie west, where the lane's lurker stands: refused, the member keeps its place.
+    // The west of the on-stand ring is where the lane's lurker stands: that side is refused (the point would stand nearer to the lurker
+    // than the member's own spot), so the nearest clear point inside the stand's bound on another heading is taken instead.
     std::vector<ai::StandPullIdlePack> lurker(1);
     lurker[0].x = 627.4f;
     lurker[0].y = -96.6f;
     lurker[0].radius = 20.0f;
     lurker[0].z = -55.0f;
     float ox = 0.0f, oy = 0.0f;
-    CHECK(!ai::StandLeashRingStepOutPoint(standX, standY, standX, standY, rings, lurker, ox, oy));
+    CHECK(ai::StandLeashRingStepOutPoint(standX, standY, standX, standY, rings, lurker, ox, oy));
+    CHECK(!ai::StandLeashInRing(ox, oy, rings));
+    CHECK(std::sqrt((ox - standX) * (ox - standX) + (oy - standY) * (oy - standY)) <= ai::kStandRingStepOutMaxYd);
+    {
+        float const toLurker = (ox - lurker[0].x) * (ox - lurker[0].x) + (oy - lurker[0].y) * (oy - lurker[0].y);
+        float const fromBot = (standX - lurker[0].x) * (standX - lurker[0].x) + (standY - lurker[0].y) * (standY - lurker[0].y);
+        CHECK(toLurker >= fromBot);
+        CHECK(ox < standX && oy < standY); // south-west of the stand, away from the lurker
+    }
 }
 
 // The meeting point goes out while the members still wait out their join delay (the join clears when the pack stands on the stand,
