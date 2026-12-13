@@ -654,6 +654,7 @@ namespace ai
     {
     public:
         CastLayOnHandsAction(PlayerbotAI* ai) : CastHealingSpellAction(ai, "lay on hands") {}
+        bool isUseful() override;
     };
 
     // Lay on Hands drains all of the caster's mana (1 h cooldown), so one
@@ -685,6 +686,7 @@ namespace ai
 	{
 	public:
 		CastDivineProtectionAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "divine protection") {}
+		bool isUseful() override;
 	};
 
     class CastDivineProtectionOnPartyAction : public HealPartyMemberAction
@@ -698,6 +700,7 @@ namespace ai
 	{
 	public:
 		CastDivineShieldAction(PlayerbotAI* ai) : CastBuffSpellAction(ai, "divine shield") {}
+		bool isUseful() override;
 	};
 
     class CastHolyWrathAction : public CastMeleeSpellAction
