@@ -15,12 +15,40 @@
 // staged unit rows are the installed ones (ReloadPlansNow's keepUnitsFor: one unit table serves every run's packs and wait guards).
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
 namespace TortoiseBots
 {
 namespace run
 {
 namespace replanpolicy
 {
+// A plan step by its identity, (leg, seq): the restart after a reload matches this, never the index (an inserted row moves every index after it).
+struct StepKey
+{
+    std::uint8_t leg = 0;
+    std::uint16_t seq = 0;
+};
+
+// The default restart (no `from`): the run stood on `at` in a list of `oldSize`. The list's shape must be unchanged and the row must still be
+// there; otherwise the old index would start the run at another step, so the restart is refused instead of reported as a success.
+struct RestartStep
+{
+    char const* code = "";      // "" = restart at index; else step-moved
+    std::size_t index = 0;
+};
+
+inline RestartStep DefaultRestartStep(std::vector<StepKey> const& steps, std::size_t oldSize, StepKey at)
+{
+    if (steps.size() != oldSize)
+        return RestartStep{ "step-moved" };
+    for (std::size_t i = 0; i < steps.size(); ++i)
+        if (steps[i].leg == at.leg && steps[i].seq == at.seq)
+            return RestartStep{ "", i };
+    return RestartStep{ "step-moved" };
+}
 // What the decision reads of the run and of the run table (the caller gathers it: the record, the party's fight, the other runs).
 struct Obs
 {

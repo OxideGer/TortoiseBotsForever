@@ -6,14 +6,34 @@ they are, the reply's fields, the `replan` event on the new record, and that not
 
 Run: python3 -m unittest forever/tools/test_run_replan_wiring.py
 """
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
+CHECK_CPP = ROOT / "forever/tools/test_run_replan_check.cpp"
 
 
 def text(rel):
     return (ROOT / rel).read_text()
+
+
+def check_pure():
+    gxx = shutil.which("g++") or shutil.which("c++")
+    if not gxx:
+        return "no C++ compiler"
+    with tempfile.TemporaryDirectory() as tmp:
+        exe = Path(tmp) / "test_run_replan_check"
+        build = subprocess.run([gxx, "-std=c++17", "-O1", "-Wall", "-Wextra", "-I", str(ROOT), str(CHECK_CPP), "-o", str(exe)],
+                               capture_output=True, text=True)
+        if build.returncode != 0:
+            raise AssertionError("test_run_replan_check.cpp does not compile:\n" + build.stderr[-3000:])
+        run = subprocess.run([str(exe)], capture_output=True, text=True)
+        if run.returncode != 0 or "checks, 0 failed" not in run.stdout:
+            raise AssertionError("the replan check failed:\n" + run.stdout + run.stderr)
+    return None
 
 
 def replan_path():
@@ -131,11 +151,26 @@ class RunReplanWiring(unittest.TestCase):
         self.assertIn("void NoteReplan(RunRec& rec, uint32 nowMs, int32 step, std::string const& why);", header)
         self.assertIn("bag-clear | replan | event-hp", header)
 
-    def test_the_default_start_step_is_the_runs_own_clamped_to_the_new_plan(self):
+    def test_the_default_restart_follows_the_row_and_an_explicit_from_wins(self):
+        # The standalone check proves the row match: an inserted row refuses the default; the same list restarts where it stood.
+        if not (shutil.which("g++") or shutil.which("c++")):
+            self.skipTest("no C++ compiler")
+        self.assertIsNone(check_pure())
         body = replan_path()
+        # The old list's size and the row the run stood on are read before the stop replaces the record's plan and index.
         self.assertIn("size_t const requested = rec->run.step;", body)
-        self.assertIn("requested < plan->steps.size() ? requested : plan->steps.size() - 1", body)
-        # No `from` is the start's `from step N` words, resolved by the start's own preflight.
+        self.assertIn("std::size_t const oldSize = rec->run.plan ? rec->run.plan->steps.size() : 0;", body)
+        self.assertIn("rec->run.plan->steps[requested].leg", body)
+        self.assertIn("rec->run.plan->steps[requested].seq", body)
+        self.assertLess(body.index("oldSize"), body.index("StopRun("))
+        # Only the default consults the new list; an explicit `from step`/`from leg` skips that decision and starts where the words say.
+        guard = body[body.index("if (!placed)"):body.index("DungeonRun::StartFrom const from")]
+        self.assertIn("DefaultRestartStep(steps, oldSize", guard)
+        self.assertIn("notRestarted(settled.code", guard)
+        self.assertIn('"the reload changed the step list: pass from step "', guard)
+        self.assertIn("std::to_string(requested)", guard)
+        self.assertIn("std::to_string(int(oldLeg))", guard)
+        self.assertNotIn("DefaultRestartStep(", body[:body.index("if (!placed)")])
         self.assertIn("DungeonRun::StartFrom const from = placed ? parsed.from : DungeonRun::StartFrom::Step;", body)
         self.assertIn("std::string const fromValue = placed ? parsed.value : std::to_string(current);", body)
 

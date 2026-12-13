@@ -16,6 +16,7 @@
 #include "host/run/TbRun.h"
 #include "host/run/TbRunFacts.h"
 #include "host/run/TbRunPlayerLedPure.h"
+#include "host/run/TbRunReplanPure.h"
 #include "host/run/TbRunStands.h"
 #include "runtime/DecisionCapture.h"
 
@@ -718,8 +719,12 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         ReplanPreflight const may = PreflightReplan(rec);
         if (!may.code.empty())
             return Fail(handler, args, "run", may.code, may.detail);
-        // No `from`: the step the run stands on, clamped to the NEW plan's last step (the reload may have shortened it).
+        // No `from`: the step the run stands on. The reload may move that row, so the old list's size and the row's (leg, seq) are kept before the
+        // stop replaces the record's plan and index.
         size_t const requested = rec->run.step;
+        std::size_t const oldSize = rec->run.plan ? rec->run.plan->steps.size() : 0;
+        std::uint8_t const oldLeg = rec->run.plan && requested < oldSize ? rec->run.plan->steps[requested].leg : 0;
+        std::uint16_t const oldSeq = rec->run.plan && requested < oldSize ? rec->run.plan->steps[requested].seq : 0;
         if (!Ended(*rec))
         {
             StopOutcome const stopped = StopRun(*rec, nowMs, "replan");
@@ -753,8 +758,22 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
         ai::DungeonPlan const* plan = FindPlan(ai::GetDungeonPlans(), rec->planName);
         if (!plan || plan->steps.empty())
             return notRestarted("no-plan", rec->planName + " is not a loaded plan with steps after the reload");
-        size_t const current = requested < plan->steps.size() ? requested : plan->steps.size() - 1;
         bool const placed = parsed.from != DungeonRun::StartFrom::Beginning;
+        std::size_t current = requested;
+        if (!placed)
+        {
+            // No `from`: restart the row, not the index. A changed list size, or a missing (leg, seq), would restart at another step and report a
+            // success for a route the party never walked.
+            std::vector<replanpolicy::StepKey> steps;
+            steps.reserve(plan->steps.size());
+            for (ai::PlanStep const& step : plan->steps)
+                steps.push_back(replanpolicy::StepKey{ step.leg, step.seq });
+            replanpolicy::RestartStep const settled = replanpolicy::DefaultRestartStep(steps, oldSize, replanpolicy::StepKey{ oldLeg, oldSeq });
+            if (settled.code[0] != '\0')
+                return notRestarted(settled.code, "the reload changed the step list: pass from step " + std::to_string(requested) + " or from leg " +
+                    std::to_string(int(oldLeg)));
+            current = settled.index;
+        }
         DungeonRun::StartFrom const from = placed ? parsed.from : DungeonRun::StartFrom::Step;
         std::string const fromValue = placed ? parsed.value : std::to_string(current);
         // The start's own preflight against the NEW table (the access rules, the plan, the step N), then the start: it removes the ended record and

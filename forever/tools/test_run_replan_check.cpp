@@ -76,6 +76,21 @@ static void TestNoRunWinsOverEveryFlag()
     CHECK(std::strcmp(rp::DecideReplan(o).code, "no-run") == 0);
 }
 
+// The default restart after a reload: the same row (leg, seq) at an unchanged list size. A row inserted before the current step moves every index
+// after it, so the old index would start the run elsewhere: the default is refused, and an explicit `from step` is the way to restart (the command
+// asks this only when no `from` was typed, so a typed step always restarts where it says).
+static void TestARowInsertedBeforeTheCurrentStepRefusesTheDefault()
+{
+    std::vector<rp::StepKey> const before = { { 0, 10 }, { 0, 11 }, { 0, 12 } };
+    rp::RestartStep const same = rp::DefaultRestartStep(before, before.size(), before[1]);
+    CHECK(same.code[0] == '\0' && same.index == 1);
+    std::vector<rp::StepKey> const inserted = { { 0, 10 }, { 0, 99 }, { 0, 11 }, { 0, 12 } };
+    CHECK(std::strcmp(rp::DefaultRestartStep(inserted, before.size(), before[1]).code, "step-moved") == 0);
+    // A row replaced at the same size moves the key too: the same refusal, not a restart at the replaced index.
+    std::vector<rp::StepKey> const replaced = { { 0, 10 }, { 0, 12 }, { 0, 13 } };
+    CHECK(std::strcmp(rp::DefaultRestartStep(replaced, before.size(), before[1]).code, "step-moved") == 0);
+}
+
 int main()
 {
     TestARunOutOfAFightMayReplan();
@@ -85,6 +100,7 @@ int main()
     TestAPlanAnotherRunHoldsIsRefused();
     TestTheFirstFailingStateIsTheCode();
     TestNoRunWinsOverEveryFlag();
+    TestARowInsertedBeforeTheCurrentStepRefusesTheDefault();
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail == 0 ? 0 : 1;
 }
