@@ -2948,8 +2948,8 @@ bool ReadFacts(RunRec& rec, uint32 nowMs, DungeonRun::Facts& f, FactsReport* rep
     // member within its own aggro reach keeps the old cap and pause; a clear read lets a still-rising rest wait on.
     // Not read (no key, no full rest row, a rest far from its cap): the policy never extends on an unread party.
     ai::PlanStep const* const restStep = DungeonRun::Current(rec.run);
-    if (f.restCapExtend && rec.run.phase == DungeonRun::Phase::Rest && restStep && restStep->kind == ai::PlanStepKind::Rest &&
-        (restStep->flags & ai::kPlanFlagRestFull) &&
+    if (f.restCapExtend && c.lead->IsAlive() && rec.run.phase == DungeonRun::Phase::Rest && restStep &&
+        restStep->kind == ai::PlanStepKind::Rest && (restStep->flags & ai::kPlanFlagRestFull) &&
         rec.run.restRowMs + DungeonRun::kRestCapExtendWindowMs >= DungeonRun::kRestCapMs)
     {
         std::list<Unit*> around;
