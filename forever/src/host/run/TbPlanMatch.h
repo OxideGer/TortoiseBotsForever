@@ -381,6 +381,30 @@ inline std::set<std::uint32_t> PrekillProtectedSpawns(ai::DungeonPlan const& pla
     return out;
 }
 
+// The check's read of a row, or null when the check has no row for it.
+inline UnitCheck const* PrekillUnitRead(PlanCheck const& check, StepUnit const& row)
+{
+    for (UnitCheck const& candidate : check.units)
+        if (candidate.leg == row.leg && candidate.seq == row.seq && candidate.idx == row.idx)
+            return &candidate;
+    return nullptr;
+}
+
+// The spawns a prekill must have on the map before it selects: the spawns the rows before N bind exactly (the targets it
+// may kill) and the spawns the rows at or after N list (the spawns and the encounters that protect them). A creature's
+// encounter is the instance's own boss AI, known only while the map holds the creature: loading both sides' grids first
+// keeps a target from being recorded without the encounter a later row protects it by.
+inline std::set<std::uint32_t> PrekillSpawnsToRead(ai::DungeonPlan const& plan, std::vector<StepUnit> const& units,
+    PlanCheck const& check, SpawnLookup const& spawnsOf, std::size_t beforeStep)
+{
+    std::set<std::uint32_t> out = PrekillProtectedSpawns(plan, units, spawnsOf, beforeStep);
+    for (StepUnit const& row : PrekillUnitRows(plan, units, beforeStep))
+        if (UnitCheck const* unit = PrekillUnitRead(check, row))
+            if (unit->result == UnitResult::Matched && unit->spawnId)
+                out.insert(unit->spawnId);
+    return out;
+}
+
 // One spawn a prekill kills, with the entry its own row names and the encounter it belongs to (0 = none).
 struct PrekillTarget
 {
@@ -389,8 +413,9 @@ struct PrekillTarget
     std::uint64_t encounter = 0;
 };
 
-// A target the map has no creature for, with its spawn point and whether the map holds a pending respawn for it: a dead
-// creature's body is gone but its respawn is still to come, which is a creature the prekill read, not one to load for.
+// A spawn the command must read that the map has no creature for, with its spawn point and whether the map holds a
+// pending respawn for it: a dead creature's body is gone but its respawn is still to come, which is a creature the prekill
+// read, not one to load for.
 struct PrekillMissingSpawn
 {
     float x = 0.0f, y = 0.0f;
@@ -412,9 +437,9 @@ struct PrekillGridLoad
     float x = 0.0f, y = 0.0f;
 };
 
-// The grids a prekill loads before its kill loop: one per distinct cell of the missing targets whose respawn is not
-// pending (its grid already holds the spawn, so loading it cannot bring the creature back). A target with no creature
-// data is left out and stays `not loaded`: the map has no spawn point to load.
+// The grids a prekill loads before it selects: one per distinct cell of the missing spawns whose respawn is not pending
+// (its grid already holds the spawn, so loading it cannot bring the creature back). A spawn with no creature data is left
+// out and stays `not loaded`: the map has no spawn point to load.
 inline std::vector<PrekillGridLoad> PrekillGridsToLoad(std::vector<PrekillMissingSpawn> const& missing,
     PrekillGridCellOf const& cellOf)
 {
@@ -516,13 +541,7 @@ inline PrekillSelection SelectPrekillTargets(ai::DungeonPlan const& plan, std::v
     std::set<std::uint32_t> seen;
     for (StepUnit const& row : PrekillUnitRows(plan, units, beforeStep))
     {
-        UnitCheck const* unit = nullptr;
-        for (UnitCheck const& candidate : check.units)
-            if (candidate.leg == row.leg && candidate.seq == row.seq && candidate.idx == row.idx)
-            {
-                unit = &candidate;
-                break;
-            }
+        UnitCheck const* unit = PrekillUnitRead(check, row);
         if (!unit || unit->result != UnitResult::Matched || !unit->spawnId)
         {
             ++out.notLoaded;

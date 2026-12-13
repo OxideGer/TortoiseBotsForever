@@ -238,6 +238,24 @@ static void PrekillLoadsTheGridsOfItsMissingTargets()
     CHECK(PrekillGridsToLoad({}, cellOf).empty());
 }
 
+// The spawns a prekill has to read before it selects: the rows before N it may kill (only the ones the check bound
+// exactly) and the rows at or after N that protect them, read from the raw rows and their positions.
+static void PrekillReadsTheSpawnsOfBothSides()
+{
+    ai::DungeonPlan const plan = PrekillLayout();
+    std::vector<StepUnit> const rows{ Row(1, 1, 0, 11, 0, 0, 0, "pack"), Row(1, 1, 1, 11, 5, 0, 0, "pack"),
+        Row(1, 1, 2, 44, 520, 0, 0, "pack"), Row(1, 3, 0, 22, 0, 0, 0, "pack"), Row(1, 4, 0, 33, 0, 0, 0, "boss") };
+    Spawns const spawns{ { 11, { { 10, 0, 0, 0 }, { 12, 5, 0, 0 } } }, { 44, { { 40, 510, 0, 0 } } },
+        { 22, { { 20, 0, 0, 0 } } }, { 33, { { 30, 0, 0, 0 } } } };
+    SpawnLookup const lookup = Lookup(spawns);
+    PlanCheck const check = MatchPlanUnits(rows, lookup);
+    CHECK(At(check, 1, 1, 2).result == UnitResult::Near);   // 10 yd from the row: no target, so not read for a kill
+    // The two earlier targets and the spawns of every later row; the row the check could only read as near is left out.
+    CHECK(PrekillSpawnsToRead(plan, rows, check, lookup, 2) == (std::set<std::uint32_t>{ 10, 12, 20, 30 }));
+    // With the start at the first step every row protects: the row list comes from the raw rows, not the check.
+    CHECK(PrekillSpawnsToRead(plan, rows, check, lookup, 0) == (std::set<std::uint32_t>{ 10, 12, 20, 30 }));
+}
+
 // A plan boss step names its whole encounter (the step's own entry and its `entries`): a prekill kills it whole or not at
 // all, because a kill of one creature runs its death scripts and a linked death (the Twin Emperors) would take another.
 static void PrekillKeepsAnEncounterWhole()
@@ -469,6 +487,7 @@ int main()
     CacheHoldsAcrossReloadAndEviction();
     PrekillSelectsOnlyTheListedEarlierRows();
     PrekillLoadsTheGridsOfItsMissingTargets();
+    PrekillReadsTheSpawnsOfBothSides();
     PrekillKeepsAnEncounterWhole();
     PrekillLeavesRaidBossesAlive();
     PrekillStopsAtTheStartStep();

@@ -33,6 +33,7 @@
 #include <cstdlib>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 namespace TortoiseBots
@@ -469,26 +470,22 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                 Creature const* const creature = spawnId ? map->GetCreatureBySpawnId(spawnId) : nullptr;
                 return creature && (creature->IsDungeonBoss() || creature->isWorldBoss());
             };
-        // The spawns the command kills: exactly the unit rows of the pull (a stand pull included) and boss steps before
-        // the start step, minus a spawn a later row also lists, and minus every creature of an encounter a later row lists
-        // (a linked death would reach the creature the run still meets). Nothing is inferred from the pack data: a member
-        // without a row of its own stays alive.
-        PrekillSelection const selection = SelectPrekillTargets(*plan, units, *held, spawnsOf, encounterOf, beforeStep, bossOf);
-        uint32 notLoaded = selection.notLoaded, keptForRun = uint32(selection.kept.size()), encounterLater = selection.encounterLater;
-        uint32 raidBoss = selection.raidBoss;
-        uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;
-        // The grids of the targets the map cannot see are read before the kill loop: a creature in a grid nobody has
-        // loaded is not dead, and the loop's own `not loaded` would leave its pack for the run to walk into.
+        // The grids of every row the command reads are loaded before the selection: the rows before the start it may kill
+        // and the rows at or after it that protect them. A creature's encounter is the instance's own boss AI, known only
+        // while the map holds the creature, so selecting first would record an unloaded target without the encounter a
+        // later row protects it by and then kill it through the single-creature path; loading last would leave a pack in
+        // a grid nobody loaded for the run to walk into.
+        std::set<std::uint32_t> const readSpawns = PrekillSpawnsToRead(*plan, units, *held, spawnsOf, beforeStep);
         std::vector<PrekillMissingSpawn> missing;
-        for (PrekillTarget const& target : selection.targets)
+        for (std::uint32_t const spawnId : readSpawns)
         {
-            if (map->GetCreatureBySpawnId(target.spawnId))
+            if (map->GetCreatureBySpawnId(spawnId))
                 continue;
-            CreatureData const* const data = sObjectMgr->GetCreatureData(target.spawnId);
+            CreatureData const* const data = sObjectMgr->GetCreatureData(spawnId);
             if (!data)
-                continue;   // no spawn point to load: the loop still counts it `not loaded`
+                continue;   // no spawn point to load: its row still reads `not loaded`
             missing.push_back(PrekillMissingSpawn{ data->spawnPoint.GetPositionX(), data->spawnPoint.GetPositionY(),
-                map->GetCreatureRespawnTime(target.spawnId) > GameTime::GetGameTime() });
+                map->GetCreatureRespawnTime(spawnId) > GameTime::GetGameTime() });
         }
         PrekillGridCellOf const cellOf = [](float x, float y)
         {
@@ -503,6 +500,14 @@ bool HandleRun(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
                 map->LoadGrid(grid.x, grid.y);
                 ++gridsLoaded;
             }
+        // The spawns the command kills: exactly the unit rows of the pull (a stand pull included) and boss steps before
+        // the start step, minus a spawn a later row also lists, and minus every creature of an encounter a later row lists
+        // (a linked death would reach the creature the run still meets). Nothing is inferred from the pack data: a member
+        // without a row of its own stays alive.
+        PrekillSelection const selection = SelectPrekillTargets(*plan, units, *held, spawnsOf, encounterOf, beforeStep, bossOf);
+        uint32 notLoaded = selection.notLoaded, keptForRun = uint32(selection.kept.size()), encounterLater = selection.encounterLater;
+        uint32 raidBoss = selection.raidBoss;
+        uint32 killed = 0, alreadyDead = 0, skippedCombat = 0;
         PrekillEncounterClaims claims(raid);
         for (PrekillTarget const& target : selection.targets)
         {
