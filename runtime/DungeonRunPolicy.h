@@ -673,6 +673,11 @@ constexpr std::uint32_t kStaleCombatGraceMs = 20000; // a combat flag with nothi
 constexpr std::uint32_t kDeadFightDropMs = 30000;  // a bot in combat that fights nothing (no hp lost on either side) this long drops the flag (DeadFightTick)
 constexpr std::uint32_t kStaleConfirmMs = 3000;      // ... and it must stand this long without a break before a wait_object is finished over it
 constexpr std::uint32_t kRestCapMs = 60000;
+// The rest cap extension (TortoiseBots.Run.RestCapExtend): a full-flag rest row's cap waits on while nobody fights
+// the party, no hostile holds a member within its aggro reach and every short reading rose since one window ago, to
+// a hard cap of 3 x kRestCapMs. The window is the age of the readings a still-recovering party is judged against.
+constexpr std::uint32_t kRestCapExtendWindowMs = 10000;
+constexpr std::uint32_t kRestCapExtendHardCapMs = 3u * kRestCapMs;
 constexpr std::uint32_t kRestRepeatMs = 20000;
 // #947 (mara-9): a rest refused because a bot is still in combat (the flags linger some seconds after the last enemy dies) is sent again after this
 // long, not after the full kRestRepeatMs: a 20 s resend left the party standing out of combat for up to 20 s before the first drink.
@@ -2430,6 +2435,13 @@ struct Facts
     // AiPlayerbot.DungeonRunLightRest (default 1): the light rest lines before a small pull (LightRestAhead). Off:
     // the full lines everywhere, as before.
     bool lightRest = true;
+    // TortoiseBots.Run.RestCapExtend (default 1): a full-flag rest row at its 60 s cap waits on while the party is
+    // still recovering (the rest cap extension below). The glue reads the living hostiles near the party on the ticks
+    // a full rest row is within a window of its cap or past it: restHostileRead false = not read (no extension),
+    // restHostileNear true = one of them holds a party member within its aggro reach.
+    bool restCapExtend = false;
+    bool restHostileRead = false;
+    bool restHostileNear = false;
     // Fight forward's way, read by the glue on the tick after the policy asked (Run::fightForwardWanted) for that
     // pull step (forwardFor): the lead bot's navmesh path to the pack's point does not end short (PathEndsShort) and
     // is at most kPathDetourFactor times the straight line (forwardPathOk); the lead bot sees the pack's point
@@ -3071,6 +3083,12 @@ struct Run
     // The current `rest` row's own clock, every Rest stint on it counted (the meal hold's too): its 60 s cap is the
     // row's, so a meal wait started after a capped rest cannot add a second one.
     std::uint32_t restRowMs = 0;
+    // The rest cap extension (TortoiseBots.Run.RestCapExtend): the party's minimum readings one window ago, so a
+    // full-flag rest row at its cap can tell a party still drinking or regenerating from one that stalled.
+    std::uint32_t restWindowMs = 0; // how long ago the sample was taken
+    bool restWindowRead = false;
+    std::uint32_t restWindowHealthPct = 0, restWindowHealerManaPct = 0, restWindowManaPct = 0;
+    bool restRising = false; // the short readings rose against that sample
     bool restForEating = false; // the rest phase is the meal wait: it also ends when nobody eats any more
     // A rest phase ended (the rest gate): the next walk (WalkTo) the lead bot has not started within
     // kRestWalkResendMs is sent again, once, with leadWalkReset (RestWalkResendDue says when). Kept over the step
@@ -5589,6 +5607,17 @@ inline void EnterPhase(Run& r, Phase p)
     r.phaseMs = 0;
 }
 
+// A rest starts: the rest cap extension's window begins at the party's readings now (RestCapExtend).
+inline void ResetRestCapExtend(Run& r)
+{
+    r.restWindowMs = 0;
+    r.restWindowRead = false;
+    r.restWindowHealthPct = 0;
+    r.restWindowHealerManaPct = 0;
+    r.restWindowManaPct = 0;
+    r.restRising = false;
+}
+
 // The pull stand's state of one step (HoldForShot).
 inline void ResetShotStand(Run& r)
 {
@@ -5962,6 +5991,7 @@ inline void ResetStep(Run& r)
     r.restDue = true;
     r.eatWaitMs = 0;
     r.restRowMs = 0;
+    ResetRestCapExtend(r);
     r.fullRestCapShort = false;
     r.wipeFullRestKeepStep = static_cast<std::size_t>(-1); // a step entered again (a skip, a resume that used it) keeps no full-rest owed from a cap pause
     r.restForEating = false;
@@ -18050,6 +18080,7 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
             if (r.phase != Phase::Rest)
             {
                 EnterPhase(r, Phase::Rest);
+                ResetRestCapExtend(r);
                 r.restForEating = false;
                 r.restLight = false;
                 r.restForJoiners = false;
@@ -40424,8 +40455,42 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             r.restRowMs += dt; // the row's own clock: a meal hold it starts counts into the same 60 s
         if (r.restForEating)
             r.eatWaitMs += dt;
+        // The rest cap extension's window (TortoiseBots.Run.RestCapExtend): the party's minimum readings one window
+        // ago, so the cap below can tell a party still drinking or regenerating from one that stalled.
+        if (fullRestRow && f.restCapExtend)
+        {
+            if (!r.restWindowRead)
+            {
+                r.restWindowRead = true;
+                r.restWindowHealthPct = f.minHealthPct;
+                r.restWindowHealerManaPct = f.minHealerManaPct;
+                r.restWindowManaPct = f.minManaPct;
+            }
+            else if (r.restWindowMs + dt >= kRestCapExtendWindowMs)
+            {
+                bool const healthShort = f.minHealthPct < lines.endHealth;
+                bool const healerShort = f.minHealerManaPct < lines.endHealerMana;
+                bool const manaShort = f.minManaPct < lines.endMana;
+                r.restRising = (healthShort || healerShort || manaShort) &&
+                    (!healthShort || f.minHealthPct > r.restWindowHealthPct) &&
+                    (!healerShort || f.minHealerManaPct > r.restWindowHealerManaPct) &&
+                    (!manaShort || f.minManaPct > r.restWindowManaPct);
+                r.restWindowMs = 0;
+                r.restWindowHealthPct = f.minHealthPct;
+                r.restWindowHealerManaPct = f.minHealerManaPct;
+                r.restWindowManaPct = f.minManaPct;
+            }
+            else
+                r.restWindowMs += dt;
+        }
         // The row's cap, not the stint's: a rest row that spent its 60 s and then saw someone eat does not rest again.
-        bool const capHit = restRow ? r.restRowMs >= kRestCapMs : r.phaseMs >= kRestCapMs;
+        bool const capNow = restRow ? r.restRowMs >= kRestCapMs : r.phaseMs >= kRestCapMs;
+        // The extension: a full-flag row's cap waits on while nobody fights the party, no living hostile holds a
+        // party member within its aggro reach, and every reading the party is short of rose since one window ago,
+        // to a hard cap of 3 x kRestCapMs. A stalled party (drinking blocked) or a hostile near pauses at the old cap.
+        bool const capExtend = fullRestRow && capNow && f.restCapExtend && r.restRowMs < kRestCapExtendHardCapMs &&
+            !f.anyInCombat && f.restHostileRead && !f.restHostileNear && r.restRising;
+        bool const capHit = capNow && !capExtend;
         // A light rest ends at the light lines; a meal wait under them as soon as the lead bot is not seated.
         // A meal wait whose lead bot is still seated goes on (no Rest/Begin flip-flop: the Opus review of 0d9957be).
         bool const lightDone = !fullRestRow && r.restLight && Rested(f, light) && (!r.restForEating || !f.leadResting);
@@ -40459,7 +40524,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 restEndNote = "rested to the healer's mana line (" + partyReadings() + ")";
             else
                 restEndNote = "rest cap, the party still short (" + partyReadings() + ")";
-            bool const capShort = fullRestRow && capHit && !eventHolds && !Rested(f, lines);
+            bool const capShort = fullRestRow && capNow && !eventHolds && !Rested(f, lines);
             r.fullRestCapShort = capShort;
             r.restForEating = false;
             r.restForPullMana = false;
@@ -40493,6 +40558,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         if (!Rested(f, gate) && !InEvent(r) && !combatLetGo)
         {
             EnterPhase(r, Phase::Rest);
+            ResetRestCapExtend(r);
             r.restForEating = false;
             r.restLight = false; // a big pull: the full lines
             r.restForJoiners = true;
@@ -40519,6 +40585,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.floorRestStep = r.step;
         r.restDue = false;
         EnterPhase(r, Phase::Rest);
+        ResetRestCapExtend(r);
         r.restForEating = false;
         r.restLight = false;
         r.restForJoiners = false;
@@ -40580,6 +40647,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             if (restWanted)
             {
                 EnterPhase(r, Phase::Rest);
+                ResetRestCapExtend(r);
                 r.restForEating = false;
                 r.restLight = lightRest;
                 r.restForJoiners = false;
@@ -40607,6 +40675,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         if (f.eating > 0 && mealHolds && !InEvent(r) && !combatLetGo)
         {
             EnterPhase(r, Phase::Rest);
+            ResetRestCapExtend(r);
             r.restForJoiners = false;
             r.restLight = lightAheadRow;
             r.restForEating = true;
@@ -40623,6 +40692,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     {
         r.bigPackStep = r.step;
         EnterPhase(r, Phase::Rest);
+        ResetRestCapExtend(r);
         r.restForEating = false;
         r.restLight = false;
         r.restForJoiners = true;
@@ -40898,9 +40968,9 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             {
                 if (r.wipeFullRestDue)
                     r.wipeFullRestKeepStep = r.step;
-                Pause(r, "rest cap, the party still short (" + partyReadings() + "): the full rest's 60 s ran out under the ordinary rest "
-                         "lines (90 % health, 80 % healer mana, 60 % mana); let the party recover, then .bot run resume (rests again), "
-                         "or .bot run skip");
+                Pause(r, "rest cap, the party still short (" + partyReadings() + "): the full rest's 60 s cap ran out under the ordinary rest "
+                         "lines (90 % health, 80 % healer mana, 60 % mana; up to 180 s while the party kept recovering); let the party "
+                         "recover, then .bot run resume (rests again), or .bot run skip");
             }
             else
             {
