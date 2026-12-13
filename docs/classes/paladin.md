@@ -31,7 +31,6 @@ All specs: *Divine Shield*, *Divine Protection* and a self-cast *Lay on Hands* s
 - Uses *Flash of Light* as the fast heal when a wound is urgent, when *Holy Shock* is on cooldown, and for the 70–90% top-up, and *Holy Light* for the efficient heavy heal (downranked to the wound).
 - Downranks direct heals (*Holy Light*, *Flash of Light*) to match wounds per [shared downranking rules](overview.md#shared-bot-behaviors).
 - Casts *Holy Shock* on allies below 50% health (`LowHealth` default), and on itself through its own low-health band.
-- When a party member has the *Daybreak* buff from a critical heal, heals that member first (*Holy Light*, then *Flash of Light*, then *Holy Shock*) so the boosted heal lands on the buffed ally.
 - On Forever, keeps *Oath of Light* on the group's main tank: while the oath holds, the paladin's *Holy Light* and *Flash of Light* heal that ally harder. It is kept up outside combat too (normal-priority band), so the tank has it before the pull.
 - On Forever, also keeps *Light's Vigil* on the main tank while the tank is in combat, below every real heal: the next *Holy Shock* on that ally costs no cooldown. It only fires when the paladin knows *Holy Shock*.
 - Weaves *Holy Strike* only when already in melee reach, without moving out of healing position.

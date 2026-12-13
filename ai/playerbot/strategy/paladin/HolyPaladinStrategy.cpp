@@ -107,21 +107,6 @@ void HolyPaladinStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         "hammer of justice interrupt",
         NextAction::array(0, new NextAction("hammer of justice", ACTION_INTERRUPT), NULL)));
 
-    // Daybreak target-prioritization (Holy 6/1, capstone): when a party
-    // member has the Daybreak buff (51322, applied via crit-heal procs),
-    // their next FoL/HL/HS heals for boosted effect AND they have +max-HP
-    // headroom. Bot prioritizes healing them over default health-band
-    // triage to consume the Daybreak window efficiently.
-    //
-    // Priority HIGH+5: above default health-band triage (MEDIUM_HEAL+0..+5)
-    // but below CRITICAL_HEAL emergencies. Holy Light is the bigger heal
-    // and benefits more from the Daybreak +healing-received bonus.
-    triggers.push_back(new TriggerNode(
-        "party member has daybreak",
-        NextAction::array(0, new NextAction("holy light on daybreak", ACTION_HIGH + 5),
-                             new NextAction("flash of light on daybreak", ACTION_HIGH + 4),
-                             new NextAction("holy shock on daybreak", ACTION_HIGH + 3), NULL)));
-
     // Holy setup casts on the group's tank: Light's Vigil (the next Holy Shock
     // on that ally costs no cooldown) sits below every real heal and below the
     // rescue cast on a rooted tank, so either still takes the tick; Oath of
