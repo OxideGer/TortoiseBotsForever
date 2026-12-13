@@ -479,6 +479,7 @@ Walk back to the stand after every guarded fight is opt-in with `AiPlayerbot.Dun
 - Charmed and fake-death units read as cannot-attack.
 - A game-event-gated boss is skipped, not paused.
 - Off-plan-map bots never hold fights, and bots never leave the plan map by follow, flee, or trigger.
+- The run's tank never panic-flees while it stands in the run's own instance: at critical health it stays with the pack and keeps its defensive cooldowns (Last Stand, Shield Wall) instead of running out of the healer's reach. Back outside the entrance, or in another copy of the map, it flees like any bot; a healer or damage bot of the same run flees as before, and so does every bot outside a running run.
 - An alive-by-spot-but-unpulled boss pauses at once with distance and height.
 - Health progress holds the ceiling; a unit held at 1 hp or 1% is watched.
 
