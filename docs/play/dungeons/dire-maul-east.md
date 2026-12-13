@@ -60,7 +60,7 @@ trash unit when it joins a pull.
 
 | Encounter | Leg | What the bots do | What to watch |
 | :--- | :---: | :--- | :--- |
-| Zevrim Thornhoof (11490) | 0 | Pulled as a boss step after 57 pulls. The tank holds him and the party fights with class AI. | He sacrifices a random attacker (22651) every 15-18 seconds, so a member can be out of the fight for a moment. The Warpwood Guardian (11461) is first on the plan's kill-first list because its Regrowth heals the pack. |
+| Zevrim Thornhoof (11490) | 0 | Pulled as a boss step after 57 pulls. The tank holds him and the party fights with class AI. | He sacrifices a random attacker (22651) every 15-18 seconds, so a member can be out of the fight for a moment. The plan's kill-first list opens with the Warpwood Treant (11462) and the Warpwood Tangler (11464); the Warpwood Guardian (11461) is fourth because its Regrowth heals the pack. |
 | Hydrospawn (13280) | 1 | Pulled as a boss step at the end of the basin. | He summons Hydrolings (22714) at 75 percent health; they are ordinary class-AI targets. |
 | Lethtendris (14327) | 2 | Her boss row carries Pimgib (14349) as its first unit, so the imp dies first. | Her Shadow Bolt Volley (14887) hits the whole party; the healer's mana is the thing to watch. |
 | Alzzin the Wildshaper (11492) | 3 | Pulled as a boss step at the end of the cave, after the six cave pulls. | His Wither (22662) is a stacking damage-over-time effect; a long fight is what makes it hurt. |
@@ -84,8 +84,9 @@ first pulls in the halls single-target, or expect the chase.
 
 - **Steps 79-82, the Warpwood Guardians (11461).** The proof's rogue died at step 82 to a Warpwood Guardian, and an
   earlier run lost its hunter at step 79 to the same mob. The guardians patrol the courtyard in long loops and their
-  Regrowth heals the pack, which is why 11461 is first on the kill-first list. Kill it first and do not let the fight
-  drift into the next loop.
+  Regrowth heals the pack, which is why 11461 is fourth on the kill-first list, after the Warpwood Treant, the Warpwood
+  Tangler and the Phase Lasher. Kill it as soon as those three are down and do not let the fight drift into the next
+  loop.
 - **Step 176, the Phase Lasher pair.** Pull group 46 is the Phase Lasher (13196) and the Fel Lash (13197); their
   spawns are 10 yards apart, so they always come together. The group's stand sits 13.4 yards from the Phase Lasher
   (inside the plan's kill-first reach), 22.7 yards from the Fel Lash, and clear of group 47 and Hydrospawn's patrol
@@ -102,8 +103,9 @@ first pulls in the halls single-target, or expect the chase.
   (Wildspawn Rogue); the priest revived both, and the tank stayed alive for the whole run. 0 wipes, 0 pauses, 0 helps.
 - **No boss scripts for this map.** Interrupts, add control, dispels and movement come from the general class AI.
   Only Lethtendris' row carries an order (Pimgib first); the other boss steps only give the party its target.
-- **The kill-first list is the plan's own.** It names the Warpwood Guardian (11461), the Phase Lasher (13196) and the
-  Wildspawn Hellcaller (11457), whose Fireball and Rain of Fire hurt most.
+- **The kill-first list is the plan's own.** It runs in this order: the Warpwood Treant (11462), the Warpwood Tangler
+  (11464), the Phase Lasher (13196), the Warpwood Guardian (11461) and the Wildspawn Hellcaller (11457). The treants go
+  first because they stand on the tank; the Hellcaller's Fireball and Rain of Fire hurt most.
 - **Two trash mobs flee at 15 percent health** (the Wildspawn Betrayer 11454 and the Wildspawn Hellcaller 11457).
   Nothing scripts a chase; finish a fleeing mob before the next pull.
 - **Automatic crowd control was off in the proof** (`AiPlayerbot.DungeonRunAutoCc = 0`, the shipped default). The run
