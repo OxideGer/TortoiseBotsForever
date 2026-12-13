@@ -23,10 +23,6 @@ void HolyPaladinStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
                              new NextAction("flash of light on party", ACTION_CRITICAL_HEAL - 1),
                              new NextAction("holy light on party", ACTION_CRITICAL_HEAL - 2), NULL)));
 
-    triggers.push_back(new TriggerNode(
-        "blessing of protection target",
-        NextAction::array(0, new NextAction("blessing of protection on party", ACTION_CRITICAL_HEAL), NULL)));
-
     // Holy Shock is the instant opener; Flash of Light is the fast fallback
     // while it is on cooldown, and Holy Light the efficient slow heal.
     triggers.push_back(new TriggerNode(
