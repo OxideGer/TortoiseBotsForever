@@ -3500,8 +3500,9 @@ struct Run
     std::uint64_t standPullBlockerGuid = 0;
     std::uint32_t standPullBlockerMs = 0;
     // The gate's ceiling for this step when a patrol's lap wait runs past kStandPullWaitMs (0: kStandPullWaitMs): the wait
-    // of 1.2 laps + 10 s of a long loop (StandPullCapMs). Only ever raised within a step, and never once the step answered:
-    // a read after the resume must not move the deadline the pause ran out.
+    // of 1.2 laps + 10 s of a long loop (StandPullCapMs, which also reads the live TortoiseBots.Run.PatrolWaitCapSec). Only
+    // ever raised within a step, and never once the step answered: a read after the resume must not move the deadline the
+    // pause ran out.
     std::uint32_t standPullCapMs = 0;
     // The step's stand-pull wait gave its answer (MarkStandPullSpent: the row's pause, or the plain pull the key allows),
     // whichever path read the row last (the name is the NoWalk pause it first served). A resume keeps it, as it keeps the
@@ -24905,10 +24906,12 @@ inline bool StandPullPullRow(const Run& r)
 }
 
 // The stand-pull gate's ceiling for the step (#1028): the gate's 600 s, or the longer lap wait of a patrol it waits for
-// (Run::standPullCapMs). Spent: Run::standPullMs at or past it; a resume then pulls the row as a plain pull.
+// (Run::standPullCapMs), never past TortoiseBots.Run.PatrolWaitCapSec: the hard ceiling of any patrol wait, read here so a
+// reload that lowers it ends a wait that is already running (the row then approaches or answers as at its own ceiling).
+// Spent: Run::standPullMs at or past it; a resume then pulls the row as a plain pull.
 inline std::uint32_t StandPullCapMs(const Run& r)
 {
-    return std::max(kStandPullWaitMs, r.standPullCapMs);
+    return std::min(std::max(kStandPullWaitMs, r.standPullCapMs), Tuning().patrolLapMaxWaitMs);
 }
 inline void MarkStandPullSpent(Run& r)
 {
@@ -25525,7 +25528,7 @@ inline const UnitFact* PatrolStandPullGate(Run& r, const Facts& f, const PlanSte
             MarkStandPullSpent(r); // the gate is spent: a resume pulls as a plain pull
             if (!hold.bounded)
                 Pause(r, "patrol pull: the units that walk no patrol could not be pulled with no other patrol within " +
-                    Num(clearYd) + " yd in " + std::to_string(kStandPullWaitMs / 1000) +
+                    Num(clearYd) + " yd in " + std::to_string(StandPullCapMs(r) / 1000) +
                     " s: pull them, then .bot run resume (the step then pulls as a plain pull), or .bot run skip");
             else if (StandPullNoWalk(s))
                 Pause(r, StandPullCannotShootLine(std::to_string(other->entry) + " " + GuidArg(other->guid),
@@ -26473,8 +26476,9 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     // the row's creatures at the stand while the point is unseen (TbRunFactsPure UnseenStandPullRead). The hold adds to
     // the gate's budget. With an own formation alive out of sight, StandPullAwayWait pulls its known unit after its lap
     // wait (two laps when the wait ends in a pause; two loops of 90 s unread, straggler pull off, no plan boss), else
-    // pauses at that wait or the gate's 600 s ("did not come within sight of the stand"); after a resume the row
-    // approaches the point. With none alive, the row approaches once the 600 s are spent (no pause).
+    // pauses at that wait or the gate's wait ("did not come within sight of the stand"); after a resume the row
+    // approaches the point. With none alive, the row approaches once the gate's wait is spent (no pause); that wait is
+    // StandPullCapMs, so PatrolWaitCapSec shortens it.
     bool unseenAtStand = false;
     // A kPlanFlagStandPullNoWalk row at the ceiling with a unit it could pull still goes through the gate first, which pauses
     // once (PatrolStandPullGate) before anything walks off the stand.

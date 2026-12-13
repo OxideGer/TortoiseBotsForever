@@ -70369,6 +70369,40 @@ static void TestRunTuningPatrolWaitCeiling()
     CHECK(IsDefault(Tuning()));
 }
 
+// The stand-pull gate's ceiling is the gate's 600 s or the step's raised lap wait, never past PatrolWaitCapSec: a
+// reload that lowers the ceiling under a wait already running ends it on the next tick (the row approaches the point)
+// instead of holding to the deadline it read before.
+static void TestStandPullCeilingFollowsTheTuning()
+{
+    DungeonPlan plan = PatrolPullPlan();
+    Run r = Start(&plan, 1);
+    CHECK(StandPullCapMs(r) == kStandPullWaitMs);
+    r.standPullCapMs = 900000;
+    CHECK(StandPullCapMs(r) == 900000); // the shipped 1800 s ceiling leaves the step's own deadline
+    Facts f = forever(true);
+    f.seen = false;
+    f.units.clear();
+    f.standPatrols.clear();
+    r.standPullStep = r.step;
+    r.standPullMs = 59000;
+    Tick(r, f);
+    CHECK(r.state == State::Running);
+    CHECK(Has(r.note, "waiting at the stand for the pack to come into shot (60 of 900 s"));
+    {
+        TuningGuard guard;
+        RunTuning tuned = Tuning();
+        tuned.patrolLapMaxWaitMs = 60000;
+        SetTuning(tuned);
+        CHECK(StandPullCapMs(r) == 60000);
+        Tick(r, f);
+        CHECK(r.state == State::Running);
+        CHECK(!Has(r.note, "waiting at the stand for the pack to come into shot"));
+        CHECK(Has(r.note, "approaching the pack"));
+    }
+    CHECK(IsDefault(Tuning()));
+    CHECK(StandPullCapMs(r) == 900000); // the shipped ceiling gives the step its own deadline back
+}
+
 // The rest lines' text: six integers, read signed so a negative clamps to 1 and never wraps to 100.
 static void TestRunTuningRestLinesText()
 {
@@ -70419,6 +70453,7 @@ int main()
     TestRunTuningRestStartHealth();
     TestRunTuningPatrolWait();
     TestRunTuningPatrolWaitCeiling();
+    TestStandPullCeilingFollowsTheTuning();
     TestRunTuningRestLinesText();
     TestRunTuningDeepUnit();
     TestPullManaGateHoldsThePull();

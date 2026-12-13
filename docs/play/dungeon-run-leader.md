@@ -615,7 +615,7 @@ With `AiPlayerbot.DecisionCapture.Enabled = 1` (off by default, test servers onl
 
 ## Tuning a run live
 
-The run's own numbers are `TortoiseBots.Run.*` keys in `tortoisebots.conf`, read again on every config load (`reload config`), so a change reaches a run that is already walking: each key is read where it is used, and the run picks the new value up on its next tick. The defaults are exactly the numbers the run ships with, and a value outside its range is clamped (one log line names it), so a server that sets none of them behaves as before. `.tb run status all` ends its reply with `tuning=default` or `tuning=custom`, so a live check can see that a reload took.
+The run's own numbers are `TortoiseBots.Run.*` keys in `tortoisebots.conf`, read again on every config load (`reload config`), so a change reaches a run that is already walking: each key is read where it is used, and the run picks the new value up on its next tick. The defaults are exactly the numbers the run ships with, and a value outside its range is clamped (one log line names it), so a server that sets none of them behaves as before. `.tb run status all` ends its reply with `tuning=default` or `tuning=custom`, so a live check can see that a reload took. With the decision capture on, every tick's record also carries the numbers that tick read, so a replay of a run under custom keys (or across a reload) decides the same (see [Decision capture](../server/decision-capture.md)).
 
 | Key (`TortoiseBots.Run.`) | Default | Range | What it changes |
 |---|---|---|---|
