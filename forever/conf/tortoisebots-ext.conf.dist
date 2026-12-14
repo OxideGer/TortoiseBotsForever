@@ -1,0 +1,120 @@
+[tortoisebots_ext]
+
+#
+#    The companion suite (forever/src/host/ext). Every key has the same default in code, so a deleted line changes nothing.
+#
+
+#### Creator ####
+
+#### Remote ####
+
+# TortoiseBots.Remote.Errand
+#     Lets a player send an own alt on a shopping trip (`remote <bot> errand <item> <count> <maxCopper>`): the alt
+#     walks to a vendor on its map, buys at most that many within the cap and walks back. Every trip is ordered by
+#     the player; nothing starts on its own. The panel's prep, bag, bank and remote pages do not depend on this key.
+#     Default: 0 (off)
+TortoiseBots.Remote.Errand = 0
+
+# TortoiseBots.Remote.Errand.MaxDistance
+#     How far away, in yards, the vendor may stand when the trip starts. Clamped to 50..1000.
+#     Default: 300
+TortoiseBots.Remote.Errand.MaxDistance = 300
+
+# TortoiseBots.Remote.Errand.MaxMinutes
+#     After this many minutes the trip ends where the alt stands. Clamped to 1..60.
+#     Default: 10
+TortoiseBots.Remote.Errand.MaxMinutes = 10
+
+#### Self control ####
+
+#
+#    TortoiseBots.Player.SelfControl
+#        Players may run assistance on their own character: `.bot self ...` and the self-bot panel. The character stays a
+#        player's in every respect, manual input always goes first, and everything but the stored profiles ends at logout.
+#        Profiles need forever/sql/characters/2026_12_13_10_tb_self_profiles.sql.
+#        Default: 0 - (off)
+#                 1 - (on)
+
+TortoiseBots.Player.SelfControl = 0
+
+#
+#    TortoiseBots.Player.LazyKey
+#        `.bot lazy [auto|tank|heal|dps]`: one step of the rotation per key press. Independent of the switch above.
+#        Default: 0 - (off)
+#                 1 - (on)
+
+TortoiseBots.Player.LazyKey = 0
+
+#### Bot lifecycle ####
+
+#
+#    TortoiseBots.Life.ReleaseOnLogout
+#        Description: A free pool bot in your party goes back to its own life as soon as you log out: it leaves the party
+#                     and does not follow you when you come back, until you invite it again. Your own alts, hired
+#                     companions, claimed guild bots, commanded bots and dungeon crews are not affected.
+#                     0 = it waits TortoiseBots.Slice.MasterGraceSeconds for you and follows you again.
+#        Default:     1
+#
+
+TortoiseBots.Life.ReleaseOnLogout = 1
+
+#### Limits ####
+
+#
+#    TortoiseBots.Player.MaxCompanions
+#        Hired companions and own characters a player may have at the same time, together. The limits of each kind
+#        (AiPlayerbot.HireMaxBotsPerPlayer, TortoiseBots.Player.MaxBots) still hold. 39 fills a raid.
+#        Default: 0 - (off, every kind has only its own limit)
+
+TortoiseBots.Player.MaxCompanions = 0
+
+#### World bosses ####
+
+#
+#    TortoiseBots.WorldBoss.Call
+#        `.bot worldboss call|status|cancel`: a player at a living world boss calls free bots of the own faction into the raid.
+#        They leave again when the boss is dead and looted, on cancel, when the player leaves or when the time is up.
+#        Needs TortoiseBots.Raid.Enable.
+#        Default: 0 - (off)
+#                 1 - (on)
+
+TortoiseBots.WorldBoss.Call = 0
+
+#
+#    TortoiseBots.WorldBoss.MaxBots
+#        Free bots one call may bring. Clamped to 1..39.
+#        Default: 39
+
+TortoiseBots.WorldBoss.MaxBots = 39
+
+#
+#    TortoiseBots.WorldBoss.MinLevel
+#        Bots below this level stay away. Clamped to 10..60.
+#        Default: 55
+
+TortoiseBots.WorldBoss.MinLevel = 55
+
+#
+#    TortoiseBots.WorldBoss.TimeoutMinutes
+#        The called bots leave after this time even if the boss still lives. Clamped to 1..180.
+#        Default: 30
+
+TortoiseBots.WorldBoss.TimeoutMinutes = 30
+
+#
+#    TortoiseBots.WorldBoss.Range
+#        How near the boss has to be for a call, in yards. Clamped to 50..400.
+#        Default: 200
+
+TortoiseBots.WorldBoss.Range = 200
+
+#### Test access ####
+
+#
+#    TortoiseBots.Ext.Probe
+#        Description: Registers the console command .tbprobe, which logs in characters of the test accounts without a client, runs
+#                     panel commands as them and prints the answers. For automated tests of this module only.
+#        Default:     0
+#
+
+TortoiseBots.Ext.Probe = 0

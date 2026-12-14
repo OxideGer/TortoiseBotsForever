@@ -1,0 +1,203 @@
+From 9a6e3a5c6e3446eaec719fa393aedc522bb136f0 Mon Sep 17 00:00:00 2001
+From: OxideGer <359839686+OxideGer@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 07:50:09 +0100
+Subject: [PATCH 2/5] Group.KillXp.IgnoreBots: bots do not reduce the kill
+ experience of humans
+
+Off by default. The share is computed before the experience is rounded; a lone human among bots gets solo experience.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../game/Entities/Player/KillRewarder.cpp     | 25 ++++++++++++++++---
+ .../game/Entities/Player/KillRewarder.h       |  5 +++-
+ src/server/game/Miscellaneous/Formulas.h      | 17 +++++++++++++
+ src/server/game/World/World.cpp               |  1 +
+ src/server/game/World/World.h                 |  1 +
+ src/server/worldserver/worldserver.conf.dist  | 10 ++++++++
+ 6 files changed, 54 insertions(+), 5 deletions(-)
+
+diff --git a/src/server/game/Entities/Player/KillRewarder.cpp b/src/server/game/Entities/Player/KillRewarder.cpp
+index 69216f0e9d..6824d725de 100644
+--- a/src/server/game/Entities/Player/KillRewarder.cpp
++++ b/src/server/game/Entities/Player/KillRewarder.cpp
+@@ -29,6 +29,7 @@
+ #include "Scenario.h"
+ #include "SpellAuraEffects.h"
+ #include "World.h"
++#include "WorldSession.h"
+ #include <boost/container/small_vector.hpp>
+ 
+  // == KillRewarder ====================================================
+@@ -77,7 +78,7 @@
+ KillRewarder::KillRewarder(Trinity::IteratorPair<Player**> killers, Unit* victim, bool isBattleGround) :
+     // 1. Initialize internal variables to default values.
+     _killers(killers), _victim(victim),
+-    _groupRate(1.0f), _maxNotGrayMember(nullptr), _count(0), _sumLevel(0), _xp(0),
++    _groupRate(1.0f), _maxNotGrayMember(nullptr), _count(0), _sumLevel(0), _humanCount(0), _humanSumLevel(0), _humanGroupRate(1.0f), _xp(0),
+     _isFullXP(false), _maxLevel(0), _isBattleGround(isBattleGround), _isPvP(false)
+ {
+     // mark the credit as pvp if victim is player
+@@ -94,6 +95,9 @@ inline void KillRewarder::_InitGroupData(Player const* killer)
+     // party on the tap list kept the first one's count, level sum and highest level)
+     _count = 0;
+     _sumLevel = 0;
++    _humanCount = 0;
++    _humanSumLevel = 0;
++    _humanGroupRate = 1.0f;
+     _maxLevel = 0;
+     _maxNotGrayMember = nullptr;
+     _isFullXP = false;
+@@ -112,6 +116,11 @@ inline void KillRewarder::_InitGroupData(Player const* killer)
+                 ++_count;
+                 // 2.2. _sumLevel - sum of levels of alive group members within reward distance;
+                 _sumLevel += lvl;
++                if (!member->GetSession()->IsBot())
++                {
++                    ++_humanCount;
++                    _humanSumLevel += lvl;
++                }
+                 // 2.3. _maxLevel - maximum level of alive group member within reward distance;
+                 if (_maxLevel < lvl)
+                     _maxLevel = lvl;
+@@ -148,7 +157,7 @@ inline void KillRewarder::_RewardHonor(Player* player)
+         player->RewardHonor(_victim, _count, -1, HonorGainSource::Kill);
+ }
+ 
+-inline void KillRewarder::_RewardXP(Player* player, float rate)
++inline void KillRewarder::_RewardXP(Player* player, float rate, float groupRate)
+ {
+     uint32 xp(_xp);
+     if (player->GetGroup())
+@@ -171,7 +180,7 @@ inline void KillRewarder::_RewardXP(Player* player, float rate)
+         xp *= player->GetTotalAuraMultiplierByMiscValue(SPELL_AURA_MOD_XP_FROM_CREATURE_TYPE, int32(_victim->GetCreatureType()));
+ 
+         // 4.2.3. Give XP to player.
+-        player->GiveXP(xp, _victim, _groupRate);
++        player->GiveXP(xp, _victim, groupRate);
+         if (Pet* pet = player->GetPet())
+             // 4.2.4. If player has pet, reward pet with XP (100% for single player, 50% for group case).
+             pet->GivePetXP(player->GetGroup() ? xp / 2 : xp);
+@@ -218,8 +227,13 @@ void KillRewarder::_RewardPlayer(Player* player, bool isDungeon)
+             _groupRate * float(player->GetLevel()) / _sumLevel : // Group rate depends on summary level.
+             1.0f;                                                // Personal rate is 100%.
+         if (_xp)
++        {
+             // 4.2. Give XP.
+-            _RewardXP(player, rate);
++            Trinity::XP::GroupShare share = { _groupRate, rate };
++            if (player->GetGroup() && sWorld->getBoolConfig(CONFIG_GROUP_KILL_XP_IGNORE_BOTS) && !player->GetSession()->IsBot())
++                share = Trinity::XP::HumanGroupShare(share, player->GetLevel(), _humanSumLevel, _humanGroupRate);
++            _RewardXP(player, share.Rate, share.GroupRate);
++        }
+         if (!_isBattleGround)
+         {
+             // If killer is in dungeon then all members receive full reputation at kill.
+@@ -248,6 +262,9 @@ void KillRewarder::_RewardGroup(Group const* group, Player const* killer)
+                 // 3.1.2. Alter group rate if group is in raid (not for battlegrounds).
+                 bool const isRaid = !_isPvP && sMapStore.LookupEntry(killer->GetMapId())->IsRaid() && group->isRaidGroup();
+                 _groupRate = Trinity::XP::xp_in_group_rate(_count, isRaid);
++                // a lone human among bots is measured as solo, without the raid rate
++                if (sWorld->getBoolConfig(CONFIG_GROUP_KILL_XP_IGNORE_BOTS) && _humanCount > 1)
++                    _humanGroupRate = Trinity::XP::xp_in_group_rate(_humanCount, isRaid);
+             }
+ 
+             // 3.1.3. Reward each group member (even dead or corpse) within reward distance.
+diff --git a/src/server/game/Entities/Player/KillRewarder.h b/src/server/game/Entities/Player/KillRewarder.h
+index 6abf0aae46..420f48835c 100644
+--- a/src/server/game/Entities/Player/KillRewarder.h
++++ b/src/server/game/Entities/Player/KillRewarder.h
+@@ -37,7 +37,7 @@ private:
+     void _InitGroupData(Player const* killer);
+ 
+     void _RewardHonor(Player* player);
+-    void _RewardXP(Player* player, float rate);
++    void _RewardXP(Player* player, float rate, float groupRate);
+     void _RewardReputation(Player* player, float rate);
+     void _RewardKillCredit(Player* player);
+     void _RewardPlayer(Player* player, bool isDungeon);
+@@ -49,6 +49,9 @@ private:
+     Player* _maxNotGrayMember;
+     uint32 _count;
+     uint32 _sumLevel;
++    uint32 _humanCount;
++    uint32 _humanSumLevel;
++    float _humanGroupRate;
+     uint32 _xp;
+     bool _isFullXP;
+     uint8 _maxLevel;
+diff --git a/src/server/game/Miscellaneous/Formulas.h b/src/server/game/Miscellaneous/Formulas.h
+index 449c51db18..05440d1dae 100644
+--- a/src/server/game/Miscellaneous/Formulas.h
++++ b/src/server/game/Miscellaneous/Formulas.h
+@@ -271,6 +271,23 @@ namespace Trinity
+             sScriptMgr->OnGroupRateCalculation(rate, count, isRaid);
+             return rate;
+         }
++
++        struct GroupShare
++        {
++            float GroupRate;                                // of the group the share was measured on (shown by the client)
++            float Rate;                                     // of the kill's experience for this member
++        };
++
++        // Group.KillXp.IgnoreBots: the better of the member's normal share and the one in a group of the human members alone.
++        // The second can be the lower one: the group bonus of many low level bots may be worth more than their levels cost.
++        inline constexpr GroupShare HumanGroupShare(GroupShare normal, uint8 level, uint32 humanLevelSum, float humanGroupRate)
++        {
++            if (!humanLevelSum)
++                return normal;
++
++            float const rate = humanGroupRate * float(level) / float(humanLevelSum);
++            return rate > normal.Rate ? GroupShare{ humanGroupRate, rate } : normal;
++        }
+     } // namespace Trinity::XP
+ 
+     namespace Currency
+diff --git a/src/server/game/World/World.cpp b/src/server/game/World/World.cpp
+index 8e0be6354c..00a61bbd66 100644
+--- a/src/server/game/World/World.cpp
++++ b/src/server/game/World/World.cpp
+@@ -757,6 +757,7 @@ void World::LoadConfigSettings(bool reload)
+         { .Name = "Classic.ForeverCreatureHealth"sv, .DefaultValue = true, .Index = CONFIG_CLASSIC_FOREVER_CREATURE_HEALTH },
+         { .Name = "Classic.ForeverKillXp"sv, .DefaultValue = false, .Index = CONFIG_CLASSIC_FOREVER_KILL_XP },
+         { .Name = "Classic.DungeonCarryXpBlock"sv, .DefaultValue = true, .Index = CONFIG_CLASSIC_DUNGEON_CARRY_XP_BLOCK },
++        { .Name = "Group.KillXp.IgnoreBots"sv, .DefaultValue = false, .Index = CONFIG_GROUP_KILL_XP_IGNORE_BOTS },
+         { .Name = "Classic.AutoEquipNewBags"sv, .DefaultValue = false, .Index = CONFIG_CLASSIC_AUTO_EQUIP_NEW_BAGS },
+         { .Name = "Classic.FirstTagOwnsMob"sv, .DefaultValue = false, .Index = CONFIG_CLASSIC_FIRST_TAG_OWNS_MOB },
+         { .Name = "Classic.CreatureHealth.Raids"sv, .DefaultValue = false, .Index = CONFIG_CLASSIC_CREATURE_HEALTH_RAIDS },
+diff --git a/src/server/game/World/World.h b/src/server/game/World/World.h
+index b41126286d..f8059eb27f 100644
+--- a/src/server/game/World/World.h
++++ b/src/server/game/World/World.h
+@@ -224,6 +224,7 @@ enum WorldBoolConfigs : uint32
+     CONFIG_CLASSIC_HARDCORE,
+     CONFIG_CLASSIC_PET_GEAR_SCALING,
+     CONFIG_TRANSMOG_IGNORE_LEVEL_REQUIREMENT,
++    CONFIG_GROUP_KILL_XP_IGNORE_BOTS,
+     BOOL_CONFIG_VALUE_COUNT
+ };
+ 
+diff --git a/src/server/worldserver/worldserver.conf.dist b/src/server/worldserver/worldserver.conf.dist
+index b542b411c8..87ca15eaab 100644
+--- a/src/server/worldserver/worldserver.conf.dist
++++ b/src/server/worldserver/worldserver.conf.dist
+@@ -5393,6 +5393,16 @@ Classic.ForeverKillXp = 0
+ 
+ Classic.DungeonCarryXpBlock = 1
+ 
++#    Group.KillXp.IgnoreBots
++#        Description: Bot members of a group (sessions without a client) do not reduce the kill experience of the human
++#                     members: each human gets the share of a group made of the humans in range alone (one human with bots
++#                     gets solo experience), never less than the normal share. The bots keep their normal share. Reputation
++#                     and Classic.DungeonCarryXpBlock still count every member.
++#        Default:     0 - (Disabled, every member counts)
++#                     1 - (Enabled)
++
++Group.KillXp.IgnoreBots = 0
++
+ #    Classic.CreatureSpellLevelScaling
+ #        Description: Vanilla creature spells flagged "scales with creature level" (Fireball 20793, Lightning Bolt 9532,
+ #                     Shadow Bolt 9613...) carry the numbers of their spell level. As in vanilla, a creature's level scales
+-- 
+2.56.1.windows.1
+

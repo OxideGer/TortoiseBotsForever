@@ -30,6 +30,9 @@ bool PickpocketEnabled();
 bool LockboxesEnabled();
 bool LockboxMailEnabled();
 
+// Takes what the item loot window the bot has open on `item` holds and closes the window. True when something was taken.
+bool EmptyOpenedItem(Player* bot, ObjectGuid const& item);
+
 // One per-bot pass: advance the running errand else look for work. Free bots
 // only (the caller decides), beside the other host services.
 void TickThievery(Player* bot, uint32_t diffMs);

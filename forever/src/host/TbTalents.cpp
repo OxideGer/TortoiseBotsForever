@@ -206,6 +206,13 @@ uint8 LastingRole(ObjectGuid guid)
 #endif
 }
 
+// The builds SetOwnBuild keeps; world thread only, like every talent pass of a bot with an owner.
+std::unordered_map<uint64_t, std::vector<uint32_t>>& OwnBuilds()
+{
+    static std::unordered_map<uint64_t, std::vector<uint32_t>> builds;
+    return builds;
+}
+
 TalentsReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag, bool reset)
 {
     TalentsReport report;
@@ -350,6 +357,28 @@ TalentsReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag, 
         return true;
     };
 
+    if (auto const own = OwnBuilds().find(bot->GetGUID().GetCounter()); own != OwnBuilds().end())
+    {
+        std::unordered_map<uint32, uint32> have;
+        for (WorldPackets::Traits::TraitEntry const& entry : working.Entries)
+            have[uint32(entry.TraitNodeID)] += uint32(std::max<int32>(0, entry.Rank));
+        for (uint32_t node : own->second)
+        {
+            if (report.spent >= expectedTotal)
+                break;
+            auto const known = cache.nodeById.find(node);
+            if (known == cache.nodeById.end())
+                continue;
+            if (have[node])
+            {
+                --have[node];       // this point is spent already
+                continue;
+            }
+            bool outOfPoints = false;
+            tryAddPoint(known->second.traitNodeId, known->second.traitNodeEntryId, known->second.maxRanks, 0, outOfPoints);
+        }
+    }
+
     for (uint32 talentId : plan)
     {
         if (report.spent >= expectedTotal)
@@ -423,6 +452,22 @@ TalentsReport ApplyTalents(Player* bot, char const* why, bool ignoreConfigFlag, 
 }
 
 } // namespace
+
+void SetOwnBuild(uint64_t guidLow, std::vector<uint32_t> steps)
+{
+    if (steps.empty())
+        OwnBuilds().erase(guidLow);
+    else
+        OwnBuilds()[guidLow] = std::move(steps);
+}
+
+std::vector<TreeTalent> TalentsOfClass(uint8_t classId)
+{
+    std::vector<TreeTalent> out;
+    for (FallbackNode const& node : CacheForClass(classId).fallbackNodes)
+        out.push_back({ uint32_t(node.traitNodeId), node.tab, node.posY, node.posX, uint32_t(std::max(0, node.maxRanks)) });
+    return out;
+}
 
 std::vector<SpentTalent> ReadSpentTalents(Player* bot)
 {

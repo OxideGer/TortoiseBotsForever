@@ -100,12 +100,12 @@ class StartRules(unittest.TestCase):
         self.assertIn("AltBotSweepDue(nowMs, S().sweepMs)", ALT)
 
     def test_take_back_and_player_login_end_the_session(self):
-        take = body(ALT, "std::string TakeBack(Player* requester, Player* bot, bool gm)")
-        self.assertIn("GroupWith(botGuid, requester->GetGUID())", take)
+        take = body(ALT, "std::string TakeBack(Player* requester, Player* bot, bool gm, uint32_t ownedCap)")
+        self.assertIn("GroupWith(botGuid, requester->GetGUID(),", take)
         self.assertIn("AltBotEnd::PlayerLogin", ALT)
         self.assertIn("AltBotEnd::TakenBack", ALT)
         add = body(PLAYER, "bool HandleAdd(")
-        self.assertIn("tbhost::altbots::TakeBack(player, online, caller.gm)", add)
+        self.assertIn("tbhost::altbots::TakeBack(player, online, caller.gm, s_maxBots)", add)
 
     def test_owner_logout_rule_and_away_lines(self):
         out = body(ALT, "void OnOwnerLogout(Player* owner)")

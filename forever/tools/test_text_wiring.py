@@ -80,7 +80,7 @@ def check_locale_of(tbtext_cpp):
     for pin in (
         "GetSessionDbLocaleIndex()",
         "IsKnownBot(",
-        "English(",
+        "Choice(",
         "LOCALE_enUS",
     ):
         if pin not in body:
@@ -148,7 +148,7 @@ def check_commands_registered(scripts_cpp, player_cmd_cpp):
         raise AssertionError("TbPlayerCmd.cpp Dispatch missing features, language, or s_commands gate")
     if not (features_at < lang_at < gate_at):
         raise AssertionError("TbPlayerCmd.cpp `.bot language` must sit after `features` and before `!s_commands && !caller.gm`")
-    if ".bot language auto|en|status" not in pcmd:
+    if ".bot language auto|en|de|status" not in pcmd:
         raise AssertionError("TbPlayerCmd.cpp missing `.bot language` help line")
 
 

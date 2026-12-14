@@ -1652,7 +1652,7 @@ TortoiseBots.RaidConsumables.LevellingFood = 1
 #    TortoiseBots.Texts.Localize
 #        Description: Send module whispers in the receiving player's client language when the checked-in catalog has a
 #                     translation (esMX falls back to esES, zhTW to zhCN, missing or unknown to enUS). 0 = English
-#                     everywhere (today's text). Players may opt into English with `.bot language en`.
+#                     for everyone who chose nothing; `.bot language <word>` sets one account's own language either way.
 #        Default:     0
 #
 

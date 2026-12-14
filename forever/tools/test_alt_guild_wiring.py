@@ -456,7 +456,7 @@ class AltGuildWiring(unittest.TestCase):
             ("host_h", self.src["host_h"].replace("ReadBits(6)", "ReadBits(5)")),
             ("catalog", self.src["catalog"].replace('"tb_alt_charter_signed"', '"tb_alt_charter_signed_x"')),
             ("unported_md", self.src["unported_md"] + "\n| incoming: guild and petition | guild invite and petition signature packets |\n"),
-            ("unported_h", self.src["unported_h"].replace("X(IncomingTaxi,", "X(IncomingGuildPetition, \"incoming: guild and petition\", \"x\") \\\n    X(IncomingTaxi,")),
+            ("unported_h", self.src["unported_h"].replace("X(IncomingGroup,", "X(IncomingGuildPetition, \"incoming: guild and petition\", \"x\") \\\n    X(IncomingGroup,")),
             ("social", self.src["social"].replace("TortoiseBots.World.AltGuildAccept", "TortoiseBots.World.AltGuild")),
         ]
         for name, mutated in mutations:

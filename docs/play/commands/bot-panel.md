@@ -117,6 +117,33 @@ The pool bots' quest-group offers (`TortoiseBots.World.QuestGroupOffer`). `off` 
 
 The bots' mechanic calls in party and raid chat (`TortoiseBots.RaidChat.Enable`). `off` stops the bots' bomb, charm, crowd-control, boss and wipe lines from reaching you in any group, for your whole Battle.net account, until the server restarts; `on` restores them. `status`, or the bare word, prints your setting and the server switch. The other players in your group keep hearing the calls unless they opted out too, and a group where every real player opted out hears nothing. The setting lives in RAM: a logout keeps it, a server restart clears it. The command answers even when `TortoiseBots.Player.Commands = 0`.
 
+### `.bot self`
+
+```text
+.bot self on [role] | off | reset | status | status raid | help
+.bot self <feature> on|off
+.bot self set <feature> on|off [<feature> on|off ...]
+.bot self only <features...>
+.bot self role auto|tank|healer|dps
+.bot self mode auto|combat|raid|custom
+.bot self preset solo|dungeon|raid
+.bot self plan on|off
+.bot self profile list
+.bot self profile save|load|delete <name>
+```
+
+Assistance on your own character (`TortoiseBots.Player.SelfControl`, off by default): the server casts your rotation, heals, cures and interrupts while you move and choose targets. You stay a player in every respect. A manual cast, movement or target always goes first, and your selection is never changed. `help` lists the 32 features. Eight of them (`move`, `npc`, `loot`, `autopotion`, `autorecovery`, `facing`, `avoidance`, `pull`) are switched on one by one, last until you stop, reset, choose a mode or load a profile, and are never stored. Everything ends at logout but the profiles: up to eight per Battle.net account, in `tb_self_profiles` (`forever/sql/characters/2026_12_13_10_tb_self_profiles.sql`). Other players are never attacked automatically.
+
+`plan on` divides the healers of the group in an instance, keeps the boss rules of `ai_boss_tactic` and some rules of its own (`forever/src/host/ext/TbExtSelfPlanPure.h`). In the raid mode or with the plan one character of the group interrupts first.
+
+### `.bot lazy`
+
+```text
+.bot lazy [auto|tank|heal|dps]
+```
+
+One step of your rotation per key press (`TortoiseBots.Player.LazyKey`, off by default), with or without the assistance above. It acts on your selected enemy; `heal` looks for the most hurt group member first.
+
 ### `.bot help`
 
 ```text

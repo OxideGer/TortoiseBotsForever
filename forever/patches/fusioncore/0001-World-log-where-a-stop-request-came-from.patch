@@ -1,0 +1,102 @@
+From 88ce12ed0371f3612ff9f3760575d6e6270f8de7 Mon Sep 17 00:00:00 2001
+From: OxideGer <359839686+OxideGer@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 07:49:45 +0100
+Subject: [PATCH 1/5] World: log where a stop request came from
+
+Signal, service stop, console or GM command, shutdown timer and loader errors all ended in the same "Halting process..." line.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/server/game/World/World.cpp | 17 +++++++++++++++++
+ src/server/game/World/World.h   |  4 +++-
+ src/server/worldserver/Main.cpp |  6 +++++-
+ 3 files changed, 25 insertions(+), 2 deletions(-)
+
+diff --git a/src/server/game/World/World.cpp b/src/server/game/World/World.cpp
+index ed626292de..8e0be6354c 100644
+--- a/src/server/game/World/World.cpp
++++ b/src/server/game/World/World.cpp
+@@ -3104,7 +3104,10 @@ void World::_UpdateGameTime()
+         if (m_ShutdownTimer <= elapsed)
+         {
+             if (!(m_ShutdownMask & SHUTDOWN_MASK_IDLE) || GetActiveAndQueuedSessionCount() == 0)
++            {
++                TC_LOG_INFO("server.worldserver", "World stop: the shutdown timer ran out, exit code {}", uint32(m_ExitCode));
+                 m_stopEvent = true;                         // exist code already set
++            }
+             else
+                 m_ShutdownTimer = 1;                        // minimum timer value to wait idle state
+         }
+@@ -3140,6 +3143,18 @@ void World::UpdateDayCycle()
+                 player->SendDayCycle();
+ }
+ 
++void World::StopNow(uint8 exitcode, std::source_location where /*= std::source_location::current()*/)
++{
++    std::string_view file = where.file_name();
++    if (std::size_t const slash = file.find_last_of("/\\"); slash != std::string_view::npos)
++        file.remove_prefix(slash + 1);
++
++    TC_LOG_INFO("server.worldserver", "World stop requested at {}:{} with exit code {}", file, where.line(), uint32(exitcode));
++
++    m_ExitCode = exitcode;
++    m_stopEvent = true;
++}
++
+ /// Shutdown the server
+ void World::ShutdownServ(uint32 time, uint32 options, uint8 exitcode, const std::string& reason)
+ {
+@@ -3150,6 +3165,8 @@ void World::ShutdownServ(uint32 time, uint32 options, uint8 exitcode, const std:
+     m_ShutdownMask = options;
+     m_ExitCode = exitcode;
+ 
++    TC_LOG_INFO("server.worldserver", "Shutdown scheduled in {} s with exit code {}, options {:#x}, reason \"{}\"", time, uint32(exitcode), options, reason);
++
+     ///- If the shutdown time is 0, evaluate shutdown on next tick (no message)
+     if (time == 0)
+         m_ShutdownTimer = 1;
+diff --git a/src/server/game/World/World.h b/src/server/game/World/World.h
+index cf092e29ef..b41126286d 100644
+--- a/src/server/game/World/World.h
++++ b/src/server/game/World/World.h
+@@ -34,6 +34,7 @@
+ #include <atomic>
+ #include <list>
+ #include <map>
++#include <source_location>
+ #include <memory>
+ #include <unordered_map>
+ #include <variant>
+@@ -732,7 +733,8 @@ class TC_GAME_API World
+         uint32 ShutdownCancel();
+         void ShutdownMsg(bool show = false, Player* player = nullptr, const std::string& reason = std::string());
+         static uint8 GetExitCode() { return m_ExitCode; }
+-        static void StopNow(uint8 exitcode) { m_stopEvent = true; m_ExitCode = exitcode; }
++        // logs where the stop came from: the process otherwise ends with nothing but "Halting process..." for every cause
++        static void StopNow(uint8 exitcode, std::source_location where = std::source_location::current());
+         static bool IsStopped() { return m_stopEvent; }
+ 
+         void Update(uint32 diff);
+diff --git a/src/server/worldserver/Main.cpp b/src/server/worldserver/Main.cpp
+index 1e565676cf..9240dd8ba8 100644
+--- a/src/server/worldserver/Main.cpp
++++ b/src/server/worldserver/Main.cpp
+@@ -626,10 +626,14 @@ void WorldUpdateLoop()
+     HotfixDatabase.WarnAboutSyncQueries(false);
+ }
+ 
+-void SignalHandler(boost::system::error_code const& error, int /*signalNumber*/)
++void SignalHandler(boost::system::error_code const& error, int signalNumber)
+ {
+     if (!error)
++    {
++        // On Windows signal 21 (SIGBREAK) is also what a closed console window, a logoff and a system shutdown arrive as
++        TC_LOG_INFO("server.worldserver", "Received signal {} (SIGINT {}, SIGTERM {})", signalNumber, SIGINT, SIGTERM);
+         World::StopNow(SHUTDOWN_EXIT_CODE);
++    }
+ }
+ 
+ void FreezeDetector::Handler(std::weak_ptr<FreezeDetector> freezeDetectorRef, boost::system::error_code const& error)
+-- 
+2.56.1.windows.1
+

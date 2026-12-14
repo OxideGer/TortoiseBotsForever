@@ -12,6 +12,7 @@
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
 #include "host/TbAddonChannel.h"
+#include "host/TbText.h"
 #include "host/player/TbPlayerCmd.h"
 
 #include <string>
@@ -44,7 +45,7 @@ void RunVerb(std::string_view verb, Player* requester, std::string_view args)
         return;
     }
     if (outcome.ok)
-        addon::Ack(requester, verb, outcome.scope, outcome.count, outcome.detail);
+        addon::Ack(requester, verb, outcome.scope, outcome.count, tbtext::Line(requester, outcome.detail));
     else
         addon::Err(requester, verb, outcome.code, outcome.message);
 }

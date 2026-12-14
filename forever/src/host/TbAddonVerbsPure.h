@@ -273,9 +273,9 @@ inline Outcome Summarize(std::string_view verb, std::vector<std::string> const& 
         out.count = 1;
         return out;
     }
-    if (canonical == "revive" && name.empty())
+    if ((canonical == "revive" && name.empty()) || (canonical == "hire" && name == "raid"))
     {
-        // The `all` aggregate line names no bot: the leading integer of its detail (`3 raised, 1 refused`) is the count.
+        // The `all` aggregate line and a raid hire name no bot: the leading integer of the detail (`3 raised, 1 refused`) is the count.
         out.scope = "party";
         std::uint32_t leading = 0;
         std::size_t digits = 0;

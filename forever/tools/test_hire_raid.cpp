@@ -286,9 +286,26 @@ void TestSeatsAndCaps()
     CHECK(Parse("3t 4h 12d", in.request, error));
     in.groupMembers = 36;
     in.groupIsRaid = true;
+    in.isLeader = true;
     RaidPlan const seats = PlanHireRaid(in);
     CHECK(seats.verdict == RaidVerdict::Ok && seats.planned == 4 && seats.capped);
     CHECK(seats.tanks == 3 && seats.healers == 1);
+
+    // Inside a raid instance its own player limit counts: 12 of 20 leave eight seats, a limit above 40 changes nothing.
+    in.groupMembers = 12;
+    in.instanceSeats = 20;
+    RaidPlan const instanceSeats = PlanHireRaid(in);
+    CHECK(instanceSeats.verdict == RaidVerdict::Ok && instanceSeats.planned == 8);
+    in.groupMembers = 36;
+    in.instanceSeats = 60;
+    CHECK(PlanHireRaid(in).planned == 4);
+    in.instanceSeats = 0;
+
+    // Only the leader's companions can join a group that exists, a raid as much as a party.
+    in.isLeader = false;
+    RaidPlan const member = PlanHireRaid(in);
+    CHECK(member.verdict == RaidVerdict::NotLeader && member.roster.empty());
+    in.isLeader = true;
 
     // A full raid refuses with the raid-full code and an empty roster.
     in.groupMembers = 40;
@@ -343,6 +360,7 @@ void TestPartyConversionAndRefusals()
     CHECK(Parse("2t", in.request, error));
     in.groupMembers = 2;
     in.groupIsRaid = true;
+    in.isLeader = true;
     in.raidsEnabled = false;
     RaidPlan const raidOff = PlanHireRaid(in);
     CHECK(raidOff.verdict == RaidVerdict::RaidsOff && raidOff.roster.empty());

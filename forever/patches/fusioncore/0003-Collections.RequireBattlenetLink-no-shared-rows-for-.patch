@@ -1,0 +1,153 @@
+From addeaf9104362636becab3b190527f3094bc4efb Mon Sep 17 00:00:00 2001
+From: OxideGer <359839686+OxideGer@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 07:52:30 +0100
+Subject: [PATCH 3/5] Collections.RequireBattlenetLink: no shared rows for
+ accounts without a Battle.net link
+
+Off by default. Game accounts without a link all used Battle.net account 0: they read and wrote the same collection rows, and the foreign keys on that id rolled back the whole login database save.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/server/game/Entities/Player/Player.cpp   |  9 ++++--
+ src/server/game/Server/WorldSession.cpp      | 29 +++++++++++++-------
+ src/server/game/Server/WorldSession.h        |  1 +
+ src/server/game/World/World.cpp              |  1 +
+ src/server/game/World/World.h                |  1 +
+ src/server/worldserver/worldserver.conf.dist | 11 ++++++++
+ 6 files changed, 39 insertions(+), 13 deletions(-)
+
+diff --git a/src/server/game/Entities/Player/Player.cpp b/src/server/game/Entities/Player/Player.cpp
+index 6915a82457..62e8e89296 100644
+--- a/src/server/game/Entities/Player/Player.cpp
++++ b/src/server/game/Entities/Player/Player.cpp
+@@ -22753,9 +22753,12 @@ void Player::SaveToDB(LoginDatabaseTransaction loginTransaction, CharacterDataba
+         _SaveStats(trans);
+ 
+     // TODO: Move this out
+-    GetSession()->GetCollectionMgr()->SaveToDB(loginTransaction);
+-    GetSession()->GetBattlePetMgr()->SaveToDB(loginTransaction);
+-    GetSession()->SavePlayerDataAccount(loginTransaction);
++    if (GetSession()->HasAccountCollections())
++    {
++        GetSession()->GetCollectionMgr()->SaveToDB(loginTransaction);
++        GetSession()->GetBattlePetMgr()->SaveToDB(loginTransaction);
++        GetSession()->SavePlayerDataAccount(loginTransaction);
++    }
+ 
+     Battlenet::RealmHandle currentRealmId = sRealmList->GetCurrentRealmId();
+ 
+diff --git a/src/server/game/Server/WorldSession.cpp b/src/server/game/Server/WorldSession.cpp
+index 77d1cf21a9..5fee47cfd3 100644
+--- a/src/server/game/Server/WorldSession.cpp
++++ b/src/server/game/Server/WorldSession.cpp
+@@ -214,6 +214,11 @@ uint32 WorldSession::GetBattlenetAccountId() const
+     return GetBattlenetAccountGUID().GetCounter();
+ }
+ 
++bool WorldSession::HasAccountCollections() const
++{
++    return GetBattlenetAccountId() || !sWorld->getBoolConfig(CONFIG_COLLECTIONS_REQUIRE_BATTLENET_LINK);
++}
++
+ ObjectGuid WorldSession::GetBattlenetAccountGUID() const
+ {
+     return _battlenetAccount->GetGUID();
+@@ -1598,14 +1603,18 @@ void WorldSession::InitializeSessionCallback(LoginDatabaseQueryHolder const& hol
+     LoadAccountData(realmHolder.GetPreparedResult(AccountInfoQueryHolderPerRealm::GLOBAL_ACCOUNT_DATA), GLOBAL_CACHE_MASK);
+     LoadTutorialsData(realmHolder.GetPreparedResult(AccountInfoQueryHolderPerRealm::TUTORIALS));
+     LoadInstanceTimeRestrictions(realmHolder.GetPreparedResult(AccountInfoQueryHolderPerRealm::INSTANCE_TIMES));
+-    _collectionMgr->LoadAccountToys(holder.GetPreparedResult(AccountInfoQueryHolder::GLOBAL_ACCOUNT_TOYS));
+-    _collectionMgr->LoadAccountHeirlooms(holder.GetPreparedResult(AccountInfoQueryHolder::GLOBAL_ACCOUNT_HEIRLOOMS));
+-    _collectionMgr->LoadAccountMounts(holder.GetPreparedResult(AccountInfoQueryHolder::MOUNTS));
+-    _collectionMgr->LoadAccountItemAppearances(holder.GetPreparedResult(AccountInfoQueryHolder::ITEM_APPEARANCES), holder.GetPreparedResult(AccountInfoQueryHolder::ITEM_FAVORITE_APPEARANCES));
+-    _collectionMgr->LoadAccountTransmogIllusions(holder.GetPreparedResult(AccountInfoQueryHolder::TRANSMOG_ILLUSIONS));
+-    _collectionMgr->LoadAccountTransmogOutfits(holder.GetPreparedResult(AccountInfoQueryHolder::TRANSMOG_OUTFITS));
+-    _collectionMgr->LoadAccountWarbandScenes(holder.GetPreparedResult(AccountInfoQueryHolder::WARBAND_SCENES));
+-    LoadPlayerDataAccount(holder.GetPreparedResult(AccountInfoQueryHolder::PLAYER_DATA_ELEMENTS_ACCOUNT), holder.GetPreparedResult(AccountInfoQueryHolder::PLAYER_DATA_FLAGS_ACCOUNT));
++    auto collection = [&holder, hasCollections = HasAccountCollections()](std::size_t index)
++    {
++        return hasCollections ? holder.GetPreparedResult(index) : PreparedQueryResult();
++    };
++    _collectionMgr->LoadAccountToys(collection(AccountInfoQueryHolder::GLOBAL_ACCOUNT_TOYS));
++    _collectionMgr->LoadAccountHeirlooms(collection(AccountInfoQueryHolder::GLOBAL_ACCOUNT_HEIRLOOMS));
++    _collectionMgr->LoadAccountMounts(collection(AccountInfoQueryHolder::MOUNTS));
++    _collectionMgr->LoadAccountItemAppearances(collection(AccountInfoQueryHolder::ITEM_APPEARANCES), collection(AccountInfoQueryHolder::ITEM_FAVORITE_APPEARANCES));
++    _collectionMgr->LoadAccountTransmogIllusions(collection(AccountInfoQueryHolder::TRANSMOG_ILLUSIONS));
++    _collectionMgr->LoadAccountTransmogOutfits(collection(AccountInfoQueryHolder::TRANSMOG_OUTFITS));
++    _collectionMgr->LoadAccountWarbandScenes(collection(AccountInfoQueryHolder::WARBAND_SCENES));
++    LoadPlayerDataAccount(collection(AccountInfoQueryHolder::PLAYER_DATA_ELEMENTS_ACCOUNT), collection(AccountInfoQueryHolder::PLAYER_DATA_FLAGS_ACCOUNT));
+ 
+     if (!m_inQueue)
+         SendAuthResponse(ERROR_OK, false);
+@@ -1656,8 +1665,8 @@ void WorldSession::InitializeSessionCallback(LoginDatabaseQueryHolder const& hol
+         SendPacket(blockListSubscribed.Write());
+     }
+ 
+-    _battlePetMgr->LoadFromDB(holder.GetPreparedResult(AccountInfoQueryHolder::BATTLE_PETS),
+-                              holder.GetPreparedResult(AccountInfoQueryHolder::BATTLE_PET_SLOTS));
++    _battlePetMgr->LoadFromDB(collection(AccountInfoQueryHolder::BATTLE_PETS),
++        collection(AccountInfoQueryHolder::BATTLE_PET_SLOTS));
+ }
+ 
+ rbac::RBACData* WorldSession::GetRBACData() const
+diff --git a/src/server/game/Server/WorldSession.h b/src/server/game/Server/WorldSession.h
+index 2d0a8cd354..f6dc796bb8 100644
+--- a/src/server/game/Server/WorldSession.h
++++ b/src/server/game/Server/WorldSession.h
+@@ -1062,6 +1062,7 @@ class TC_GAME_API WorldSession
+         std::string const& GetAccountName() const { return _accountName; }
+         uint32 GetBattlenetAccountId() const;
+         ObjectGuid GetBattlenetAccountGUID() const;
++        bool HasAccountCollections() const;                 // Collections.RequireBattlenetLink
+         Battlenet::Account& GetBattlenetAccount() const { return *_battlenetAccount; }
+         Player* GetPlayer() const { return _player; }
+         std::string const& GetPlayerName() const;
+diff --git a/src/server/game/World/World.cpp b/src/server/game/World/World.cpp
+index 00a61bbd66..98d2e11cdc 100644
+--- a/src/server/game/World/World.cpp
++++ b/src/server/game/World/World.cpp
+@@ -758,6 +758,7 @@ void World::LoadConfigSettings(bool reload)
+         { .Name = "Classic.ForeverKillXp"sv, .DefaultValue = false, .Index = CONFIG_CLASSIC_FOREVER_KILL_XP },
+         { .Name = "Classic.DungeonCarryXpBlock"sv, .DefaultValue = true, .Index = CONFIG_CLASSIC_DUNGEON_CARRY_XP_BLOCK },
+         { .Name = "Group.KillXp.IgnoreBots"sv, .DefaultValue = false, .Index = CONFIG_GROUP_KILL_XP_IGNORE_BOTS },
++        { .Name = "Collections.RequireBattlenetLink"sv, .DefaultValue = false, .Index = CONFIG_COLLECTIONS_REQUIRE_BATTLENET_LINK },
+         { .Name = "Classic.AutoEquipNewBags"sv, .DefaultValue = false, .Index = CONFIG_CLASSIC_AUTO_EQUIP_NEW_BAGS },
+         { .Name = "Classic.FirstTagOwnsMob"sv, .DefaultValue = false, .Index = CONFIG_CLASSIC_FIRST_TAG_OWNS_MOB },
+         { .Name = "Classic.CreatureHealth.Raids"sv, .DefaultValue = false, .Index = CONFIG_CLASSIC_CREATURE_HEALTH_RAIDS },
+diff --git a/src/server/game/World/World.h b/src/server/game/World/World.h
+index f8059eb27f..6650094892 100644
+--- a/src/server/game/World/World.h
++++ b/src/server/game/World/World.h
+@@ -225,6 +225,7 @@ enum WorldBoolConfigs : uint32
+     CONFIG_CLASSIC_PET_GEAR_SCALING,
+     CONFIG_TRANSMOG_IGNORE_LEVEL_REQUIREMENT,
+     CONFIG_GROUP_KILL_XP_IGNORE_BOTS,
++    CONFIG_COLLECTIONS_REQUIRE_BATTLENET_LINK,
+     BOOL_CONFIG_VALUE_COUNT
+ };
+ 
+diff --git a/src/server/worldserver/worldserver.conf.dist b/src/server/worldserver/worldserver.conf.dist
+index 87ca15eaab..7612d64fe8 100644
+--- a/src/server/worldserver/worldserver.conf.dist
++++ b/src/server/worldserver/worldserver.conf.dist
+@@ -5403,6 +5403,17 @@ Classic.DungeonCarryXpBlock = 1
+ 
+ Group.KillXp.IgnoreBots = 0
+ 
++#    Collections.RequireBattlenetLink
++#        Description: Game accounts without a Battle.net link (most bot accounts) neither load nor save the account-wide
++#                     collections (mounts, toys, heirlooms, appearances, illusions, outfits, warband scenes), battle pets and
++#                     account player data. All of them are kept under Battle.net account 0 otherwise: every such account
++#                     reads and writes the same rows, and the foreign keys on that id roll back the whole login database
++#                     save. With 1 such a character has what it carries and knows itself; toys and favorites last until logout.
++#        Default:     0 - (Disabled, account 0 is used)
++#                     1 - (Enabled)
++
++Collections.RequireBattlenetLink = 0
++
+ #    Classic.CreatureSpellLevelScaling
+ #        Description: Vanilla creature spells flagged "scales with creature level" (Fireball 20793, Lightning Bolt 9532,
+ #                     Shadow Bolt 9613...) carry the numbers of their spell level. As in vanilla, a creature's level scales
+-- 
+2.56.1.windows.1
+

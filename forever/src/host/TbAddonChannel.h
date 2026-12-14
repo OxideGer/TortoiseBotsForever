@@ -59,6 +59,10 @@ std::string TargetLine(std::string_view intent, std::string_view scope, std::str
 std::string PendingLine(std::string_view intent, std::string_view scope, std::uint32_t seconds, std::string_view detail);
 // TB's ProtocolSafe: '|' CR LF become blanks, empty becomes "-".
 std::string Safe(std::string_view field);
+// Runs one verb now, for the test access (ext/TbExtProbe.cpp). World thread only; false = no such verb.
+bool Dispatch(Player* requester, std::string_view text);
+// Sees every line Send puts out. Startup only.
+void SetTap(void (*tap)(Player* to, std::string_view line));
 // Registers the hook and the drain. Nothing with the engine off.
 void AddScripts();
 } // namespace addon

@@ -7,6 +7,7 @@
 
 #include "Define.h"
 #include "ObjectGuid.h"
+#include "host/TbBotAppearancePure.h"
 #include "host/gear/TbGearGen.h"
 
 #include <cstdint>
@@ -32,7 +33,13 @@ struct Selection
     uint8 gearTier = 0;    // 0 = levelled kit, 1.. = contract sets (TbHireTiers.h)
     uint8 level = 0;       // 0 = the hirer's level (runtime/HireLevelPolicy.h clamps)
     bool anyFaction = false;
+    bool keep = false;      // logs out instead of being deleted when the hire ends (HireLifecycle::SetKept)
     bool raidSlot = false; // one seat of an accepted `.bot hire raid`: the group checks are the job's, and the login may join a raid
+    // The creator's choices (host/ext/TbExtCreator.h), already checked; empty = the module's own pick, as ever.
+    std::string name;
+    std::string surname;
+    std::vector<tbhost::appearance::Choice> look;
+    std::vector<uint32> professions;   // primary skill lines, at most two
 };
 
 enum class Status
@@ -67,8 +74,14 @@ bool Enabled();
 bool HireAnywhere();
 // This master's hires, live and still mustering (a pending hire holds its slot before it joins).
 uint32 HiredOrMustering(Player* hirer);
+// TortoiseBots.Player.MaxCompanions: hired companions and own characters together, 0 = every kind on its own.
+uint32_t SharedLimit();
+// What AiPlayerbot.HireMaxBotsPerPlayer and the shared limit leave this player for hires.
+uint32_t HireLimit(Player* hirer);
 // The master's pending hires that are not members of `group` yet: the raid seats they will take.
 uint32 MusteringNotInGroup(Player* hirer, Group* group);
+// Gives the fee of every paid hire that has not arrived back (shutdown: the next start removes the hire).
+void RefundUnarrived();
 // Work deferred to the world tick (provision steps of hires in flight). Called from the module's world update.
 void Update(uint32 diff);
 
@@ -87,12 +100,17 @@ struct RaidOutcome
     uint32 planHealers = 0;
     uint32 planDps = 0;
     uint8 tier = 0;
+    uint8 level = 0;
     uint64 quote = 0;     // copper for the whole planned roster
     bool capped = false;
     bool convertedToRaid = false;
 };
 
-RaidOutcome Raid(Player* hirer, std::string_view args);
+// `terms` (host/ext/TbExtRaidQuotePure.h RaidTerms) is a confirmed quote: other terms now refuse with `quote-changed`.
+// The quote is the job's budget either way: it never takes more.
+RaidOutcome Raid(Player* hirer, std::string_view args, std::string_view terms = {});
+// The same plan and refusals with no effect: nothing is queued and no party is converted.
+RaidOutcome QuoteRaid(Player* hirer, std::string_view args);
 // Emits the add-on's refused TBM:HIRE_RAID frame so all wire formatting stays in TbHireRaid.cpp.
 void SendRaidRefusedAddonLine(Player* hirer, RaidOutcome const& out);
 // Steps every queued raid job (two hires per 250 ms); called by Update.

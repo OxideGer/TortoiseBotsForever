@@ -182,6 +182,8 @@
 #include "host/TbAddonProfessions.h"
 #include "host/TbAddonLootLog.h"
 #include "host/TbAddonOrders.h"
+#include "host/ext/TbExt.h"
+#include "host/ext/TbExtLife.h"
 #include "host/player/TbPlayerCmd.h"
 #include "host/TbAutogear.h"
 #include "host/claim/TbClaim.h"
@@ -877,6 +879,7 @@ public:
             // The item-leg skip's crash ledger: an instance a run gave this bot before the server stopped is destroyed before the
             // bot can use it (a live run that still owns it keeps it).
             TortoiseBots::run::CleanupGivenOnLogin(player);
+            TortoiseBots::ext::LeaveStoredParty(player);   // before the run's own rejoin below
             // #815: a bot that logged out of a bot-led run's party goes back into it (once, at this login).
             TortoiseBots::run::RestoreRelogOnLogin(player);
 #endif
@@ -2620,6 +2623,7 @@ void AddSC_tortoisebots()
     TortoiseBots::lootlog::RegisterAddonVerbsLootLog(); // #134 i-loot: `lootlog` verb + `loot-log` cap (host/TbAddonLootLog.cpp)
     TortoiseBots::aipreset::RegisterAddonVerbsAi(); // #135 P135-C: `ai` verb + `ai` cap (host/TbAddonAi.cpp)
     TortoiseBots::addonorders::RegisterAddonVerbsOrders(); // #155: `order` verb + guild-order caps (host/TbAddonOrders.cpp)
+    TortoiseBots::ext::AddScripts();        // the companion suite: creator, remote, quest log, queue, language, self control (host/ext)
     TortoiseBots::autogear::AddScripts();   // PlayerScript::OnCommand -> `.autogear`
     TortoiseBots::cmd::combat::RegisterScripts();   // P5: the damage, heal, death and cast hooks of the fight monitor
     TortoiseBots::bg::RegisterScripts();            // BG1: the battleground queue join, invite and port-failed hooks (inert while off)

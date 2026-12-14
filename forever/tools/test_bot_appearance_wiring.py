@@ -23,6 +23,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 MGR = ROOT / "forever/src/TbBotMgr.cpp"
+CREATOR = ROOT / "forever/src/host/ext/TbExtCreator.cpp"
 PURE = ROOT / "forever/src/host/TbBotAppearancePure.h"
 PURE_TEST = ROOT / "tools/test_bot_appearance_policy.cpp"
 POOL = ROOT / "forever/src/host/pool/TbPoolCreate.cpp"
@@ -70,13 +71,18 @@ class Roll(unittest.TestCase):
 
 
 class StableLook(unittest.TestCase):
-    def test_the_look_is_written_only_at_creation(self):
+    def test_the_look_is_written_only_at_creation_and_by_the_creator(self):
         hits = []
         for path in (ROOT / "forever/src").rglob("*.cpp"):
             text = read(path)
             if "Customizations" in text or "PickOnePerGroup" in text:
                 hits.append(path)
-        self.assertEqual(hits, [MGR])
+        self.assertEqual(sorted(hits), sorted([MGR, CREATOR]))
+        # The creator changes a live companion in one place: the edit its owner sent.
+        creator = read(CREATOR)
+        self.assertEqual(creator.count("->SetCustomizations("), 1)
+        edit = creator[creator.index("void HandleEdit("):creator.index("class tortoisebots_ext_creator ")]
+        self.assertLess(edit.index("ValidateAppearance("), edit.index("->SetCustomizations("))
 
     def test_relog_and_reseed_do_not_reroll(self):
         mgr = read(MGR)

@@ -519,5 +519,20 @@ uint32_t Sync(Player* bot, char const* why)
     return taught + recipesLearned;
 }
 
+void LearnChosen(Player* bot, std::vector<uint32_t> const& skills)
+{
+    for (uint32_t skillId : skills)
+    {
+        LearnApprenticeSkill(bot, skillId, "hire");
+        if (!bot->HasSkill(skillId))
+        {
+            TC_LOG_ERROR("tortoisebots", "auto-profs: {} could not learn the chosen profession {}", bot->GetName(), skillId);
+            continue;
+        }
+        GrowSkillToLevel(bot, skillId, "hire");
+        TeachRecipesForSkill(bot, skillId);
+    }
+}
+
 } // namespace autoprofs
 } // namespace TortoiseBots

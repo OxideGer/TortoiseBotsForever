@@ -78,7 +78,8 @@ struct CastResultCounts
 class BotSession final : public WorldSession
 {
 public:
-    BotSession(uint32 accountId, std::string accountName);
+    // asBot false: the stand-in for a person in acceptance runs (host/ext/TbExtProbe.cpp); the core treats it as a player's session.
+    BotSession(uint32 accountId, std::string accountName, bool asBot = true);
     ~BotSession() override = default;
 
     BotSession(BotSession const&) = delete;
@@ -109,6 +110,8 @@ public:
     // opcode of a quest-share offer (TakeQuestShareOffer). Called by the core from any thread that sends to this player, so
     // everything it touches is a mutex or an atomic.
     void SendPacket(WorldPacket const* packet, bool forced = false) override;
+    // Shows the chat lines this session drops; only the test access (host/ext/TbExtProbe.cpp) sets it, before the login.
+    void SetChatTap(void (*tap)(Player* to, WorldPacket const& packet)) { _chatTap = tap; }
 
     // The cast-result queue (SMSG_SPELL_FAILURE of the bot's own casts, SMSG_CAST_FAILED, and SMSG_SPELL_DELAYED whose caster is the bot).
     // Bounded: CastResultCapacity entries; when full the OLDEST entry is removed and counted as dropped. Thread-safe. The engine is the only
@@ -227,6 +230,7 @@ private:
 
     std::function<void()> _teleportAckHook;
     ObjectGuid _characterGuid;
+    void (*_chatTap)(Player* to, WorldPacket const& packet) = nullptr;
     bool _loginPending = false;
     bool _logoutRequested = false;
     bool _sawPlayer = false;

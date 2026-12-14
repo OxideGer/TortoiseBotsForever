@@ -9,6 +9,7 @@
 #include "host/hire/TbHire.h"
 #include "host/hire/TbHireProvision.h"
 #include "host/hire/TbHireProvisionPure.h"
+#include "host/ext/TbExtLimitPure.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 
@@ -17,12 +18,14 @@
 #include "host/TbFieldKit.h"
 #include "host/gear/TbGearGen.h"
 #include "host/gear/TbGearMode.h"
+#include "host/TbAutoProfs.h"
 #include "host/TbTalents.h"
 
 #include "runtime/HireLifecycle.h"
 #include "runtime/ReplacedGear.h"
 #include "runtime/policy/hire/HirePvpPolicy.h"
 #include "runtime/PlayerbotAIStorage.h"
+#include "runtime/ProfessionGrantPolicy.h"
 #include "runtime/BotNameService.h"
 
 #include "host/TbAddonChannel.h"
@@ -35,6 +38,7 @@
 
 #include "CharacterCache.h"
 #include "Chat.h"
+#include "Config.h"
 #include "ChatPackets.h"
 #include "DB2Stores.h"
 #include "DatabaseEnv.h"
@@ -106,6 +110,8 @@ struct Pending
     uint8_t gearTier = 0;
     uint8_t level = 1;
     bool raidSlot = false;
+    bool keep = false;
+    std::vector<uint32> professions;
     uint32_t cost = 0;
     ObjectGuid botGuid;
     bool claimed = false;
@@ -269,6 +275,7 @@ void Provision(Player* bot, Pending const& pending)
     // Field kit after the kit and the tier set: a bag slot the gear pass filled is not taken by a stack, and the
     // reagent/potion/food/bandage/thrown grants are the ones the hourly sweep re-runs.
     fieldkit::Stock(bot);
+    autoprofs::LearnChosen(bot, pending.professions);
     bot->SetFullHealth();
     if (bot->GetMaxPower(POWER_MANA) > 0)
         bot->SetFullPower(POWER_MANA);
@@ -506,6 +513,8 @@ bool StepLogin(Pending& pending, uint32_t stepMs)
         if (master)
             bot->SetFacingToObject(master);
         HireLifecycle::Instance().MarkGrouped(pending.botGuid);
+        if (pending.keep)
+            HireLifecycle::Instance().SetKept(pending.botGuid, true);
         SendIntro(bot, pending);
         return true;
     }
@@ -549,6 +558,17 @@ bool Enabled()
 bool HireAnywhere()
 {
     return sPlayerbotAIConfig.hireAnywhere;
+}
+
+uint32_t SharedLimit()
+{
+    return static_cast<uint32_t>(std::max(sConfigMgr->GetIntDefault("TortoiseBots.Player.MaxCompanions", 0), 0));
+}
+
+uint32_t HireLimit(Player* hirer)
+{
+    return ext::limit::Room(sPlayerbotAIConfig.hireMaxBotsPerPlayer, SharedLimit(),
+        BotMgr::Instance().OwnedBotsOf(hirer->GetSession()->GetBattlenetAccountId()));
 }
 
 uint32_t HiredOrMustering(Player* hirer)
@@ -619,6 +639,13 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
         outcome.message = "That race fights for the other faction.";
         return outcome;
     }
+    // The host brings a companion into a group only for its leader; anybody else would wait for a hire that never joins.
+    if (hirer->GetGroup() && !hirer->GetGroup()->IsLeader(hirer->GetGUID()))
+    {
+        outcome.status = Status::GroupFull;
+        outcome.message = "Only the group leader can bring a companion into the group.";
+        return outcome;
+    }
     uint8_t const role = selection.role ? selection.role : DefaultRoleForClass(classId);
     if (!ClassCanRole(classId, role))
     {
@@ -665,10 +692,11 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
     facts.highestUnlockedTier = highest;
     facts.hireLevel = level;
     facts.activeHires = ActiveHires(hirer->GetGUID());
-    facts.maxHires = sPlayerbotAIConfig.hireMaxBotsPerPlayer;
+    facts.maxHires = HireLimit(hirer);
     // A raid-slot hire was authorized by a running raid job: the job owns the seat checks and the raid it
     // joins may already be a raid. Every other hire still sees a full party or a raid as no room.
-    facts.groupMembers = selection.raidSlot ? 0 : (group ? group->GetMembersCount() : 0);
+    // Hires on their way take a seat too.
+    facts.groupMembers = selection.raidSlot ? 0 : (group ? group->GetMembersCount() : 1) + MusteringNotInGroup(hirer, group);
     facts.groupIsRaid = !selection.raidSlot && group && group->isRaidGroup();
     uint32_t const cost = ChargeableHireFee(QuoteHireFee(FeeConfig(), facts.activeHires, level, tier),
         SecurityOf(hirer), sPlayerbotAIConfig.hireFreeMinSecurity);
@@ -698,6 +726,13 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
         return outcome;
     }
 
+    if (!selection.professions.empty() && level < PRIMARY_PROFESSION_MIN_LEVEL)
+    {
+        outcome.status = Status::InvalidChoice;
+        outcome.message = "A companion needs level " + std::to_string(PRIMARY_PROFESSION_MIN_LEVEL) + " for a primary profession.";
+        return outcome;
+    }
+
     std::string accountError;
     uint32_t const characterAccountId = AcquireHireAccount(accountError);
     if (!characterAccountId)
@@ -713,13 +748,16 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
     std::string createError = "no usable character name came up";
     for (int attempt = 0; attempt < 4; ++attempt)
     {
-        name = PickBotCharacterName(selection.race, classId, selection.gender);
+        name = selection.name.empty() ? PickBotCharacterName(selection.race, classId, selection.gender) : selection.name;
         if (name.empty())
             continue;
-        createError = BotMgr::Instance().CreateCharacter(characterAccountId, name, selection.race, classId, selection.gender);
+        createError = BotMgr::Instance().CreateCharacter(characterAccountId, name, selection.race, classId, selection.gender,
+            selection.surname, selection.look);
         if (createError.empty())
             break;
         name.clear();
+        if (!selection.name.empty())
+            break;
     }
     if (name.empty())
     {
@@ -744,6 +782,8 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
     pending.gearTier = tier;
     pending.level = static_cast<uint8_t>(level);
     pending.raidSlot = selection.raidSlot;
+    pending.keep = selection.keep;
+    pending.professions = selection.professions;
     pending.cost = cost;
     pending.started = time(nullptr);
     g_pending.push_back(pending);
@@ -764,6 +804,16 @@ Outcome Hire(Player* hirer, Selection const& selection, Creature* recruiter)
     return outcome;
 }
 
+void RefundUnarrived()
+{
+    for (Pending& pending : g_pending)
+        if (!pending.provisioned)
+        {
+            Refund(pending);
+            pending.charged = false;
+        }
+}
+
 void Update(uint32_t diff)
 {
     UpdateRaid(diff);   // accepted raid jobs hire a couple of slots before the mustering pass
@@ -781,6 +831,8 @@ void Update(uint32_t diff)
         // The hire ended while mustering (dismissed, collapsed ledger): nothing left to provision.
         if (it->claimed && !HireLifecycle::Instance().IsHired(it->botGuid))
         {
+            if (!it->provisioned)
+                Refund(*it);   // it never arrived
             it = g_pending.erase(it);
             continue;
         }

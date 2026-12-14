@@ -28,6 +28,7 @@
 #include "Formulas.h"
 #include "DB2Stores.h"
 #include "Globals/ObjectMgr.h"
+#include "World.h"
 #include "host/TbHostShareMobs.h"
 #include "host/travel/TbTravelCore.h"
 #include "host/travel/TbGatherTripPlan.h"
@@ -1851,8 +1852,10 @@ TravelState TravelTarget::GetTravelState() {
 
 void TravelMgr::Clear()
 {
-    for (auto const& entry : ObjectAccessor::GetPlayers())
-        TravelMgr::SetNullTravelTarget(entry.second);
+    // The destructor comes here too, when the core's player list may be gone already. Nobody has a target left to lose by then.
+    if (!World::IsStopped())
+        for (auto const& entry : ObjectAccessor::GetPlayers())
+            TravelMgr::SetNullTravelTarget(entry.second);
     for (auto& [purpose, entries] : destinationMap)
         for (auto& [id, dests] : entries)
             for (auto& dest : dests)

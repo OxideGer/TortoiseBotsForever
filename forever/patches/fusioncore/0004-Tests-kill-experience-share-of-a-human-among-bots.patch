@@ -1,0 +1,74 @@
+From 6e0702959f23609f960a067cdc684689f19d6c46 Mon Sep 17 00:00:00 2001
+From: OxideGer <359839686+OxideGer@users.noreply.github.com>
+Date: Sun, 13 Dec 2026 07:52:50 +0100
+Subject: [PATCH 4/5] Tests: kill experience share of a human among bots
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ tests/game/ClassicKillXp.cpp | 53 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 53 insertions(+)
+
+diff --git a/tests/game/ClassicKillXp.cpp b/tests/game/ClassicKillXp.cpp
+index 60bfab5502..77e0cdc5be 100644
+--- a/tests/game/ClassicKillXp.cpp
++++ b/tests/game/ClassicKillXp.cpp
+@@ -99,3 +99,56 @@ TEST_CASE("Classic dungeon carry rule: no party kill XP while the highest member
+     CHECK(Trinity::XP::BlocksDungeonCarry(60, Trinity::XP::GetGrayLevel(60)));
+     CHECK_FALSE(Trinity::XP::BlocksDungeonCarry(60, Trinity::XP::GetGrayLevel(60) + 1));
+ }
++
++// Group.KillXp.IgnoreBots
++TEST_CASE("Kill XP share of a human among bots", "[ClassicKillXp]")
++{
++    using Trinity::XP::GroupShare;
++    using Trinity::XP::HumanGroupShare;
++    using Trinity::XP::xp_in_group_rate;
++
++    auto normal = [](uint8 level, uint32 levelSum, uint32 count, bool raid)
++    {
++        float const groupRate = xp_in_group_rate(count, raid);
++        return GroupShare{ groupRate, groupRate * float(level) / float(levelSum) };
++    };
++
++    SECTION("one human with four bots gets solo experience")
++    {
++        GroupShare const share = HumanGroupShare(normal(20, 100, 5, false), 20, 20, 1.0f);
++        CHECK(share.Rate == 1.0f);
++        CHECK(share.GroupRate == 1.0f);
++        CHECK(uint32(145 * share.Rate) == 145);
++    }
++
++    SECTION("one human in a raid of bots too")
++    {
++        CHECK(HumanGroupShare(normal(60, 2400, 40, true), 60, 60, 1.0f).Rate == 1.0f);
++    }
++
++    SECTION("three humans with two bots share as a group of three")
++    {
++        GroupShare const share = HumanGroupShare(normal(20, 100, 5, false), 20, 60, xp_in_group_rate(3, false));
++        CHECK(share.Rate == normal(20, 60, 3, false).Rate);
++        CHECK(share.GroupRate == xp_in_group_rate(3, false));
++    }
++
++    SECTION("a group without bots is unchanged")
++    {
++        GroupShare const party = normal(30, 110, 4, false);
++        CHECK(HumanGroupShare(party, 30, 110, xp_in_group_rate(4, false)).Rate == party.Rate);
++    }
++
++    SECTION("never less than the normal share")
++    {
++        // 60 and 1 with three level 1 bots: 1.4 * 60 / 64 beats 60 / 61
++        GroupShare const party = normal(60, 64, 5, false);
++        CHECK(HumanGroupShare(party, 60, 61, xp_in_group_rate(2, false)).Rate == party.Rate);
++    }
++
++    SECTION("no human in range")
++    {
++        GroupShare const party = normal(20, 100, 5, false);
++        CHECK(HumanGroupShare(party, 20, 0, 1.0f).Rate == party.Rate);
++    }
++}
+-- 
+2.56.1.windows.1
+

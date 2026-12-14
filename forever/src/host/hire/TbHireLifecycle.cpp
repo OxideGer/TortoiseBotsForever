@@ -19,6 +19,7 @@
 #include "TbBotMgr.h"
 
 #include "host/TbCharStore.h"
+#include "host/TbRaidGroupsPure.h"
 #include "host/TbFieldKit.h"
 #include "host/gear/TbGearMode.h"
 #include "host/TbSqlNames.h"
@@ -229,6 +230,7 @@ bool HireLifecycle::DismissForRefund(ObjectGuid botGuid, char const* reason)
     if (it == m_hired.end())
         return false;
     HiredRecord const record = it->second;
+    m_kept.erase(static_cast<uint32_t>(botGuid.GetCounter()));   // a refunded hire ends for good
     return Dismiss(record, reason ? reason : "released", false);
 }
 
@@ -249,6 +251,66 @@ bool HireLifecycle::EnsureDeletionIntent(ObjectGuid botGuid, char const* reason)
 bool HireLifecycle::IsHired(ObjectGuid botGuid) const
 {
     return m_hired.find(static_cast<uint32_t>(botGuid.GetCounter())) != m_hired.end();
+}
+
+bool HireLifecycle::SetKept(ObjectGuid botGuid, bool kept)
+{
+    uint32_t const low = static_cast<uint32_t>(botGuid.GetCounter());
+    auto const live = m_hired.find(low);
+    if (kept)
+    {
+        if (live == m_hired.end())
+            return m_kept.find(low) != m_kept.end();
+        m_kept[low] = KeptRecord{ live->second.masterGuid, live->second.ownerAccountId, live->second.gearTier };
+        return HireWrite("UPDATE `tb_hire` SET `state` = 'kept' WHERE `character_guid` = " + std::to_string(low));
+    }
+    if (!m_kept.erase(low))
+        return false;
+    if (live != m_hired.end())
+        return HireWrite("UPDATE `tb_hire` SET `state` = 'active' WHERE `character_guid` = " + std::to_string(low));
+    uint32_t characterAccountId = 0;
+    return LedgerRow(botGuid, characterAccountId) && QueueDeletion(low, characterAccountId, "deleted by its owner");
+}
+
+bool HireLifecycle::IsKept(ObjectGuid botGuid) const
+{
+    return m_kept.find(static_cast<uint32_t>(botGuid.GetCounter())) != m_kept.end();
+}
+
+std::vector<ObjectGuid> HireLifecycle::KeptOf(ObjectGuid masterGuid) const
+{
+    std::vector<ObjectGuid> out;
+    for (auto const& [low, record] : m_kept)
+        if (record.masterGuid == masterGuid)
+            out.push_back(ObjectGuid::Create<HighGuid::Player>(low));
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+std::string HireLifecycle::Recall(ObjectGuid botGuid, ObjectGuid masterGuid, bool allowRaid)
+{
+    uint32_t const low = static_cast<uint32_t>(botGuid.GetCounter());
+    auto const kept = m_kept.find(low);
+    if (kept == m_kept.end() || kept->second.masterGuid != masterGuid)
+        return "that companion is not yours";
+    if (m_hired.find(low) != m_hired.end())
+        return "it is already on its way";
+    HiredRecord record;
+    record.botGuid = botGuid;
+    record.masterGuid = masterGuid;
+    record.ownerAccountId = kept->second.ownerAccountId;
+    record.gearTier = kept->second.gearTier;
+    record.hireOrder = ++m_nextHireOrder;
+    m_hired[low] = record;
+    g_tracked[low] = Tracked{ time(nullptr), false };
+    m_ended.erase(low);
+    std::string const error = BotMgr::Instance().Login(botGuid, masterGuid, false, false, false, true, allowRaid);
+    if (!error.empty())
+    {
+        Forget(botGuid);
+        m_ended.insert(low);
+    }
+    return error;
 }
 
 ObjectGuid HireLifecycle::GetMaster(ObjectGuid botGuid) const
@@ -289,6 +351,8 @@ void HireLifecycle::SetGearTier(ObjectGuid botGuid, uint8_t tier)
     if (it == m_hired.end())
         return;
     it->second.gearTier = tier;
+    if (auto kept = m_kept.find(low); kept != m_kept.end())
+        kept->second.gearTier = tier;
     HireWrite("UPDATE `tb_hire` SET `gear_tier` = " + std::to_string(uint32_t(tier)) +
         " WHERE `character_guid` = " + std::to_string(low));
 }
@@ -556,6 +620,14 @@ bool HireLifecycle::Dismiss(HiredRecord const& record, char const* reason, bool 
         BotMgr::Instance().Logout(record.botGuid, "hired companion dismissed");
     }
 
+    if (m_kept.find(botGuidLow) != m_kept.end())
+    {
+        m_ended.insert(botGuidLow);      // until it is called again, for a binding that waits for it
+        TC_LOG_INFO("tortoisebots", "TortoiseBots: kept companion {} logged out ({})", botGuidLow, reason ? reason : "released");
+        m_dismissing.erase(botGuidLow);
+        return false;
+    }
+
     uint32_t characterAccountId = 0;
     bool deletionDurable = false;
     if (LedgerRow(record.botGuid, characterAccountId))
@@ -689,7 +761,9 @@ void HireLifecycle::Reunite(HiredRecord& record, Player* master)
         Group* botGroup = bot->GetGroup();
         if (!botGroup)
         {
-            BotMgr::Instance().GroupWith(record.botGuid, record.masterGuid);
+            Group const* masterGroup = master->GetGroup();
+            BotMgr::Instance().GroupWith(record.botGuid, record.masterGuid, raidgroups::ReturningCompanionMayRaid(
+                BotMgr::Instance().RaidsEnabled(), masterGroup && masterGroup->isRaidGroup(), hire::MaxCompanions()));
         }
         else if (!botGroup->isBGGroup() && !botGroup->IsFull() && !master->GetGroup() &&
             botGroup->AddMember(master))
@@ -821,7 +895,8 @@ bool HireLifecycle::RecoverStaleHires()
         TC_LOG_ERROR("tortoisebots", "TortoiseBots: the hire ledger tb_hire is missing; stale hires cannot be recovered (apply forever/sql/characters/2026_11_25_01_tb_hire.sql)");
         return false;
     }
-    QueryResult rows = HireQuery("SELECT `character_guid`, `character_account_id` FROM `tb_hire`");
+    QueryResult rows = HireQuery("SELECT `character_guid`, `character_account_id`, `state`, `master_guid`, `owner_account_id`, `gear_tier` "
+        "FROM `tb_hire`");
     if (!rows)
     {
         // A null result is either "the ledger is empty" or a failed read; COUNT(*) tells them apart.
@@ -842,6 +917,12 @@ bool HireLifecycle::RecoverStaleHires()
         uint32_t const accountId = fields[1].GetUInt32();
         if (m_hired.find(guidLow) != m_hired.end())
             continue;
+        if (fields[2].GetString() == "kept")
+        {
+            m_kept[guidLow] = KeptRecord{ ObjectGuid::Create<HighGuid::Player>(fields[3].GetUInt64()), fields[4].GetUInt32(),
+                fields[5].GetUInt8() };
+            continue;
+        }
         QueueDeletion(guidLow, accountId, "server restart");
         ++recovered;
     } while (rows->NextRow());
@@ -981,7 +1062,7 @@ void HireLifecycle::Update(uint32_t diff)
         return;
     m_updateElapsedMs = 0;
 
-    // No hire survives a restart: every ledger row a fresh process finds is stale and is deleted.
+    // Only a kept companion survives a restart: every other ledger row a fresh process finds is stale and is deleted.
     if (!m_ledgerRecovered && (m_recoveryRetryAt == 0 || now >= m_recoveryRetryAt))
     {
         if (RecoverStaleHires())

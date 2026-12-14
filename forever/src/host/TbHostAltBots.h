@@ -54,7 +54,8 @@ std::vector<std::string> FeatureLines();
 // `.bot add` on an autonomous alt: it joins the requester's party again and the master binding ends the session. Empty string =
 // done, else the refusal. `gm` may take any alt back.
 bool CanTakeBack(Player* requester, Player* bot, bool gm);
-std::string TakeBack(Player* requester, Player* bot, bool gm);
+// ownedCap: TortoiseBots.Player.MaxBots, which decides whether the return may fill a raid.
+std::string TakeBack(Player* requester, Player* bot, bool gm, uint32_t ownedCap);
 // Every master binding lands here (BotMgr::BindMaster); only the owner's account ends the session (a stranger's group does not).
 void OnMasterBound(Player* bot, Player* master);
 

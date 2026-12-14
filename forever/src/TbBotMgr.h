@@ -9,6 +9,7 @@
 #include "runtime/AdaptiveBudget.h"          // the tick-budget controller, shared with the Turtle build
 #include "runtime/BotTurnScheduler.h"        // when a pool bot is due its next turn, shared with the Turtle build
 #include "host/TbEngineBrain.h"                 // the engine brain: opaque here, no legacy header
+#include "host/TbBotAppearancePure.h"                       // the look choices a creation may be given (core-free)
 #include "ai/playerbot/policy/death/GhostRescuePolicy.h"   // W1: when a ghost may be rescued (core-free)
 #include "ai/playerbot/policy/world/FreeMapCapPolicy.h"     // F-population: the per-map free-bot cap (core-free)
 #include "ai/playerbot/policy/world/PoolShareMobsPolicy.h"  // #24: pool bots leave camps to real players (core-free)
@@ -60,9 +61,10 @@ public:
     // Makes a new level 1 character on the account the way the core's own creation does (realm character count, creation hooks).
     // Empty string = the saves were QUEUED; the character commit is asynchronous, and only when it succeeds are the login side
     // committed, OnPlayerCreate fired and the character cache told (ConfirmCreations in Update). A caller that needs a confirmed
-    // character reads the database (the pool's registry does; see host/pool/TbPoolCreate.cpp).
+    // character reads the database (the pool's registry does; see host/pool/TbPoolCreate.cpp). `look` is a complete set the core's
+    // appearance check accepts; empty = a random one.
     std::string CreateCharacter(uint32 accountId, std::string const& name, uint8 race, uint8 playerClass, uint8 gender,
-        std::string const& surname = {});
+        std::string const& surname = {}, std::vector<tbhost::appearance::Choice> const& look = {});
     // Batch-writes surnames to `characters.surname` via CHAR_UPD_CHAR_SURNAME and updates CharacterCache.
     // No-op when updates is empty or Classic.CharacterSurnames is off.
     void ApplyCharacterSurnames(std::vector<std::pair<uint64, std::string>> const& updates);
@@ -130,6 +132,7 @@ public:
     bool HasBrain(ObjectGuid characterGuid) const { auto itr = _bots.find(characterGuid); return itr != _bots.end() && itr->second.brain != nullptr; }
     // #42: the player accepted the offer: the bot is bound to him as his quest buddy (it follows and fights for him).
     bool BindQuestBuddy(ObjectGuid botGuid, ObjectGuid playerGuid);
+    bool IsQuestBuddy(ObjectGuid characterGuid) const { auto itr = _bots.find(characterGuid); return itr != _bots.end() && itr->second.questBuddy; }
     // #42: the buddy leaves the player's group and plays the pool's free kit again. The caller removes it from the party first.
     void ReturnToFreeKit(ObjectGuid botGuid);
 
@@ -395,6 +398,8 @@ private:
         bool freeBeforeMaster = false;
         // #42: a pool bot bound to a real player met on the same quest mob; it leaves the group and the binding together.
         bool questBuddy = false;
+        // The master logged out and the bot is not waiting for him: its next tick leaves the party and gives the free life back.
+        bool releaseToFree = false;
         uint32 ownerBnet = 0;          // D-3: the ADDING owner's Battle.net account at login (the cap and the sharing rule key on it)
         uint32 characterBnet = 0;      // TBF-B1 finding 5: the character's own game account's Battle.net id (the API's `owner`), from its session
         uint32 kills = 0;

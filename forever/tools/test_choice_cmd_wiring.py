@@ -96,7 +96,9 @@ def check_help(cpp):
 
 def check_targets_decide(cpp):
     body = function_body(cpp, TARGETS_SIG)
-    assert "player::Decide(caller, " in body, "TargetsOf must decide with the pure rule"
+    assert "MayChange(caller, " in body, "TargetsOf must decide with the pure rule"
+    rule = function_body(cpp, r"player::Verdict MayChange\(player::Caller const& caller, player::BotFacts const& facts, player::Tier tier\)\s*\{")
+    assert "player::DecideOwnerOrHirer(caller, facts) : player::Decide(caller, facts, tier)" in rule, "owner lines accept the hirer, every other tier is the pure rule"
     assert "player::CodeOf(" in body, "TargetsOf must read the refusal code from the pure rule"
     assert "IsBot(" in body, "only bots become targets"
     assert "kMaxPartyBots" in body, "the party scope must be capped"
@@ -130,7 +132,7 @@ def check_totem_rules(cpp):
     assert "ai::TotemModeKey()" in body, "the mode value key is the policy's"
     assert "TierOfChoice(verb, sub)" in body, "the tier comes from the pure choice rule"
     assert "TargetsOf(player, caller, scope, verb, parsed, TierOfChoice(verb, sub), targets)" in body, "every target is decided at the tier of the line"
-    assert "player::Decide(caller, player::FactsOf(player, bot, scope), tier)" in cpp, "the decision uses the tier the handler passed"
+    assert "MayChange(caller, player::FactsOf(player, bot, scope), tier)" in cpp, "the decision uses the tier the handler passed"
     shaman = function_body(cpp, r"bool ShamanTarget\(Player\* player, std::string const& verb, Target const& target, PlayerbotAI\*& botAi\)\s*\{")
     assert '"not-shaman"' in shaman, "a non-shaman is refused"
     assert "CLASS_SHAMAN" in shaman, "the refusal is the class"

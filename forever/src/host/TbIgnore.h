@@ -35,6 +35,10 @@ bool IsIgnored(Player* bot, ObjectGuid guid);
 // True when an entry was dropped.
 bool NoteExplicitTarget(Player* bot, ObjectGuid guid);
 
+// The list of one commander for a panel: 1 the mob is listed now, 0 it was and is not any more, -1 the list is full.
+int Toggle(ObjectGuid commander, ObjectGuid mob, std::string const& name);
+std::uint32_t Clear(ObjectGuid commander);
+
 bool HandleIgnore(ChatHandler* handler, Trinity::ChatCommands::Tail args);   // `.tb ignore ...` (see above)
 
 // `.tb grammar selftest`: one example of every record this package writes.

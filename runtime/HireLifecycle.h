@@ -55,6 +55,14 @@ public:
     void Forget(ObjectGuid botGuid);
 
     bool IsHired(ObjectGuid botGuid) const;
+
+    // A kept companion logs out where any other hire is deleted, and its hirer may call it again, also after a restart. The mark
+    // is the ledger row's state 'kept'. SetKept(false) on a companion that is logged out deletes it.
+    bool SetKept(ObjectGuid botGuid, bool kept);
+    bool IsKept(ObjectGuid botGuid) const;
+    std::vector<ObjectGuid> KeptOf(ObjectGuid masterGuid) const;
+    // Logs a kept companion in for its hirer. Empty string = on its way, else the reason.
+    std::string Recall(ObjectGuid botGuid, ObjectGuid masterGuid, bool allowRaid);
     ObjectGuid GetMaster(ObjectGuid botGuid) const;
 
     // The hire has ended although its character may still exist: every dismissal and every restart's ledger
@@ -209,7 +217,15 @@ private:
     void SweepDeletions(time_t now);
     bool ProcessDeletion(PendingDeletion& entry, time_t now);
 
+    struct KeptRecord
+    {
+        ObjectGuid masterGuid;
+        uint32_t ownerAccountId = 0;
+        uint8_t gearTier = 0;
+    };
+
     std::unordered_map<uint32_t, HiredRecord> m_hired;
+    std::unordered_map<uint32_t, KeptRecord> m_kept;
     std::unordered_set<uint32_t> m_dismissing;
     // Every hire whose end was recorded: filled by QueueDeletion (a dismissal, and the restart's recovery of the ledger
     // rows) and kept, since a guid is never reused and the fact never changes. In memory only, so a saved binding's

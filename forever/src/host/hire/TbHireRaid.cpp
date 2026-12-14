@@ -6,6 +6,7 @@
 #include "host/hire/TbHire.h"
 #include "host/hire/TbHireProvision.h"
 #include "host/hire/TbHireProvisionPure.h"
+#include "host/ext/TbExtRaidQuotePure.h"
 #include "host/hire/TbHireRaidPure.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
@@ -67,6 +68,7 @@ struct RaidJob
     uint32_t healers = 0;
     uint32_t dps = 0;
     uint64_t fee = 0;
+    uint64_t budget = 0;    // the quote the hirer accepted
 };
 
 std::vector<RaidJob> g_raidJobs;
@@ -204,7 +206,7 @@ void StepRaidJob(RaidJob& job, bool& finished, std::string& stopped, uint32_t& b
             ChatHandler(master->GetSession()).SendSysMessage("TortoiseBots: hire raid: your party became a raid.");
         }
 
-        if (HiredOrMustering(master) >= sPlayerbotAIConfig.hireMaxBotsPerPlayer)
+        if (HiredOrMustering(master) >= HireLimit(master))
         {
             stopped = "you reached the companion limit.";
             finished = true;
@@ -247,6 +249,13 @@ void StepRaidJob(RaidJob& job, bool& finished, std::string& stopped, uint32_t& b
         }
         selection.gender = static_cast<uint8_t>(urand(0, 1));
 
+        if (!ext::pure::WithinBudget(job.fee, QuoteFee(master, job.level, job.tier), job.budget))
+        {
+            stopped = "the price went up and the rest would cost more than you agreed to.";
+            finished = true;
+            break;
+        }
+
         --budget;
         Outcome const one = Hire(master, selection, nullptr);
         if (one.status != Status::Ok)
@@ -269,9 +278,7 @@ void StepRaidJob(RaidJob& job, bool& finished, std::string& stopped, uint32_t& b
         finished = true;
 }
 
-} // namespace
-
-RaidOutcome Raid(Player* hirer, std::string_view args)
+RaidOutcome RunRaid(Player* hirer, std::string_view args, std::string_view terms, bool quoteOnly)
 {
     RaidOutcome out;
     if (!hirer || !hirer->GetSession() || !hirer->IsInWorld())
@@ -337,12 +344,14 @@ RaidOutcome Raid(Player* hirer, std::string_view args)
     in.raidsEnabled = BotMgr::Instance().RaidsEnabled();
     in.hirerInFivePlayerInstance = InFivePlayerInstance(hirer) || PartyInFivePlayerInstance(group);
     in.owned = HiredOrMustering(hirer);
-    in.maxCompanions = sPlayerbotAIConfig.hireMaxBotsPerPlayer;
+    in.maxCompanions = HireLimit(hirer);
     in.groupMembers = group ? group->GetMembersCount() : 1;
     in.mustering = MusteringNotInGroup(hirer, group);
     in.groupIsParty = group && !group->isRaidGroup();
     in.groupIsRaid = group && group->isRaidGroup();
     in.isLeader = group && group->IsLeader(hirer->GetGUID());
+    if (hirer->GetMap() && hirer->GetMap()->IsRaid())
+        in.instanceSeats = hirer->GetMap()->ToInstanceMap() ? hirer->GetMap()->ToInstanceMap()->GetMaxPlayers() : 0;
     in.tiersEnabled = sPlayerbotAIConfig.hireGearTiersEnabled;
     in.hireLevel = level;
     if (in.tiersEnabled && level == kHireGearHireLevel && request.tier > 0)
@@ -365,12 +374,23 @@ RaidOutcome Raid(Player* hirer, std::string_view args)
     out.planHealers = plan.healers;
     out.planDps = plan.dps;
     out.tier = plan.tier;
+    out.level = static_cast<uint8>(level);
     out.quote = plan.quote;
     out.capped = plan.capped;
     if (plan.verdict != RaidVerdict::Ok)
     {
         out.code = plan.code;
         out.message = plan.message;
+        return out;
+    }
+
+    if (quoteOnly)
+        return out;
+    if (!terms.empty() && terms != ext::pure::RaidTerms(out.planned, out.planTanks, out.planHealers, out.planDps, out.tier, out.level, out.quote))
+    {
+        out.planned = 0;
+        out.code = "quote-changed";
+        out.message = "The price or the roster changed. Check the cost again. Nothing was hired.";
         return out;
     }
 
@@ -390,10 +410,23 @@ RaidOutcome Raid(Player* hirer, std::string_view args)
     job.capped = plan.capped;
     job.requested = plan.requested;
     job.planned = plan.planned;
+    job.budget = plan.quote;
     g_raidJobs.push_back(std::move(job));
 
     out.accepted = true;
     return out;
+}
+
+} // namespace
+
+RaidOutcome Raid(Player* hirer, std::string_view args, std::string_view terms)
+{
+    return RunRaid(hirer, args, terms, false);
+}
+
+RaidOutcome QuoteRaid(Player* hirer, std::string_view args)
+{
+    return RunRaid(hirer, args, {}, true);
 }
 
 void UpdateRaid(uint32_t diff)

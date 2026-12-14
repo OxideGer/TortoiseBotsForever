@@ -615,7 +615,7 @@ bool LootObject::IsLootPossible(Player* bot, char const** why)
                     if (go->ActivateToQuest(bot))
                     {
                         bool hasQuestItems = false;
-                        for (auto& entry : GAI_VALUE2_COMPAT(std::list<uint32>, "entry loot list", -1*int(go->GetEntry())))
+                        for (uint32 const entry : GameObjectLootItemsCompat(go))
                         {
                             if (ItemUsageValue::IsNeededForQuest(bot, entry))
                             {

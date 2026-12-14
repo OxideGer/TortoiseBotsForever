@@ -7,6 +7,7 @@
 #include "UseItemAction.h"
 #include "UseItemNamePolicy.h"
 #include "host/TbBehaviourStats.h"
+#include "host/ext/TbExtOpenItem.h"
 #include "host/text/TbBotTexts.h"
 #include "host/text/TbBotTextsPure.h"
 #include "playerbot/DoorLockPolicy.h"
@@ -672,8 +673,7 @@ bool UseAction::OpenItem(Player* requester, Item* item)
     if (!proto->HasFlag(ITEM_FLAG_HAS_LOOT))
         return false;
 
-        // An openable item in the inventory (e.g. Gnarlpine necklace, containing Tallonkai's Jewel) is not opened.
-        return false;
+    return TortoiseBots::ext::OpenBagItem(bot, item);
 }
 
 

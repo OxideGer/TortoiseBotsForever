@@ -34,6 +34,8 @@
 #include "host/TbHostQuestOffer.h"
 #include "host/TbHostRelocate.h"
 #include "host/TbHostSocial.h"
+#include "host/ext/TbExtFlightPure.h"
+#include "host/ext/TbExtLife.h"
 #include "runtime/GuildOrderStore.h"
 #include "TbBotSession.h"
 #include "AccountMgr.h"
@@ -762,7 +764,9 @@ void BotMgr::BindMaster(Bot& bot, ObjectGuid master)
     }
     bot.master = master;
     bot.masterAway = false;
+    bot.releaseToFree = false;
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    tbhost::social::NoteBound(bot.session->GetPlayer(), master);
     // An owned alt playing on its own that the owner's account takes back is a companion again (TB OnMasterBound).
     if (!bot.master.IsEmpty())
         if (Player* me = bot.session->GetPlayer())
@@ -897,6 +901,14 @@ void BotMgr::DropBrain(Bot& bot)
 void BotMgr::DetachFromMaster(Bot& bot)
 {
     DropBrain(bot);
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    if (!bot.masterAway && ext::ReleasesOnMasterLogout(bot.session->GetPlayer()))
+    {
+        bot.masterAway = true;
+        bot.releaseToFree = true;
+        return;
+    }
+#endif
     // A battleground holds the bot until the match is over or the battleground module takes it out: logging out here would pull a
     // participant out of a running match. A queue entry does not hold it: the battleground module takes a bot out of a queue whose
     // human is gone, and a bot left waiting in a queue forever is a worse leak than a re-queue. UpdateMasterAway retries once it is
@@ -917,6 +929,7 @@ void BotMgr::DetachFromMaster(Bot& bot)
     if (bot.masterAway)
         return;
     bot.masterAway = true;
+    bot.releaseToFree = false;
     bot.masterSeenGone = false;
     bot.graceLeftMs = _masterGraceMs;
     bot.following = false;
@@ -933,6 +946,20 @@ void BotMgr::DetachFromMaster(Bot& bot)
 
 bool BotMgr::UpdateMasterAway(Bot& bot, uint32 diff)
 {
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    if (bot.releaseToFree)
+    {
+        Player* me = bot.session->GetPlayer();
+        if (!me || !me->IsInWorld() || me->IsBeingTeleported() || me->InBattleground())
+            return false;
+        bot.releaseToFree = false;
+        if (me->GetGroup())
+            me->RemoveFromGroup(GROUP_REMOVEMETHOD_LEAVE);
+        tbhost::social::ForgetBot(me->GetGUID());
+        ReturnToFreeKit(me->GetGUID());
+        return true;
+    }
+#endif
     Player* master = ObjectAccessor::FindPlayer(bot.master);
     if (!master)
         bot.masterSeenGone = true;
@@ -1147,7 +1174,7 @@ void RollAppearance(WorldSession& session, uint8 race, uint8 playerClass, uint8 
 } // namespace
 
 std::string BotMgr::CreateCharacter(uint32 accountId, std::string const& name, uint8 race, uint8 playerClass, uint8 gender,
-    std::string const& surname)
+    std::string const& surname, std::vector<tbhost::appearance::Choice> const& look)
 {
     if (!_enabled)
         return "TortoiseBots.Enable is 0";
@@ -1192,7 +1219,20 @@ std::string BotMgr::CreateCharacter(uint32 accountId, std::string const& name, u
     // written out because the pool's gate depends on the normal (not the NPE) create position.
     info.UseNPE = false;
     // A newly made bot looks unlike the last one of its race and gender; nothing reads or writes the look again after creation.
-    RollAppearance(*pending->session, race, playerClass, gender, info);
+    if (look.empty())
+        RollAppearance(*pending->session, race, playerClass, gender, info);
+    else
+    {
+        for (tbhost::appearance::Choice const& choice : look)
+        {
+            UF::ChrCustomizationChoice& entry = info.Customizations.emplace_back();
+            entry.ChrCustomizationOptionID = choice.optionId;
+            entry.ChrCustomizationChoiceID = choice.choiceId;
+        }
+        if (!pending->session->ValidateAppearance(Races(race), Classes(playerClass), Gender(gender),
+            MakeChrCustomizationChoiceRange(info.Customizations)))
+            return "that appearance is not allowed";
+    }
 
     // Made and destroyed the way the core's own character creation does it.
     pending->player = std::shared_ptr<Player>(new Player(pending->session.get()), [](Player* p)
@@ -2587,6 +2627,8 @@ void BotMgr::Update(uint32 diff)
         // this host; the rule is FreeSocialPolicy.h, the cleanup is LeaveGroupAction's).
         if (!bot.master.IsEmpty())
             tbhost::social::Tick(me, bot.owned);
+        else if (ext::ReturnsWithoutMaster(me, bot.session->LogoutRequested()))
+            ReturnToFreeKit(me->GetGUID());
         if (me->IsAlive())
             tbhost::guild_orders::TickOrderWorkClock(me, sinceLastMs);
         // Outside the moving/combat gate below: a delivery walk is movement, so
@@ -3095,6 +3137,8 @@ void BotMgr::Think(Bot& bot, Player* me)
         else if (tbhost::ride::HoldsMovement(me))
             reason = "riding";             // #215: a catch-up would pull it off the dock or the deck
 #endif
+        else if (char const* const flying = ext::flight::CatchUpHeldByFlight(me->IsInFlight(), master->IsInFlight()); *flying)
+            reason = flying;
         else if (master->GetTransport())
             reason = "master aboard";      // #577: a plain teleport would land on the deck (or in the shaft)
         else if (master->IsInFlight())

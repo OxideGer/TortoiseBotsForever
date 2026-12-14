@@ -168,6 +168,12 @@ std::string ModeOf(PlayerbotAI* botAi)
     return stored.empty() ? "auto" : stored;
 }
 
+// A hired companion is its hirer's to change, like the player's own bot.
+player::Verdict MayChange(player::Caller const& caller, player::BotFacts const& facts, player::Tier tier)
+{
+    return tier == player::Tier::Owner ? player::DecideOwnerOrHirer(caller, facts) : player::Decide(caller, facts, tier);
+}
+
 // The bots this line addresses: the caller's group's bots in name order (at most 40) for `party` and `raid`, else the named
 // one. Both group scopes walk every member slot, so a raid line reaches every subgroup. The pure decision runs for every
 // target at the line's tier before a handler changes anything.
@@ -203,7 +209,7 @@ bool TargetsOf(Player* player, player::Caller const& caller, player::OwnerScope 
         }
         for (Player* bot : bots)
         {
-            player::Verdict const verdict = player::Decide(caller, player::FactsOf(player, bot, scope), tier);
+            player::Verdict const verdict = MayChange(caller, player::FactsOf(player, bot, scope), tier);
             targets.push_back({ bot, verdict == player::Verdict::Allowed, player::CodeOf(verdict) });
         }
         return true;
@@ -216,7 +222,7 @@ bool TargetsOf(Player* player, player::Caller const& caller, player::OwnerScope 
         player::Refuse(player, verb, code.c_str(), code == "not-found" ? "no such online bot" : "that character is not a bot");
         return false;
     }
-    player::Verdict const verdict = player::Decide(caller, player::FactsOf(player, bot, scope), tier);
+    player::Verdict const verdict = MayChange(caller, player::FactsOf(player, bot, scope), tier);
     if (verdict != player::Verdict::Allowed)
     {
         player::Refuse(player, verb, player::CodeOf(verdict), "you may not change that bot");
@@ -504,7 +510,7 @@ bool HandleTotem(Player* player, player::Caller const& caller, player::OwnerScop
 
     // `<slot> <totem|auto|none>`: one slot of the four.
     int const slot = ai::TotemSlotIndex(sub);
-    std::string const word = words.size() > 2 ? words[2] : std::string();
+    std::string const word = JoinWords(words, 2);       // "strength of earth"
     if (slot < 0 || word.empty())
     {
         player::Refuse(player, verb, "usage", usage);

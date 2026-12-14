@@ -9,6 +9,7 @@
 #include "host/TbHostGuildOrders.h"
 #include "host/TbHostTown.h"
 #include "host/TbUnitHelpers.h"
+#include "host/ext/TbExtRemoteErrand.h"
 #include "runtime/HireLifecycle.h"
 
 #include "Bag.h"
@@ -941,6 +942,7 @@ std::string Start(Player* bot, Player* master, bool& ok, Refusal* refusal)
         errands += ErrandName(next);
     }
 
+    TortoiseBots::ext::errand::EndForOrder(bot);
     Windows()[guid] = window;
     // A start needs the owner with the bot, so an outstanding hand-off is already satisfied.
     Handoffs().erase(guid);
@@ -1014,13 +1016,15 @@ void Tick(Player* bot, uint32_t diffMs)
 
 bool IsActive(ObjectGuid const& bot)
 {
-    return Windows().find(bot) != Windows().end();
+    return Windows().find(bot) != Windows().end() || TortoiseBots::ext::errand::IsOut(bot);
 }
 
 void End(Player* bot, char const* note, bool silent, HandBack handBack)
 {
     if (!bot)
         return;
+    if (handBack == HandBack::ToOrder)
+        TortoiseBots::ext::errand::EndForOrder(bot);
     auto const it = Windows().find(bot->GetGUID());
     if (it == Windows().end())
         return;

@@ -84,6 +84,19 @@ struct SpentTalent
 // point, resets a config or touches the bot.
 std::vector<SpentTalent> ReadSpentTalents(Player* bot);
 
+// The player's own build (a calculator link, host/ext/TbExtBuildPure.h): the trait nodes its points go into, one after the other.
+// Every later pass for this bot spends along it before the module's own table; an empty list forgets it. In memory.
+void SetOwnBuild(uint64_t guidLow, std::vector<uint32_t> steps);
+// One talent of a class, as the trait data lays it out.
+struct TreeTalent
+{
+    uint32_t node = 0;
+    int32_t tab = -1;
+    int32_t row = 0, column = 0;      // the node's position, top to bottom and left to right
+    uint32_t maxRank = 0;
+};
+std::vector<TreeTalent> TalentsOfClass(uint8_t classId);
+
 // `.tb talents <bot>`: prints spent/free/spec and applies any free points now.
 bool HandleTalentsCommand(ChatHandler* handler, Trinity::ChatCommands::Tail args);
 

@@ -229,6 +229,12 @@ int main()
         assert(!FocusTankOf(relaid, 11, tank));
     }
 
+    // A returning hire or alt: back into the raid its player leads, and a full party grows only above the party cap.
+    assert(ReturningCompanionMayRaid(true, true, 4));
+    assert(!ReturningCompanionMayRaid(true, false, 4));
+    assert(ReturningCompanionMayRaid(true, false, 39));
+    assert(!ReturningCompanionMayRaid(false, true, 39));
+
     // Re-review low: a tank that rejoins is listed once.
     {
         HealBook<int> book;

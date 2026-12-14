@@ -248,7 +248,7 @@ namespace ai
         const MapEntry* GetMapEntry() const { return getMapEntry(); }
         uint32 getFirstInstanceId() const { return FirstInstanceId(getMapId()); }
 
-        Map* getMap(uint32 instanceId) const { if (!*this) return nullptr; loadMapAndVMap(instanceId); return sMapMgr->FindMap(mapId, instanceId ? instanceId : (getMapEntry()->Instanceable() ? getFirstInstanceId() : 0)); }
+        Map* getMap(uint32 instanceId) const { if (!*this) return nullptr; loadMapAndVMap(instanceId); return sMapMgr->FindMap(mapId, instanceId ? instanceId : (getMapEntry() && getMapEntry()->Instanceable() ? getFirstInstanceId() : 0)); }
         const TerrainInfo* getTerrain() const { return TerrainOf(getMap(getFirstInstanceId()), getMapId()); }
         const TerrainInfo* GetTerrain() const { return getTerrain(); }
         bool isDungeon() { return getMapEntry()->IsDungeon(); }

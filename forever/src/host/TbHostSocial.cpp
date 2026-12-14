@@ -137,6 +137,13 @@ void Tick(Player* bot, bool ownedBot)
         record.master = master;
 }
 
+void NoteBound(Player* bot, ObjectGuid master)
+{
+    Group* const group = bot ? bot->GetGroup() : nullptr;
+    if (group && !master.IsEmpty() && group->IsMember(master))
+        Seen()[bot->GetGUID().GetCounter()] = { group->GetGUID(), master };
+}
+
 void ForgetBot(ObjectGuid guid)
 {
     if (!guid.IsEmpty())

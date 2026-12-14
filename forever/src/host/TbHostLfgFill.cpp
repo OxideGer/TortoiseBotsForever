@@ -12,6 +12,7 @@
 #include "host/TbHostBotLfg.h"
 #include "host/TbHostGroupFinder.h"
 #include "host/TbLfgFillPure.h"
+#include "host/ext/TbExtGroupQueuePure.h"
 #include "host/TbOrdersApi.h"
 #include "host/player/TbPlayerCmd.h"
 
@@ -29,6 +30,7 @@
 #include "StringFormat.h"
 #include "WorldSession.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include "runtime/ClaimLifecycle.h"
 
 #include <algorithm>
 #include <cctype>
@@ -37,6 +39,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace TortoiseBots
@@ -56,6 +59,7 @@ struct Claim
 // The queue of one player. A player has one entry: joining again is refused (`already-queued`).
 struct Entry
 {
+    std::uint64_t joined = 0;        // the turn drawn at the join: earlier requests are served first
     ObjectGuid player;
     std::string playerName;
     std::uint32_t dungeon = 0;       // the LFG dungeon id, or the Group Finder activity id
@@ -81,6 +85,7 @@ struct State
     std::uint32_t elapsedMs = 0;
     bool logged = false;
     bool loggedOn = false;
+    std::uint64_t turns = 0;
     std::map<std::uint64_t, Entry> entries;
 };
 
@@ -240,6 +245,20 @@ bool ClaimedByAnother(ObjectGuid bot, Entry const& self)
                 return true;
     }
     return false;
+}
+
+// A guild bot another player controls plays free like any pool bot, but it is not up for grabs.
+bool GuildBotOfAnother(ObjectGuid bot, Player* player)
+{
+    std::uint32_t const low = std::uint32_t(bot.GetCounter());
+    return ClaimLifecycle::Instance().IsClaimed(low) && !ClaimLifecycle::Instance().MayControl(low, player);
+}
+
+// A queued player who joined someone else's party or a raid: no bot can join through them.
+bool MayGroupBots(Player* player)
+{
+    Group* group = player->GetGroup();
+    return !group || (!group->isRaidGroup() && group->IsLeader(player->GetGUID()));
 }
 
 void LogComplete(Entry const& entry)
@@ -471,7 +490,7 @@ void Fill(Entry& entry, Player* player, std::uint32_t& budget)
             continue;
         bool const owned = BotMgr::Instance().MasterOf(guid) == entry.player;
         pool.push_back(guid);
-        facts.push_back(BotFacts(bot, playerTeam, ClaimedByAnother(guid, entry), owned));
+        facts.push_back(BotFacts(bot, playerTeam, ClaimedByAnother(guid, entry) || (!owned && GuildBotOfAnother(guid, player)), owned));
     }
 
     while (budget)
@@ -557,17 +576,21 @@ void Update(std::uint32_t diff)
     s.elapsedMs = 0;
 
     std::uint32_t budget = s.maxPerPass;
-    for (auto itr = s.entries.begin(); itr != s.entries.end();)
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> turns;
+    turns.reserve(s.entries.size());
+    for (auto const& [key, entry] : s.entries)
+        turns.emplace_back(entry.joined, key);
+    for (std::uint64_t const key : ext::groupqueue::ServeOrder(std::move(turns)))
     {
+        auto const itr = s.entries.find(key);
+        if (itr == s.entries.end())
+            continue;
         Entry& entry = itr->second;
         Player* player = ObjectAccessor::FindConnectedPlayer(entry.player);
         // A leader in a far teleport is off the world map for a moment; a pass in that window would read it as gone and
         // release the crew as the party walks into its dungeon. The entry and its claims wait for the leader to land.
         if (player && player->IsBeingTeleported())
-        {
-            ++itr;
             continue;
-        }
         lfgfill::PlayerFacts facts;
         facts.online = player != nullptr;
         facts.inWorld = player && player->IsInWorld();
@@ -576,7 +599,7 @@ void Update(std::uint32_t diff)
         if (lfgfill::ShouldRelease(facts))
         {
             ReleaseClaims(entry, "player left");
-            itr = s.entries.erase(itr);
+            s.entries.erase(itr);
             continue;
         }
         DropLostClaims(entry, player);
@@ -587,7 +610,6 @@ void Update(std::uint32_t diff)
             entry.listing = false;
             groupfinder::CancelTimer(entry.timer);
             LogLine(entry.playerName + " no longer leads the group its listing named; the fill stopped");
-            ++itr;
             continue;
         }
         // A five-player listing does not survive the party becoming a raid (StartListingFill refuses one): the fill and
@@ -597,7 +619,6 @@ void Update(std::uint32_t diff)
             entry.listing = false;
             groupfinder::CancelTimer(entry.timer);
             LogLine(entry.playerName + "'s party became a raid; the five-player fill stopped");
-            ++itr;
             continue;
         }
         // A re-post made inside an instance defers its cap release until the party is back out: retry it before the
@@ -605,9 +626,8 @@ void Update(std::uint32_t diff)
         if (entry.listing)
             ReleaseClaimsAboveCap(entry, player, XpMobLevel(entry, player));
         // A posted listing waits its timer out, so a real player who applies meanwhile takes the seat first.
-        if (budget && groupfinder::TimerDue(entry.timer))
+        if (budget && groupfinder::TimerDue(entry.timer) && MayGroupBots(player))
             Fill(entry, player, budget);
-        ++itr;
     }
 }
 
@@ -780,6 +800,7 @@ ListingFill StartListingFill(Player* player, std::uint32_t activity, std::string
     }
 
     Entry entry;
+    entry.joined = ++S().turns;
     entry.player = player->GetGUID();
     entry.playerName = player->GetName();
     entry.dungeon = activity;
@@ -886,6 +907,7 @@ JoinResult Join(Player* player, std::uint32_t dungeonId, std::uint8_t role)
     }
 
     Entry entry;
+    entry.joined = ++S().turns;
     entry.player = player->GetGUID();
     entry.playerName = player->GetName();
     entry.dungeon = dungeonId;
@@ -936,6 +958,8 @@ std::vector<StatusRow> Rows()
         row.need = NeedNames(entry, ObjectAccessor::FindPlayer(entry.player));
         for (Claim const& claim : entry.claims)
             row.filled.push_back(std::string(lfgfill::RoleName(claim.role)) + ":" + BotName(claim.bot));
+        for (std::uint8_t role : entry.reported)
+            row.blocked.push_back(lfgfill::RoleName(role));
         rows.push_back(row);
     }
     std::sort(rows.begin(), rows.end(), [](StatusRow const& left, StatusRow const& right)

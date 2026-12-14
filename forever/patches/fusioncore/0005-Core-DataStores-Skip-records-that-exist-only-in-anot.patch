@@ -1,0 +1,30 @@
+From 5a3b68fb9b8d1f463b120b21e0338ad84bd13558 Mon Sep 17 00:00:00 2001
+From: OxideGer <359839686+OxideGer@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 09:52:55 +0100
+Subject: [PATCH 5/5] Core/DataStores: Skip records that exist only in another
+ locale's sparse db2
+
+LoadStringsFrom wrote through a null record pointer when an additional locale had a
+sparse record the default locale does not have. The regular loader already checks this.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/common/DataStores/DB2FileLoader.cpp | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/src/common/DataStores/DB2FileLoader.cpp b/src/common/DataStores/DB2FileLoader.cpp
+index 5cfc227b65..3d17a4886e 100644
+--- a/src/common/DataStores/DB2FileLoader.cpp
++++ b/src/common/DataStores/DB2FileLoader.cpp
+@@ -1232,6 +1232,8 @@ char* DB2FileLoaderSparseImpl::AutoProduceStrings(char** indexTable, uint32 inde
+                 continue;
+ 
+             char* recordData = indexTable[indexVal];
++            if (!recordData)    // the record exists only in this locale's file
++                continue;
+ 
+             uint32 offset = 0;
+             uint32 fieldIndex = 0;
+-- 
+2.56.1.windows.1
+

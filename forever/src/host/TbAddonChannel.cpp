@@ -3,6 +3,7 @@
 // core is host/TbAddonPure.h.
 #include "host/TbAddonChannel.h"
 #include "host/TbAddonPure.h"
+#include "host/TbText.h"
 
 #if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
 #include "host/TbHostAddonHint.h"
@@ -37,6 +38,7 @@ std::unordered_map<std::string, VerbHandler> g_verbs;
 std::set<std::string> g_advertised;   // sorted and unique by construction
 std::set<std::string> g_advertisedCaps;   // sorted and unique by construction
 pure::PendingQueue g_queue;
+void (*g_tap)(Player*, std::string_view) = nullptr;
 bool g_truncationLogged = false;   // world thread only (Send runs in the drain)
 
 bool ModuleUp()
@@ -119,20 +121,8 @@ void Drain()
         {
             if (!ModuleUp())
                 return;
-            pure::Parsed const parsed = pure::Parse(command.text);
-            VerbHandler handler = nullptr;
-            {
-                std::lock_guard<std::mutex> lock(g_mutex);
-                auto it = g_verbs.find(parsed.verb);
-                if (it != g_verbs.end())
-                    handler = it->second;
-            }
-            if (!handler)
-            {
-                Err(requester, parsed.verb, "unsupported", "not available on this server yet");
-                return;
-            }
-            handler(requester, parsed.args);
+            if (!Dispatch(requester, command.text))
+                Err(requester, pure::Parse(command.text).verb, "unsupported", "not available on this server yet");
         },
         [](Player* requester, pure::DroppedReport const& dropped)
         {
@@ -197,6 +187,26 @@ std::vector<std::string> AdvertisedCaps()
     return std::vector<std::string>(g_advertisedCaps.begin(), g_advertisedCaps.end());
 }
 
+bool Dispatch(Player* requester, std::string_view text)
+{
+    pure::Parsed const parsed = pure::Parse(text);
+    VerbHandler handler = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        auto it = g_verbs.find(parsed.verb);
+        if (it != g_verbs.end())
+            handler = it->second;
+    }
+    if (handler)
+        handler(requester, parsed.args);
+    return handler != nullptr;
+}
+
+void SetTap(void (*tap)(Player* to, std::string_view line))
+{
+    g_tap = tap;
+}
+
 std::string Safe(std::string_view field)
 {
     return pure::Safe(field);
@@ -213,6 +223,8 @@ void Send(Player* to, std::string_view line)
             g_truncationLogged = true;
             TC_LOG_WARN("tortoisebots", "TortoiseBots: addon reply line truncated to {} bytes", pure::kMaxLineBytes);
         }
+        if (g_tap)
+            g_tap(to, part);
         to->WhisperAddon(pure::Truncate(part), std::string(pure::kPrefix), false, to);
     }
 }
@@ -224,7 +236,8 @@ void Ack(Player* to, std::string_view intent, std::string_view scope, std::uint3
 
 void Err(Player* to, std::string_view intent, std::string_view code, std::string_view message)
 {
-    Send(to, pure::ErrLine(intent, code.empty() ? "rejected" : code, message.empty() ? "request rejected" : message));
+    Send(to, pure::ErrLine(intent, code.empty() ? "rejected" : code,
+        tbtext::Line(to, message.empty() ? "request rejected" : message)));
 }
 
 std::string TargetLine(std::string_view intent, std::string_view scope, std::string_view guid, std::uint32_t entry)

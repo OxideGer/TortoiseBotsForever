@@ -48,10 +48,10 @@ BotSession::EngineTickScope::~EngineTickScope()
     t_tickingSession = _previous;
 }
 
-BotSession::BotSession(uint32 accountId, std::string accountName)
+BotSession::BotSession(uint32 accountId, std::string accountName, bool asBot)
     : WorldSession(accountId, std::move(accountName), Battlenet::AccountMgr::GetIdByGameAccount(accountId), std::string(), std::shared_ptr<WorldSocket>(), SEC_PLAYER,
         EXPANSION_LEVEL_CURRENT, 0, std::string(), Minutes(0), 0, ClientBuild::VariantId{}, LOCALE_enUS, 0, false,
-        /*isBot*/ true)
+        /*isBot*/ asBot)
 {
     // A normal session gets this from World::AddSession_. Bot sessions are not in the world's session map, so the
     // account-wide data (collections, account data, tutorials) is loaded here. The handshake packets it sends are dropped.
@@ -98,6 +98,8 @@ void BotSession::SetGuildOfferSink(bool on)
 
 void BotSession::SendPacket(WorldPacket const* packet, bool /*forced*/)
 {
+    if (_chatTap && packet && packet->GetOpcode() == SMSG_CHAT && GetPlayer())
+        _chatTap(GetPlayer(), *packet);
     // The guild offers are copied before the engine test, in both builds: a bot may have no brain yet (the login is
     // still loading) or run without the engine, and its offer must not be lost. Only the copy happens here; the
     // world tick decides and acts.

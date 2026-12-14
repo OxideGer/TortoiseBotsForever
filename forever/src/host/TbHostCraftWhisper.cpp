@@ -541,7 +541,7 @@ bool TickSession(Session& session, Player* bot, Player* requester, std::uint32_t
 bool HandleCraft(Player* bot, Player* sender, std::string_view tail)
 {
     TortoiseBots::player::Verdict const verdict =
-        TortoiseBots::player::CallerVerdict(sender, bot, TortoiseBots::player::Tier::Owner);
+        TortoiseBots::player::CallerOwnerOrHirerVerdict(sender, bot);
     if (verdict == TortoiseBots::player::Verdict::InRun)
     {
         TortoiseBots::tbtext::Whisper(bot, sender, "tb_craft_busy");

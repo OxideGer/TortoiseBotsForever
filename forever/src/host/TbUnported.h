@@ -26,9 +26,9 @@
 
 #include "ai/playerbot/UnportedFeatures.h"   // the closed list of feature names (core-free: the Turtle side names the same features)
 #ifndef TB_UNPORTED_TABLE_ONLY
-#include "CinematicMgr.h"       // EndCinematicIfWatchingCompat (a core type: the table-only includers do not need it)
 #include "InstanceLockMgr.h"    // CanEnterAreaCompat (InstanceLock, MapDb2Entries)
 #include "MiscPackets.h"        // WorldPackets::Misc::MountSpecial (MountSpecialAnimCompat; TbCompat_D4.h pulls the same header)
+#include "host/ext/TbExtFlight.h"   // the party flight's route, node positions and early landing
 #include "host/TbGameObjectUse.h" // UsePortalObjectCompat: the core's interact check and the typed use packet
 #endif
 
@@ -90,11 +90,6 @@ struct SlotRangeCompat
 // scan finds nothing in them: "no item in those slots". Failure value: an empty range.
 inline SlotRangeCompat KeyringSlotsCompat() { tbcompat::Unported(tbcompat::Feature::KeyringAndBankSlots); return { 0, 0 }; }
 inline SlotRangeCompat BankItemSlotsCompat() { tbcompat::Unported(tbcompat::Feature::KeyringAndBankSlots); return { 0, 0 }; }
-
-// The loot a creature or game object carries. T: the public member `loot`. F keeps loot per looting player (Loot.h, Creature::
-// GetLootForPlayer). Failure value: nullptr ("no loot object"); the callers test the pointer first.
-inline Loot* LootOfCreatureCompat(Creature* /*creature*/) { tbcompat::Unported(tbcompat::Feature::LootObjects); return nullptr; }
-inline Loot* LootOfGameObjectCompat(GameObject* /*object*/) { tbcompat::Unported(tbcompat::Feature::LootObjects); return nullptr; }
 
 // ItemProtoHasDisplayIdCompat and QueueUseItemPacketCompat moved to TbCompat_I2.h.
 
@@ -261,31 +256,6 @@ inline ObjectGuid GuidOfGameObjectDataCompat(DataPair const* /*dataPair*/) { tbc
 template <class Pos, class GuidPos>
 inline void GuidPositionWriteCompat(ByteBuffer& /*buffer*/, GuidPos& /*guidPosition*/) { tbcompat::Unported(tbcompat::Feature::GuidPositionWire); }
 
-// (The battleground type of a queue type id, and the chat link extractors of ChatHandler, are blocks: ServerFacade.h and
-// PlayerbotAI.h call them through UnportedBlockResultCompat with Feature::BattlegroundQueue / Feature::ChatLinks.)
-
-template <class Handler>
-inline uint32 ExtractQuestIdCompat(Handler* handler, std::string str)
-{
-    size_t first = str.find_first_not_of(" \t\r\n");
-    if (first != std::string::npos)
-    {
-        size_t last = str.find_last_not_of(" \t\r\n");
-        std::string trimmed = str.substr(first, last - first + 1);
-        if (!trimmed.empty() && trimmed.size() <= 9 &&
-            std::all_of(trimmed.begin(), trimmed.end(), [](unsigned char c) { return std::isdigit(c); }))
-        {
-            unsigned long const value = std::strtoul(trimmed.c_str(), nullptr, 10);
-            if (value > 0 && value <= std::numeric_limits<uint32>::max())
-                return static_cast<uint32>(value);
-        }
-    }
-    char* source = (char*)str.c_str();
-    char* cId = UnportedBlockResultCompat(tbcompat::Feature::ChatLinks, static_cast<char*>(nullptr),
-        [&](auto* self) -> char* { return self->ExtractKeyFromLink(&source, "Hquest"); }, handler);
-    return cId ? static_cast<uint32>(std::strtoul(cId, nullptr, 10)) : 0u;
-}
-
 
 // ===============================================================================================================
 // PROPER both-core helpers added by R6A (ForeverCore has the thing: no Unported call)
@@ -383,14 +353,6 @@ inline void SaveSummonedPetNumberCompat(uint32 petNumber, uint32 guid)
 
 
 // ===============================================================================================================
-// TAXI (TaxiRouteGuard.h, MovementActions.cpp UseTaxi, PlayerbotAI.cpp)
-// ===============================================================================================================
-// Finish a started bot flight at once at the destination node (the test shortcut AiPlayerbot.BotInstantFlight). Failure value:
-// false ("the bot did not land"; the flight keeps flying as normal).
-inline bool TaxiInstantFinishCompat(Player* /*bot*/, uint32 /*destNode*/) { tbcompat::Unported(tbcompat::Feature::Taxi); return false; }
-
-
-// ===============================================================================================================
 // TRANSPORTS, GAME OBJECT PORTALS, NAVMESH QUERY (MovementActions.cpp)
 // ===============================================================================================================
 // The spline of a bot standing on a transport. T: points are transport-local offsets and the spline is told which transport
@@ -415,9 +377,6 @@ inline bool PortalSpellOfGameObjectCompat(uint32 entry, uint32& spellId)
 // packet; F: tbhost::UseGameObject, the same check and the typed packet). Failure value: false ("could not use it").
 inline bool UsePortalObjectCompat(Player* bot, GameObject* object) { return tbhost::UseGameObject(bot, object); }
 
-// Where the flight the player is on ends (T: the last point of Taxi::Map of the player's taxi path). Failure value: false ("no known
-// destination").
-inline bool TaxiDestinationCompat(Player* /*player*/, uint32& /*mapId*/, float& /*x*/, float& /*y*/, float& /*z*/) { tbcompat::Unported(tbcompat::Feature::Taxi); return false; }
 
 // PROPER: the navmesh query object of a map (T `MMapManager::GetNavMeshQuery(mapId)`, one mesh per map; F keys it by mesh map, instance
 // map and instance id, so the map's own id is passed for the first two, as the continents and TbCompat_C.cpp do). nullptr when no mesh
@@ -432,32 +391,9 @@ void Map2ZoneCoordinatesCompat(float& x, float& y, uint32 zone);
 // PLAYERBOTAI.CPP (cinematics, loot window, facing, instance bind, mounts, camp, speed cheat, logout, movement stop, addon chat,
 // portals, taxi follow, text emotes, spawn lookups, guild rank, camera)
 // ===============================================================================================================
-// Cinematic: T ends a cinematic the bot is watching (a headless bot cannot finish it). The engine asks this on every tick (PlayerbotAI.cpp:410),
-// so counting every call buried the report (102k calls in 4 minutes, R6B). F answers it for real: its CinematicMgr says whether the player is on a
-// cinematic (CinematicMgr.h:38) and EndCinematic ends it; only a bot that IS watching one reaches the feature counter (the camera body it
-// would otherwise look through is not ported).
-inline void EndCinematicIfWatchingCompat(Player* bot)
-{
-    if (CinematicMgr* cinematic = bot->GetCinematicMgr(); cinematic && cinematic->IsOnCinematic())
-    {
-        tbcompat::Unported(tbcompat::Feature::CinematicCamera);
-        cinematic->EndCinematic();
-    }
-}
-
 // The loot window of a player (T: `GetLootGuid()` and the loot manager). F keeps it in the player data (Player.h:2372 GetLootGUID, the
-// target of the open loot window), so the question is answered for real: empty for a bot with no loot window, which is every bot while
-// no loot is ported. It is asked on every moving tick (PlayerbotAI.cpp:485), so counting the question buried the report (204k calls in
-// 4 minutes, R6B); only ReleaseLootIfFarCompat, reached with a non-empty guid, counts.
+// target of the open loot window), so the question is answered for real: empty for a bot with no loot window.
 inline ObjectGuid LootGuidCompat(Player* bot) { return bot->GetLootGUID(); }
-template <class GuidPos>
-inline void ReleaseLootIfFarCompat(Player* /*bot*/, GuidPos& lootObject, bool /*shouldRelease*/)
-{
-    // The caller builds `lootObject` from the bot's own position, so it reads as set even when the guid is empty (GuidPosition::operator bool);
-    // only a real loot window (a non-empty guid) reaches the feature, which is why this was 250k calls in 4 minutes (R8).
-    if (!static_cast<ObjectGuid const&>(lootObject).IsEmpty())
-        tbcompat::Unported(tbcompat::Feature::LootObjects);
-}
 
 // PROPER: the clients are told about a new facing by F's SetFacingTo itself (a facing spline), so the extra facing broadcast of T
 // (MSG_MOVE_SET_FACING from the mover) has nothing left to do.
@@ -611,9 +547,6 @@ inline bool GameObjectCanInteractCompat(Player* bot, GameObject* go)
 // The use itself: this core has no unchecked send, so the interact check and the typed packet are one act.
 inline void SendGameObjectUseCompat(Player* bot, GameObject* go) { (void)UsePortalObjectCompat(bot, go); }
 
-// Taxi follow. Failure values: no endpoints / no node position.
-inline bool TaxiSourceDestinationCompat(Player* /*player*/, uint32& /*src*/, uint32& /*dst*/) { tbcompat::Unported(tbcompat::Feature::Taxi); return false; }
-inline bool TaxiNodePositionCompat(uint32 /*node*/, uint32& /*mapId*/, float& /*x*/, float& /*y*/, float& /*z*/) { tbcompat::Unported(tbcompat::Feature::Taxi); return false; }
 // PROPER: the flight master the bot can talk to (T takes the NPC flag only, F also the second flag word).
 inline Creature* FlightMasterIfCanInteractCompat(Player* bot, ObjectGuid const& guid) { return bot->GetNPCIfCanInteractWith(guid, UNIT_NPC_FLAG_FLIGHTMASTER, UNIT_NPC_FLAG_2_NONE); }
 
@@ -664,11 +597,6 @@ inline WorldObject* WorldObjectInMapCompat(Map* map, ObjectGuid const& guid)
         return map->GetCorpse(guid);
     return map->GetCreature(guid);
 }
-
-// The bot's rank in its guild and the number of ranks (T Guild::GetRanksSize, GetMemberSlot()->RankId). Failure value: false ("no
-// rank data": the caller answers with the unscaled size).
-template <class GuildType>
-inline bool GuildRanksOfBotCompat(GuildType* /*guild*/, ObjectGuid const& /*botGuid*/, uint32& /*maxRank*/, uint32& /*botRank*/) { tbcompat::Unported(tbcompat::Feature::GuildRanks); return false; }
 
 // PROPER: the object a player's client looks through (a farsight or cinematic camera body). T `GetCamera().GetBody()`, F
 // `GetViewpoint()` (nullptr without a farsight; the caller ignores the player itself and objects not in the world).

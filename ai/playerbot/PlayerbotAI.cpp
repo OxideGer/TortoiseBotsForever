@@ -4308,13 +4308,7 @@ void PlayerbotAI::UpdatePartyFlight(Player* master, Group* group)
         m_partyFlightStartMs = nowMs;
         LastMovement& movement = aiObjectContext->GetValue<LastMovement&>("last taxi")->Get();
         if (movement.taxiNodes.empty())
-        {
-            uint32 src = 0;
-            uint32 dst = 0;
-            TaxiSourceDestinationCompat(master, src, dst);
-            if (src && dst)
-                movement.taxiNodes = { src, dst };
-        }
+            movement.taxiNodes = TaxiRouteOfPlayerCompat(master);
     }
 
     if (!m_partyFlightStartMs)

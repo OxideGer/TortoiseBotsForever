@@ -11,6 +11,7 @@
 #include "host/TbH3.h"          // h3::Rec, for the `.tb state` block
 #include "host/TbHostGuildJoin.h"   // TBF #30: a player's whisper asking a bot-run guild for an invite
 #include "host/TbHostBotLfg.h"      // a player's whisper to a server-formed bot LFG crew leader
+#include "host/ext/TbExtLegacy.h"   // the order words of the older panels
 #include "host/TbHostMail.h"        // a player's `sendmail` and `trade <money>` whispers
 #include "host/TbHostObjectUse.h"   // #14: `use`, `ritual`, `soulstone` claimed before the inbox
 #include "host/TbHostBank.h"        // `bank`, `gbank`/`gb` claimed before the inbox
@@ -185,6 +186,11 @@ void Resolve(Arrival const& line)
             && RealPlayer(sender) && !BotMgr::Instance().IsBot(sender->GetGUID())
             && tbhost::guildjoin::HandleJoinRequest(receiver, sender, line.text))
             return;
+        // The order words of the older panels (host/ext/TbExtLegacyOrdersPure.h), typed or sent by them as a whisper.
+        if (line.kind == KindWhisper && line.lang != LangAddon && line.lang != LangAddonLogged
+            && RealPlayer(sender) && !BotMgr::Instance().IsBot(sender->GetGUID())
+            && ext::legacy::HearWhisper(sender, receiver, line.text))
+            return;
         // #14: `use <object>`, `ritual <name>` and `soulstone [name]` answer here, before the inbox push, so an
         // answered line never reaches the engine. An unclaimed line is unchanged.
         if (line.kind == KindWhisper && line.lang != LangAddon && line.lang != LangAddonLogged
@@ -221,6 +227,12 @@ void Resolve(Arrival const& line)
     Group* group = sGroupMgr->GetGroupByGUID(targetGuid);
     if (!group)
         return;
+#if defined(TORTOISEBOTS_SLICE1) && TORTOISEBOTS_SLICE1
+    // An order of the older panels is carried out once for the group, not once per bot.
+    if (line.lang != LangAddon && line.lang != LangAddonLogged && RealPlayer(sender) && !BotMgr::Instance().IsBot(sender->GetGUID())
+        && ext::legacy::HandlePartyLine(sender, line.text))
+        return;
+#endif
     for (GroupReference const& reference : group->GetMembers())
     {
         Player* member = reference.GetSource();

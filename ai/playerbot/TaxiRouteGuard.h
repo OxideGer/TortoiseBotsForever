@@ -37,6 +37,6 @@ namespace ai
         uint32 destNode = BotInstantFlightDestNode(sPlayerbotAIConfig.botInstantFlight, bot->IsInFlight(), nodes);
         if (!destNode)
             return false;
-        return TaxiInstantFinishCompat(bot, destNode);
+        return TaxiInstantFinishCompat(bot);
     }
 }

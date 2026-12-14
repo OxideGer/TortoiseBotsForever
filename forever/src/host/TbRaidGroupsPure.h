@@ -61,6 +61,14 @@ inline uint32_t MaxNamedMembers(bool raidsOn)
     return (raidsOn ? kRaidSize : kPartySize) - 1;
 }
 
+// A companion that comes back to its player (a hire after its party ended, an alt that played on its own): it may enter the
+// raid the player already leads, and it may turn a full party into one only when its own cap lets the player have more
+// than a party's four.
+inline bool ReturningCompanionMayRaid(bool raidsOn, bool playerInRaid, uint32_t companionCap)
+{
+    return raidsOn && (playerInRaid || companionCap >= kPartySize);
+}
+
 struct MemberFacts
 {
     std::string name;

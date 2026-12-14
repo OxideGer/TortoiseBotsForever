@@ -59,6 +59,7 @@ struct RaidPlanInput
     bool groupIsParty = false;       // a non-raid group exists
     bool groupIsRaid = false;
     bool isLeader = false;
+    uint32_t instanceSeats = 0;      // players the raid instance the hirer stands in lets in; 0 = not in one
 
     bool tiersEnabled = false;
     uint32_t hireLevel = 0;          // ResolveHireLevel's answer, shared by the whole roster
@@ -175,6 +176,10 @@ inline RaidPlan PlanHireRaid(RaidPlanInput const& in)
             "A raid holds at most " + std::to_string(kHireRaidMaxCompanions) + " companions plus you; you asked for " +
                 std::to_string(plan.requested) + ".");
 
+    if ((in.groupIsParty || in.groupIsRaid) && !in.isLeader)
+        return refuse(RaidVerdict::NotLeader, "not-leader",
+            "Only the group leader can bring companions into the group. Nothing was hired.");
+
     if (in.owned >= in.maxCompanions)
         return refuse(RaidVerdict::CapReached, "cap",
             "You already command the maximum number of companions (" + std::to_string(in.owned) + " of " +
@@ -183,11 +188,12 @@ inline RaidPlan PlanHireRaid(RaidPlanInput const& in)
     // The raid holds the hirer and 39 companions. Members already in the group plus this master's hires still
     // mustering (they will take a seat when they join) are the taken seats.
     uint32_t const taken = in.groupMembers + in.mustering;
-    uint32_t const freeSeats = taken >= kHireRaidMaxCompanions + 1 ? 0 : kHireRaidMaxCompanions + 1 - taken;
+    uint32_t const seats = in.instanceSeats ? std::min(in.instanceSeats, kHireRaidMaxCompanions + 1) : kHireRaidMaxCompanions + 1;
+    uint32_t const freeSeats = taken >= seats ? 0 : seats - taken;
     if (freeSeats == 0)
         return refuse(RaidVerdict::GroupFull, "raid-full",
             "Your raid has no free seats (" + std::to_string(taken) + " of " +
-                std::to_string(kHireRaidMaxCompanions + 1) + " taken).");
+                std::to_string(seats) + " taken).");
 
     plan.tier = EffectiveGearTier(in.tiersEnabled, in.hireLevel, in.request.tier);
     if (in.tiersEnabled && in.hireLevel == kHireGearHireLevel && plan.tier > 0 &&

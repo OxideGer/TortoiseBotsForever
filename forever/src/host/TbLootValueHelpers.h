@@ -428,6 +428,22 @@ inline Access const* LootTemplateOfGuidCompat(ObjectGuid const& guid, LootType t
     return nullptr;
 }
 
+// The items a game object's own loot rows name (references are not followed), for "does this quest plant hold something I need".
+inline std::list<uint32> GameObjectLootItemsCompat(GameObject const* object)
+{
+    std::list<uint32> items;
+    uint32 const lootId = object ? object->GetGOInfo()->GetLootId() : 0;
+    if (!lootId)
+        return items;
+    tbs9::LootTableCopy const& copy = tbs9::LootTableOf("gameobject_loot_template");
+    auto const rows = copy.byEntry.find(lootId);
+    if (rows != copy.byEntry.end())
+        for (tbs9::LootTableRow const& row : rows->second)
+            if (row.item.mincountOrRef >= 0)
+                items.push_back(row.item.itemid);
+    return items;
+}
+
 // The game object chest's template (T LootTemplates_Gameobject.GetLootFor(lootId)) and a reference template (LootTemplates_Reference.GetLootFor(id)).
 template <class Access, class Info>
 inline Access const* GameObjectLootTemplateCompat(Info const* info)

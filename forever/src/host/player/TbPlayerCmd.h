@@ -32,6 +32,8 @@ bool VisibleToCaller(Player* requester, Player* bot);
 // `.bot` handlers decide with; the verb files beside the entry (TbPlayerOps.cpp, TbPlayerUse.cpp) use it instead of
 // rebuilding the facts.
 Verdict CallerVerdict(Player* requester, Player* bot, Tier tier);
+// The same for a verb that acts on a bot's belongings: the owner tier, and the recorded hirer of a companion counts as its owner.
+Verdict CallerOwnerOrHirerVerdict(Player* requester, Player* bot);
 void Say(Player* player, std::string const& line);
 void Refuse(Player* player, std::string const& verb, char const* code, std::string const& text);
 // TortoiseBots.Player.Commands and TortoiseBots.Player.MaxBots, read at world config load and on a reload.
@@ -47,6 +49,8 @@ void AddScripts();
 // The text after `.bot` (or after the `bot` word of the command text). False only while the module or the engine is off: the core
 // then answers the command as it does for any other.
 bool Dispatch(Player* player, std::string_view rest);
+// `.bot hire` for a companion that stays the player's when it is sent away.
+void HireForGood(Player* player, std::string_view words);
 // The owner tier of a chat word whispered to a bot (the legacy whisper gate, PlayerbotAI::IsBotOwnerOrGm): is the bot's game account one of the
 // sender's Battle.net account's game accounts, read fresh now, the way `.bot` decides ownership? False for a stranger, for bnet 0 and with the
 // engine off. GMs are decided by the caller.

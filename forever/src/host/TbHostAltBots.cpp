@@ -12,6 +12,7 @@
 #include "TbBotMgr.h"
 #include "host/TbAddonInfoPure.h"
 #include "host/TbHostAltLevelZone.h"
+#include "host/TbRaidGroupsPure.h"
 #include "runtime/AltBotPolicy.h"
 #include "runtime/AltBotService.h"
 #include "runtime/HireLifecycle.h"
@@ -718,7 +719,7 @@ bool CanTakeBack(Player* requester, Player* bot, bool gm)
     return requesterBnet && it->second.ownerBnet && requesterBnet == it->second.ownerBnet;
 }
 
-std::string TakeBack(Player* requester, Player* bot, bool gm)
+std::string TakeBack(Player* requester, Player* bot, bool gm, uint32_t ownedCap)
 {
     if (!requester || !bot)
         return "no such bot";
@@ -728,7 +729,9 @@ std::string TakeBack(Player* requester, Player* bot, bool gm)
     if (!CanTakeBack(requester, bot, gm))
         return "that alt is not yours";
     // The party join binds the master, and the binding ends the session (OnMasterBound).
-    std::string const error = TortoiseBots::BotMgr::Instance().GroupWith(botGuid, requester->GetGUID());
+    std::string const error = TortoiseBots::BotMgr::Instance().GroupWith(botGuid, requester->GetGUID(),
+        TortoiseBots::raidgroups::ReturningCompanionMayRaid(TortoiseBots::BotMgr::Instance().RaidsEnabled(),
+            requester->GetGroup() && requester->GetGroup()->isRaidGroup(), ownedCap));
     if (!error.empty())
         return error;
     return {};

@@ -5,6 +5,8 @@
 #include "runtime/ClaimLifecycle.h"
 #include "behavior/PlayerConvenience.h"
 #include "host/player/TbPlayerCmd.h"
+#include "host/ext/TbExt.h"
+#include "host/ext/TbExtLegacy.h"
 #include "host/player/TbChoiceCmd.h"
 #include "host/player/TbPlayerAuthPure.h"
 #include "host/player/TbPlayerCommander.h"
@@ -14,6 +16,8 @@
 #include "host/player/TbPlayerOps.h"
 #include "host/player/TbPlayerReviveRulePure.h"
 #include "host/player/TbPlayerRolePure.h"
+#include "host/ext/TbExtLimitPure.h"
+#include "host/hire/TbHire.h"
 #include "host/hire/TbHireTiersPure.h"
 #include "host/TbSummonPartyPure.h"
 #include "host/player/TbUpkeep.h"
@@ -57,12 +61,15 @@
 #include "host/TbTalents.h"
 #include "host/TbHostAhBot.h"
 #include "host/TbText.h"
+#include "host/ext/TbExt.h"
 #include "host/TbHostRaidChat.h"
 #include "host/TbTextPure.h"
 #include "host/TbOrdersApi.h"
 #include "host/TbHostLfgFill.h"
 #include "host/TbAutogear.h"
 #include "host/chat/TbChatIn.h"
+#include "host/ext/TbExtCreator.h"
+#include "host/ext/TbExtRaidQuote.h"
 #include "host/hire/TbHire.h"
 #include "host/hire/TbHireProvision.h"
 #include "host/hire/TbHireProvisionPure.h"
@@ -131,7 +138,7 @@ void Say(Player* player, std::string const& line)
     if (!player || !player->GetSession())
         return;
     ChatHandler handler(player->GetSession());
-    handler.SendSysMessage(line);
+    handler.SendSysMessage(tbtext::Line(player, line));
 }
 
 void Refuse(Player* player, std::string const& verb, char const* code, std::string const& text)
@@ -158,9 +165,6 @@ bool s_commands = true;
 bool s_revive = true;            // TortoiseBots.Player.Revive: whether players may `.bot revive` (a GM always may)
 bool s_reviveTestMode = false;   // TortoiseBots.Player.ReviveTestMode: lifts the caller-side rules for a non-GM caller
 [[maybe_unused]] std::uint32_t s_maxBots = 4;   // TortoiseBots.Player.MaxBots: the owned-login cap of round 2's `add`
-// AiPlayerbot.OwnedBotSummonCooldown (the legacy key, wired by round 3): the per-bot wait between `.bot summon`s, read the way the legacy
-// config reads it (default 300 s, capped at 3600; 0 = no wait). The other OwnedBotSummon* keys stay unread (spec D-8, D-13).
-std::uint32_t s_summonCooldown = 300;
 
 // The caller's Battle.net account is the one its session logged in with (the core's own identity of the player). `freshLink`
 // asks the login DB whether the caller's own game account is still one of that Battle.net account's now; the revive and summon
@@ -299,7 +303,7 @@ bool HandleHelp(Player* player, Caller const& caller)
     Say(player, "TortoiseBots: help: .bot version - module version and credits");
     Say(player, "TortoiseBots: help: .bot features - the server's player-facing switches");
     Say(player, "TortoiseBots: help: .bot offers on|off|status - bots on your quest target may offer you a group (off stops them, until the server restarts)");
-    Say(player, "TortoiseBots: help: .bot language auto|en|status - bot whispers in your client's language or in English (until the server restarts)");
+    Say(player, "TortoiseBots: help: .bot language auto|en|de|status - the language of bot whispers and answers (auto: your client's; also fr, es, mx, it, br, ru, ko, cn, tw)");
     Say(player, "TortoiseBots: help: .bot raidchat off|on|status - stop or restore the bots' party/raid mechanic calls for you (until the server restarts)");
     Say(player, "TortoiseBots: help: .bot summon <bot> - bring your own bot or your hire to your side (a short per-bot wait; not in a battleground)");
     Say(player, "TortoiseBots: help: .bot invite <bot> - your own bot or a guild bot you control joins your party");
@@ -340,7 +344,11 @@ bool HandleHelp(Player* player, Caller const& caller)
 // plan's quote; the queued job sends the `Hired N ...` summary and the add-on frame when it ends.
 bool HandleHireRaid(Player* player, std::string_view args)
 {
-    hire::RaidOutcome const out = hire::Raid(player, args);
+    std::string words;
+    std::string terms;
+    hire::RaidOutcome out;
+    if (ext::raidquote::TakeConfirmation(player, args, words, terms, out.code, out.message))
+        out = hire::Raid(player, words, terms);
     if (!out.accepted)
     {
         Refuse(player, "hire", out.code.empty() ? "failed" : out.code.c_str(), out.message);
@@ -348,7 +356,7 @@ bool HandleHireRaid(Player* player, std::string_view args)
         return true;
     }
     // Forever names (issue #1071): tier 7 has no Forever name, so TierLabel says which tier it clamps to.
-    std::string line = "TortoiseBots: hire raid: hiring " + std::to_string(out.planned) + " companions: " +
+    std::string line = "TortoiseBots: hire raid: ok " + std::to_string(out.planned) + " companions: " +
         std::to_string(out.planTanks) + " tank / " + std::to_string(out.planHealers) + " healer / " +
         std::to_string(out.planDps) + " dps, " + TortoiseBots::hire::TierLabel(out.tier);
     line += ", total fee " + std::to_string(out.quote) + " copper.";
@@ -380,11 +388,20 @@ char const* HireStatusWord(hire::Status status)
     }
 }
 
-bool HandleHire(Player* player, std::string_view tail)
+bool HandleHire(Player* player, std::string_view tail, bool keep = false)
 {
     if (Lower(FirstWord(tail)) == "raid")
         return HandleHireRaid(player, AfterFirstWord(tail));
-    hire::HireCommandParse const parse = hire::ParseHireCommand(tail, player->GetLevel(), hire::ShamanTankEnabled());
+    ext::pure::HireOrder order;
+    std::string words;
+    std::string code;
+    std::string message;
+    if (!ext::creator::ReadHire(player, tail, order, words, code, message))
+    {
+        Refuse(player, "hire", code.c_str(), message);
+        return true;
+    }
+    hire::HireCommandParse const parse = hire::ParseHireCommand(words, player->GetLevel(), hire::ShamanTankEnabled());
     if (!parse.ok)
     {
         Refuse(player, "hire", parse.errorCode.c_str(), parse.message);
@@ -399,6 +416,8 @@ bool HandleHire(Player* player, std::string_view tail)
     selection.specIndex = parse.specIndex;
     selection.gearTier = parse.gearTier;
     selection.level = parse.requestedLevel > 255 ? 255 : static_cast<uint8>(parse.requestedLevel);
+    selection.keep = keep;
+    selection.raidSlot = keep && ext::legacy::NextHireNeedsRaid(player);
     if (!selection.race)
     {
         // The hirer's faction's races that can be the class, as the core's own player info says.
@@ -417,7 +436,13 @@ bool HandleHire(Player* player, std::string_view tail)
     if (!parse.genderGiven)
         selection.gender = static_cast<uint8>(urand(0, 1));
 
+    if (!ext::creator::ResolveHire(player, order, selection, code, message))
+    {
+        Refuse(player, "hire", code.c_str(), message);
+        return true;
+    }
     hire::Outcome const outcome = hire::Hire(player, selection, nullptr);
+    ext::creator::HireAnswered(player, order, outcome.status == hire::Status::Ok);
     if (outcome.status == hire::Status::Ok)
     {
         Say(player, "TortoiseBots: hire " + outcome.botName + ": ok tier " + std::to_string(outcome.gearTier) +
@@ -542,7 +567,7 @@ bool HandleAdd(Player* player, Caller const& caller, OwnerScope const& scope, st
     if (takeBack)
     {
         // An owned alt playing on its own comes back as a companion without a relog (TB TakeBack).
-        std::string const error = tbhost::altbots::TakeBack(player, online, caller.gm);
+        std::string const error = tbhost::altbots::TakeBack(player, online, caller.gm, s_maxBots);
         if (!error.empty())
         {
             Refuse(player, "add", "takeback-refused", error);
@@ -554,7 +579,8 @@ bool HandleAdd(Player* player, Caller const& caller, OwnerScope const& scope, st
     std::uint32_t const gameAccount = entry->AccountId;
     std::uint32_t const characterBnet = scope.bnet && scope.Owns(gameAccount) ? scope.bnet : 0;
     std::uint32_t const ownedOnline = BotMgr::Instance().OwnedBotsOf(player->GetSession() ? player->GetSession()->GetBattlenetAccountId() : 0);
-    if (!MayLoginOwned(caller.account, characterBnet, caller.gm, ownedOnline, s_maxBots, code))
+    std::uint32_t const limit = ext::limit::Room(s_maxBots, hire::SharedLimit(), hire::HiredOrMustering(player));
+    if (!MayLoginOwned(caller.account, characterBnet, caller.gm, ownedOnline, limit, code))
     {
         if (code == "too-many")
             Refuse(player, "add", "too-many", "the owned-bot cap is reached");
@@ -606,7 +632,7 @@ bool HandleLogout(Player* player, Caller const& caller, OwnerScope const& scope,
         return true;
     }
     BotFacts const facts = FactsOf(player, bot, scope);
-    Verdict const verdict = Decide(caller, facts, Tier::Owner);
+    Verdict const verdict = DecideOwnerOrHirer(caller, facts);
     if (verdict != Verdict::Allowed)
     {
         Refuse(player, "logout", CodeOf(verdict), "you may not log that bot out");
@@ -1027,7 +1053,7 @@ bool HandleSummon(Player* player, Caller const& caller, OwnerScope const& scope,
     // would read as "just stamped" until a restart. steady_clock never wraps and never goes back; a restart forgets the stamps anyway.
     std::uint64_t const nowMs = static_cast<std::uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
-    if (SummonCooldownLeft(nowMs, SummonStampOf(caller, bot->GetGUID().GetCounter()), s_summonCooldown, caller.gm, left))
+    if (SummonCooldownLeft(nowMs, SummonStampOf(caller, bot->GetGUID().GetCounter()), sPlayerbotAIConfig.ownedBotSummonCooldown, caller.gm, left))
     {
         Refuse(player, "summon", "on-cooldown", "you summoned that bot moments ago; try again in " + std::to_string(left) + " s");
         return true;
@@ -1128,7 +1154,7 @@ bool HereDestinationRefused(Player* player, Player* bot, Caller const& caller, R
         return true;
     }
     std::uint32_t left = 0;
-    if (SummonCooldownLeft(nowMs, SummonStampOf(caller, bot->GetGUID().GetCounter()), s_summonCooldown, caller.gm, left))
+    if (SummonCooldownLeft(nowMs, SummonStampOf(caller, bot->GetGUID().GetCounter()), sPlayerbotAIConfig.ownedBotSummonCooldown, caller.gm, left))
     {
         code = "on-cooldown";
         text = "you summoned that bot moments ago; try again in " + std::to_string(left) + " s";
@@ -1286,7 +1312,7 @@ bool HandleRevive(Player* player, Caller const& caller, OwnerScope const& scope,
             text = ReviveText(refusal);
         }
         else if (!caller.gm && !s_reviveTestMode &&
-                 SummonCooldownLeft(nowMs, ReviveStampOf(bot->GetGUID().GetCounter()), s_summonCooldown, caller.gm, waitLeft))
+                 SummonCooldownLeft(nowMs, ReviveStampOf(bot->GetGUID().GetCounter()), sPlayerbotAIConfig.ownedBotSummonCooldown, caller.gm, waitLeft))
         {
             code = "on-cooldown";
             text = "that bot was raised moments ago; try again in " + std::to_string(waitLeft) + " s";
@@ -1738,48 +1764,6 @@ bool HandleRaidChat(Player* player, std::string_view tail)
 #endif
 }
 
-bool HandleLanguage(Player* player, std::string_view tail)
-{
-    WorldSession* const session = player ? player->GetSession() : nullptr;
-    std::uint32_t const bnet = session ? session->GetBattlenetAccountId() : 0;
-    if (!bnet)
-    {
-        static constexpr char const* kNoBnetCode = "no-account";
-        static constexpr char const* kNoBnetText = "no Battle.net session";
-        Refuse(player, "language", kNoBnetCode, kNoBnetText);
-        return true;
-    }
-    if (!FirstWord(AfterFirstWord(tail)).empty())
-    {
-        Refuse(player, "language", "usage", ".bot language auto|en|status");
-        return true;
-    }
-    std::string const mode = Lower(FirstWord(tail));
-    if (mode == "en")
-    {
-        tbtext::SetEnglish(bnet, true);
-        Say(player, "TortoiseBots: language: en (bot whispers in English until you type .bot language auto)");
-        return true;
-    }
-    if (mode == "auto")
-    {
-        tbtext::SetEnglish(bnet, false);
-        std::string const tag = tbtext::LocaleTag(static_cast<uint8_t>(session->GetSessionDbLocaleIndex()));
-        Say(player, "TortoiseBots: language: auto " + tag);
-        return true;
-    }
-    if (mode.empty() || mode == "status")
-    {
-        std::string const current = tbtext::English(bnet) ? "en" : "auto";
-        std::string const tag = tbtext::LocaleTag(static_cast<uint8_t>(session->GetSessionDbLocaleIndex()));
-        std::string const feat = tbtext::Enabled() ? "on" : "off";
-        Say(player, "TortoiseBots: language: " + current + " client=" + tag + " feature=" + feat);
-        return true;
-    }
-    Refuse(player, "language", "usage", ".bot language auto|en|status");
-    return true;
-}
-
 // D-9: one line built from the bot's own objects on the world thread (no engine tick, no `stats` whisper onto another channel):
 // level, class, health %, mana %, money in g/s/c, the zone id and name, alive/dead, and the movement it was last told to keep.
 bool HandleStats(Player* player, Caller const& caller, OwnerScope const& scope, std::string_view tail)
@@ -2067,17 +2051,32 @@ BotFacts FactsOf(Player* requester, Player* bot, OwnerScope const& scope)
     return facts;
 }
 
-Verdict CallerVerdict(Player* requester, Player* bot, Tier tier)
+namespace
 {
-    WorldSession* session = requester ? requester->GetSession() : nullptr;
-    if (!session)
-        return Verdict::NotYours;
-    OwnerScope const scope = ScopeOf(requester);
+Caller CallerOf(Player const* requester, OwnerScope const& scope)
+{
     Caller caller;
-    caller.gm = session->HasPermission(rbac::RBAC_PERM_COMMAND_GM);
+    caller.gm = requester->GetSession()->HasPermission(rbac::RBAC_PERM_COMMAND_GM);
     caller.account = scope.bnet;
     caller.guid = requester->GetGUID().GetCounter();
-    return Decide(caller, FactsOf(requester, bot, scope), tier);
+    return caller;
+}
+}
+
+Verdict CallerVerdict(Player* requester, Player* bot, Tier tier)
+{
+    if (!requester || !requester->GetSession())
+        return Verdict::NotYours;
+    OwnerScope const scope = ScopeOf(requester);
+    return Decide(CallerOf(requester, scope), FactsOf(requester, bot, scope), tier);
+}
+
+Verdict CallerOwnerOrHirerVerdict(Player* requester, Player* bot)
+{
+    if (!requester || !requester->GetSession())
+        return Verdict::NotYours;
+    OwnerScope const scope = ScopeOf(requester);
+    return DecideOwnerOrHirer(CallerOf(requester, scope), FactsOf(requester, bot, scope));
 }
 
 void LoadConfig()
@@ -2089,8 +2088,6 @@ void LoadConfig()
     s_maxBots = MaxBotsCap(configuredMaxBots);
     if (configuredMaxBots > 39)
         TC_LOG_WARN("server.loading", "TortoiseBots: TortoiseBots.Player.MaxBots is {}; clamped to 39 (0..39)", configuredMaxBots);
-    // The legacy key, with the legacy read's own default and cap (PlayerbotAIConfig.cpp:1156-1158): one key, one meaning.
-    s_summonCooldown = static_cast<std::uint32_t>(std::clamp<int32>(sConfigMgr->GetIntDefault("AiPlayerbot.OwnedBotSummonCooldown", 300), 0, 3600));
 }
 
 bool VisibleToCaller(Player* requester, Player* bot)
@@ -2121,6 +2118,11 @@ Outcome BindOwnParty(Player* player, std::string const& lead)
 }
 }
 
+void HireForGood(Player* player, std::string_view words)
+{
+    HandleHire(player, words, true);
+}
+
 bool Dispatch(Player* player, std::string_view rest)
 {
     if (!player)
@@ -2145,7 +2147,7 @@ bool Dispatch(Player* player, std::string_view rest)
     if (verb == "offers")
         return HandleOffers(player, AfterFirstWord(rest));
     if (verb == "language")
-        return HandleLanguage(player, AfterFirstWord(rest));
+        return ext::HandleLanguage(player, AfterFirstWord(rest));
     // The raid chat opt-out answers with player commands off too, like the quest-offer one.
     if (verb == "raidchat")
         return HandleRaidChat(player, AfterFirstWord(rest));
@@ -2154,6 +2156,9 @@ bool Dispatch(Player* player, std::string_view rest)
         Refuse(player, verb.empty() ? "bot" : verb, "players-off", "player commands are off (TortoiseBots.Player.Commands = 0)");
         return true;
     }
+    // The caller's own character, with switches of its own.
+    if (ext::HandleSelfCommand(player, verb, AfterFirstWord(rest)))
+        return true;
 
     // Revive and summon judge only logged-in bots, whose Battle.net account their own sessions carry: they take the caller's
     // session id as is, so no blocking login-DB read runs on the world thread for them (a sweep can meet a crowd of strangers).
@@ -2163,6 +2168,8 @@ bool Dispatch(Player* player, std::string_view rest)
 
     if (verb.empty() || verb == "help")
         return HandleHelp(player, caller);
+    if (ext::legacy::HandleTeam(player, verb, AfterFirstWord(rest)))
+        return true;
     if (verb == "who" || verb == "roster" || verb == "list")
         return HandleWho(player, caller, scope, AfterFirstWord(rest));
     if (verb == "add")
@@ -2258,6 +2265,13 @@ bool Dispatch(Player* player, std::string_view rest)
         return HandleAhBot(player, caller, AfterFirstWord(rest));
     if (verb == "hire")
         return HandleHire(player, AfterFirstWord(rest));
+    if (verb == "population")
+    {
+        ext::legacy::HandlePopulation(player, AfterFirstWord(rest));
+        return true;
+    }
+    if (verb == "worldboss")
+        return ext::HandleWorldBoss(player, AfterFirstWord(rest));
     if (verb == "lfg")
         return lfg::HandlePlayerLfg(player, AfterFirstWord(rest));
     if (verb == "commander")
@@ -2281,6 +2295,8 @@ public:
 
     bool OnCommand(Player* player, std::string_view command) override
     {
+        if (ext::legacy::HandleCommand(player, command))
+            return true;
         std::string_view rest;
         if (!ClaimsCommand(command, rest))
             return false;   // not ours: the core answers the command
@@ -2355,6 +2371,7 @@ void LoadConfig() { }
 void AddScripts() { }
 bool Dispatch(Player*, std::string_view) { return false; }
 Verdict CallerVerdict(Player*, Player*, Tier) { return Verdict::NotYours; }
+Verdict CallerOwnerOrHirerVerdict(Player*, Player*) { return Verdict::NotYours; }
 bool CallerOwnsBotForChat(Player const&, Player const&) { return false; }
 void SetReplySink(std::vector<std::string>*) { }
 bool CaptureReply(std::string const&) { return false; }

@@ -1352,6 +1352,28 @@ void LoadConfig()
     g_lockboxMail.store(sConfigMgr->GetBoolDefault("TortoiseBots.World.LockboxMail", true), std::memory_order_release);
 }
 
+bool EmptyOpenedItem(Player* bot, ObjectGuid const& item)
+{
+    auto const unitsLeft = [&]
+    {
+        uint64_t units = 0;
+        if (Loot* loot = bot->GetLootByWorldObjectGUID(item))
+        {
+            units = loot->gold;
+            for (LootItem const& entry : loot->items)
+                units += entry.is_looted ? 0 : entry.count;
+        }
+        return units;
+    };
+    uint64_t const before = unitsLeft();
+    LootTake const take = TakeLoot(bot, item);
+    bool const took = take.fullyLooted ? before > 0 : unitsLeft() < before;
+    if (!take.fullyLooted)
+        if (Loot* rest = bot->GetLootByWorldObjectGUID(item))
+            bot->GetSession()->DoLootRelease(rest);
+    return took;
+}
+
 bool PickpocketEnabled() { return g_pickpocket.load(std::memory_order_acquire); }
 bool LockboxesEnabled() { return g_lockboxes.load(std::memory_order_acquire); }
 bool LockboxMailEnabled() { return g_lockboxMail.load(std::memory_order_acquire); }

@@ -19,6 +19,10 @@ namespace social
 // member, the bot leaves with him, unless it is a hire, a commanded bot or a dungeon crew.
 void Tick(Player* bot, bool ownedBot);
 
+// The bot was just bound to this master: the party they share is remembered at once, so one that ends before the bot's next
+// tick is still seen as ended.
+void NoteBound(Player* bot, ObjectGuid master);
+
 // The bot left the world: its remembered party goes with it.
 void ForgetBot(ObjectGuid guid);
 

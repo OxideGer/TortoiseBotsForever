@@ -6,6 +6,7 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
 
 class Player;
 
@@ -22,6 +23,10 @@ bool Enabled();
 // the bot's level, and teaches eligible Classic tradeskill trainer recipes.
 // Returns count of skills/recipes updated or taught.
 std::uint32_t Sync(Player* bot, char const* why);
+
+// Teaches a new hire the professions its hirer chose, at the skill, ranks and trainer recipes of its level. No pool rule and
+// no AutoProfessions switch: it is the player's explicit choice.
+void LearnChosen(Player* bot, std::vector<std::uint32_t> const& skills);
 
 // May a trainer teach this row to the bot (TbAutoProfsPure.h TrainerPrimaryFitsPlan): false only for a pool bot, with
 // AutoProfessions on, when the row starts a primary profession outside its pair. Read by the shared trainer check

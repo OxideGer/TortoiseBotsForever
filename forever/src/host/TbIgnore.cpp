@@ -117,6 +117,24 @@ bool NoteExplicitTarget(Player* bot, ObjectGuid guid)
     return it->second.list.Remove(guid);
 }
 
+int Toggle(ObjectGuid commander, ObjectGuid mob, std::string const& name)
+{
+    ai::IgnoreMobList<ObjectGuid>& list = Store()[commander.GetCounter()].list;
+    uint32_t const now = NowSec();
+    if (list.Contains(mob, now))
+    {
+        list.Remove(mob);
+        return 0;
+    }
+    return list.Add(mob, name, now) == ai::IgnoreMobList<ObjectGuid>::AddResult::Full ? -1 : 1;
+}
+
+std::uint32_t Clear(ObjectGuid commander)
+{
+    auto const it = Store().find(commander.GetCounter());
+    return it == Store().end() ? 0 : uint32_t(it->second.list.Clear());
+}
+
 // ---- `.tb ignore <bot|party [leader]> add <guid> | remove <guid> | list | clear [#token]` ----
 bool HandleIgnore(ChatHandler* handler, Trinity::ChatCommands::Tail tail)
 {
@@ -316,6 +334,8 @@ bool NotBuilt(ChatHandler* handler, Trinity::ChatCommands::Tail args, char const
 
 bool IsIgnored(Player*, ObjectGuid) { return false; }
 bool NoteExplicitTarget(Player*, ObjectGuid) { return false; }
+int Toggle(ObjectGuid, ObjectGuid, std::string const&) { return -1; }
+std::uint32_t Clear(ObjectGuid) { return 0; }
 bool HandleIgnore(ChatHandler* handler, Trinity::ChatCommands::Tail args) { return NotBuilt(handler, args, "ignore"); }
 }
 }

@@ -94,6 +94,7 @@ struct StatusRow
     bool complete = false;
     std::vector<std::string> need;       // role names, tank first
     std::vector<std::string> filled;     // "<role>:<bot name>"
+    std::vector<std::string> blocked;    // role names the last pass found no bot for
 };
 
 JoinResult Join(Player* player, std::uint32_t dungeonId, std::uint8_t role);
